@@ -1,11 +1,10 @@
 """Decode 2D MXFP4 weights packed along the input-feature dimension."""
 
+import math  # noqa: F401 -- used in TODO 1
 import runpy
 from pathlib import Path
 
 import torch
-
-from lesson_arithmetic import ceildiv  # noqa: F401 -- used in TODO 1
 
 _decode_vector = runpy.run_path(
     str(Path(__file__).resolve().parent.parent / "1d/solution.py")
@@ -42,7 +41,7 @@ def dequantize_weights(b_packed, b_scales, k):
     return torch.stack(rows)
 
 
-def solve():
+def solve(decode=dequantize_weights):
     """Check two output channels with distinct codes and scales at the K tail."""
     b_packed = torch.tensor(
         [[0x32] * 17, [0x54] * 17], dtype=torch.uint8, device="cuda"
@@ -50,7 +49,7 @@ def solve():
     b_scales = torch.tensor(
         [[126, 128], [127, 125]], dtype=torch.uint8, device="cuda"
     )
-    actual = dequantize_weights(b_packed, b_scales, k=33)
+    actual = decode(b_packed, b_scales, k=33)
     expected = torch.tensor(
         [[0.5, 0.75] * 16 + [2.0], [2.0, 3.0] * 16 + [0.5]],
         dtype=torch.bfloat16,

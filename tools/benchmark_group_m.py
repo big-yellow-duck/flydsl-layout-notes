@@ -7,6 +7,7 @@ separate; --verify-from repeats locked comparisons without selecting again.
 import argparse
 import hashlib
 import json
+import math
 import runpy
 import statistics
 from dataclasses import asdict, replace
@@ -14,8 +15,6 @@ from functools import partial
 from pathlib import Path
 
 from matmul_config_archive import config_from_archive
-
-from lesson_arithmetic import ceildiv
 
 ROOT = Path(__file__).resolve().parents[1]
 LESSON = ROOT / "lessons/01-gpu-programming/13-matmul/12-operand-paths"
@@ -35,7 +34,7 @@ WAVE_SHAPES = ((1, 1), (1, 2), (2, 1), (2, 2))
 
 def geometry(config, shape):
     m, n, k = shape
-    pm = ceildiv(m, config.group_tile_m * config.wave_groups_m)
+    pm = math.ceil(m / (config.group_tile_m * config.wave_groups_m))
     pn = n // (config.group_tile_n * config.wave_groups_n)
     gm = min(config.traversal_group_m, pm)
     return {

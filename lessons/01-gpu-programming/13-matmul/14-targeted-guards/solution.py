@@ -2,6 +2,7 @@
 
 import argparse
 import ctypes
+import math
 import runpy
 from dataclasses import dataclass
 from functools import lru_cache
@@ -12,8 +13,6 @@ import flydsl.expr as fx
 import torch
 from flydsl._mlir import ir
 from flydsl._mlir.dialects import gpu, scf
-
-from lesson_arithmetic import ceildiv
 
 
 @dataclass(frozen=True)
@@ -947,9 +946,9 @@ def _workspace_for(config, shape, device, stream, capture_id):
     m, n, _ = shape
     physical_m = config.group_tile_m * config.wave_groups_m
     tiles = (
-        ceildiv(m, physical_m)
+        math.ceil(m / physical_m)
         * config.wave_groups_m
-        * ceildiv(n, config.group_tile_n * config.wave_groups_n)
+        * math.ceil(n / (config.group_tile_n * config.wave_groups_n))
         * config.wave_groups_n
     )
     partial_count = tiles * config.split_k * config.group_tile_m * config.group_tile_n

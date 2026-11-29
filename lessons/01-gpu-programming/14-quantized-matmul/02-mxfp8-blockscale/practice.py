@@ -1,6 +1,7 @@
 """14.2 practice: fuse block-scaled E4M3FN operands into BF16 WMMA on gfx11."""
 
 import argparse
+import math
 import runpy
 from pathlib import Path
 
@@ -9,8 +10,6 @@ import flydsl.expr as fx
 import torch
 from flydsl._mlir import ir
 from flydsl._mlir.dialects import gpu, scf
-
-from lesson_arithmetic import ceildiv
 
 _MXFP4 = runpy.run_path(
     str(
@@ -946,7 +945,7 @@ def matmul_mxfp8(
         raise ValueError(
             "M, N and K must be positive and the reduction axes must match"
         )
-    scale_rows = ceildiv(k, MX_BLOCK_K)
+    scale_rows = math.ceil(k / MX_BLOCK_K)
     if a_scales.shape != (m, scale_rows) or b_scales.shape != (scale_rows, n):
         raise ValueError("Expected scale shapes (M, ceil(K/32)) and (ceil(K/32), N)")
     if torch.version.hip is None:

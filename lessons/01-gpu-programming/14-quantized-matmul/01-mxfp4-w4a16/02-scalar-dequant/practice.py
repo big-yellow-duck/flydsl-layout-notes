@@ -1,6 +1,7 @@
 """Decode one MXFP4 weight per thread, then reuse stage 15 BF16 matmul."""
 
 import argparse
+import math
 import runpy
 from pathlib import Path
 
@@ -8,8 +9,6 @@ import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
 from flydsl._mlir.dialects import llvm
-
-from lesson_arithmetic import ceildiv
 
 MX_BLOCK_K = 32
 BLOCK_THREADS = 64
@@ -123,9 +122,9 @@ def dequantize_mxfp4(
         block_threads = BLOCK_THREADS_BY_SHAPE.get((k, n), BLOCK_THREADS)
     if type(block_threads) is not int or block_threads not in (32, 64, 128, 256, 512):
         raise ValueError("block_threads must be 32, 64, 128, 256, or 512")
-    if n <= 0 or b_scales.shape[0] != ceildiv(k, MX_BLOCK_K):
+    if n <= 0 or b_scales.shape[0] != math.ceil(k / MX_BLOCK_K):
         raise ValueError("scales must have shape (ceil(K/32), N) with positive N")
-    if b_packed.numel() != ceildiv(k * n, 2):
+    if b_packed.numel() != math.ceil(k * n / 2):
         raise ValueError("packed_weights must contain ceil(K*N/2) bytes")
     if torch.version.hip is None:
         raise RuntimeError("This lesson requires ROCm")

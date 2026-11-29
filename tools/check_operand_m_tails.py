@@ -3,13 +3,12 @@
 import argparse
 import ast
 import json
+import math
 import runpy
 from dataclasses import replace
 from pathlib import Path
 
 import torch
-
-from lesson_arithmetic import ceildiv
 
 
 def main():
@@ -46,7 +45,7 @@ def main():
                 left_in_registers=registers,
             )
             n, k = 128, 256
-            padded_m = (ceildiv(m, 16)) * 16
+            padded_m = (math.ceil(m / 16)) * 16
             # Backing allocations extend beyond logical A/C; retain poisoned rows.
             a_storage = torch.full(
                 ((padded_m + 16) * k,), 77, dtype=torch.bfloat16, device="cuda"

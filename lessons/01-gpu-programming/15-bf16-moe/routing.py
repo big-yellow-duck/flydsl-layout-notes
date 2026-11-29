@@ -1,10 +1,10 @@
 """Build an expert-grouped worklist entirely on the current GPU stream."""
 
+import math
+
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
-
-from lesson_arithmetic import ceildiv
 
 THREADS = 128
 
@@ -111,7 +111,7 @@ def build_worklist(
 def tile_capacity(routes, experts, block_m):
     # sum(ceil(M_e/BM)) <= ceil(sum(M_e)/BM) + active_experts - 1.
     return max(
-        0, min(routes, ceildiv(routes, block_m) + min(experts, routes) - 1)
+        0, min(routes, math.ceil(routes / block_m) + min(experts, routes) - 1)
     )
 
 

@@ -3,6 +3,7 @@
 import argparse
 import importlib.metadata
 import json
+import math
 import random
 import runpy
 import statistics
@@ -10,8 +11,6 @@ import time
 from pathlib import Path
 
 import torch
-
-from lesson_arithmetic import ceildiv
 
 ROOT = Path(__file__).resolve().parent
 COMMON = runpy.run_path(str(ROOT / "common.py"))
@@ -223,7 +222,7 @@ def timings(launches, iterations, work_per_call, rounds, seed):
 def route_stats(ids, experts, block_m):
     counts = torch.bincount(ids.long().view(-1), minlength=experts)
     active = counts[counts > 0]
-    tiles = sum(ceildiv(count, block_m) for count in active.tolist())
+    tiles = sum(math.ceil(count / block_m) for count in active.tolist())
     padded = tiles * block_m
     return {
         "active_experts": active.numel(),

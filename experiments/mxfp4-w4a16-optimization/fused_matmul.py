@@ -3,6 +3,7 @@
 import argparse
 import ctypes
 import json
+import math
 import runpy
 from dataclasses import dataclass
 from functools import lru_cache
@@ -13,8 +14,6 @@ import flydsl.expr as fx
 import torch
 from flydsl._mlir import ir
 from flydsl._mlir.dialects import gpu, scf
-
-from lesson_arithmetic import ceildiv
 
 
 @dataclass(frozen=True)
@@ -132,7 +131,7 @@ def validate_config(config, shape=(16, 1024, 8192)):
             )
     if config.group_m < 1:
         raise ValueError("group_m must be positive")
-    tile_rows = ceildiv(shape[0], physical_m)
+    tile_rows = math.ceil(shape[0] / physical_m)
     if tile_rows % min(config.group_m, tile_rows):
         raise ValueError("group_m must form complete physical block row groups")
     if config.lds_bytes > 65536:
@@ -843,7 +842,7 @@ def _workspace_for(config, shape, device, stream, capture_id):
     m, n, _ = shape
     physical_m = config.block_m * config.wave_groups_m
     tiles = (
-        (ceildiv(m, physical_m))
+        (math.ceil(m / physical_m))
         * config.wave_groups_m
         * (n // config.block_n)
     )

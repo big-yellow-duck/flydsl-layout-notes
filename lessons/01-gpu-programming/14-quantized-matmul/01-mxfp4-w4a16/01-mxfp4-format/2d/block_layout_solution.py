@@ -1,10 +1,10 @@
 """Map each packed byte to its shared MXFP4 scale with a zero-stride layout."""
 
+import math
+
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
-
-from lesson_arithmetic import ceildiv
 
 BYTES_PER_BLOCK = 16
 WEIGHTS_PER_BLOCK = 32
@@ -51,7 +51,7 @@ def map_blocks(n, k):
         raise ValueError("n and k must be positive integers")
     if torch.version.hip is None:
         raise RuntimeError("This lesson requires ROCm")
-    out = torch.empty((n, ceildiv(k, 2), 2), dtype=torch.int64, device="cuda")
+    out = torch.empty((n, math.ceil(k / 2), 2), dtype=torch.int64, device="cuda")
     _launch_map_blocks(out, n, k, fx.Stream(torch.cuda.current_stream()))
     return out
 

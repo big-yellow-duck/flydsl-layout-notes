@@ -1,6 +1,7 @@
 """Use a staged, route-aware search for fused quantized matmul."""
 
 import json
+import math
 import runpy
 from dataclasses import asdict, replace
 from functools import partial
@@ -8,8 +9,6 @@ from pathlib import Path
 from statistics import median
 
 import torch
-
-from lesson_arithmetic import ceildiv
 
 _benchmark = runpy.run_path(str(Path(__file__).with_name("benchmark.py")))
 capture, measure, wins_each_round = (
@@ -177,7 +176,7 @@ def tune(
                 for unroll in (1, 2, 4, 8, 16):
                     if beam == 1 and cfg.stage_k * unroll > 512:
                         break
-                    if ceildiv(k, cfg.stage_k * cfg.split_k) <= unroll:
+                    if math.ceil(k / (cfg.stage_k * cfg.split_k)) <= unroll:
                         # Equal fully unrolled variants have the same schedule on this shape.
                         screen(replace(cfg, k_unroll=unroll))
                         break

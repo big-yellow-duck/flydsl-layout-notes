@@ -1,6 +1,7 @@
 """Fuse NVFP4 arithmetic decode into the WMMA pipeline."""
 
 import ctypes
+import math
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
@@ -10,8 +11,6 @@ import torch
 from flydsl._mlir import ir
 from flydsl._mlir.dialects import gpu, scf
 from flydsl.expr.typing import Vector as Vec
-
-from lesson_arithmetic import ceildiv
 
 NV_BLOCK_K = 16
 TRACE_SHAPE = (2, 9, 17)
@@ -1242,9 +1241,9 @@ def _workspace_for(config, shape, device, stream, capture_id):
     m, n, _ = shape
     physical_m = config.group_tile_m * config.wave_groups_m
     tiles = (
-        (ceildiv(m, physical_m))
+        (math.ceil(m / physical_m))
         * config.wave_groups_m
-        * (ceildiv(n, config.group_tile_n * config.wave_groups_n))
+        * (math.ceil(n / (config.group_tile_n * config.wave_groups_n)))
         * config.wave_groups_n
     )
     partial_count = tiles * config.split_k * config.group_tile_m * config.group_tile_n
@@ -1339,8 +1338,8 @@ def matmul_nvfp4_w4a16(
     if b_packed.ndim != 1 or b_scales.ndim != 2:
         raise ValueError("packed weights must be flat and scales must be 2-D")
     n = b_scales.shape[1]
-    if b_packed.numel() != ceildiv(k * n, 2) or b_scales.shape != (
-        ceildiv(k, NV_BLOCK_K),
+    if b_packed.numel() != math.ceil(k * n / 2) or b_scales.shape != (
+        math.ceil(k / NV_BLOCK_K),
         n,
     ):
         raise ValueError("packed weights or scale shape does not match K and N")
@@ -1506,13 +1505,13 @@ def _random_inputs(shape, seed=13):
     rng = torch.Generator().manual_seed(seed)
     a = torch.randn(m, k, generator=rng).bfloat16()
     b_packed = torch.randint(
-        256, (ceildiv(k * n, 2),), generator=rng, dtype=torch.uint8
+        256, (math.ceil(k * n / 2),), generator=rng, dtype=torch.uint8
     )
     scale_codes = torch.tensor(
         [0, 1, 0x18, 0x31, 0x38, 0x3C, 0x42, 0x48], dtype=torch.uint8
     )
     b_scales = scale_codes[
-        torch.randint(len(scale_codes), (ceildiv(k, 16), n), generator=rng)
+        torch.randint(len(scale_codes), (math.ceil(k / 16), n), generator=rng)
     ]
     b_tensor_scale = torch.tensor([0.625], dtype=torch.float32)
     return a, b_packed, b_scales, b_tensor_scale

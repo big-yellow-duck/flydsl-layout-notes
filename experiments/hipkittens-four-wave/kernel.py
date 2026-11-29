@@ -7,6 +7,7 @@ Run: pixi run python experiments/hipkittens-four-wave/kernel.py --check-only
 
 import argparse
 import json
+import math
 import runpy
 from dataclasses import dataclass
 from functools import lru_cache
@@ -17,8 +18,6 @@ import flydsl.expr as fx
 import torch
 from flydsl._mlir import ir
 from flydsl._mlir.dialects import gpu, scf
-
-from lesson_arithmetic import ceildiv
 
 
 def staging_values(rows, columns, threads):
@@ -153,7 +152,7 @@ def build(config):
     REPEATS_M, REPEATS_N = BLOCK_M // (16 * WAVES_M), BLOCK_N // (16 * WAVES_N)
     ATOMS = (BLOCK_K // MMA_K) * REPEATS_M * REPEATS_N
     ISSUE_GROUP, FENCE = config.issue_group, config.compiler_fence
-    ISSUE_GROUPS = ceildiv(ATOMS, ISSUE_GROUP)
+    ISSUE_GROUPS = math.ceil(ATOMS / ISSUE_GROUP)
     SCHEDULE = config.schedule
     GLOBAL_ISSUE = config.global_issue
     GROUP_M = config.group_m

@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import random
 import runpy
 import statistics
@@ -13,8 +14,6 @@ from math import prod
 from pathlib import Path
 
 import torch
-
-from lesson_arithmetic import ceildiv
 
 HERE = Path(__file__).resolve().parent
 EDGE_SAFETY = HERE.parent / "13-edge-safety"
@@ -124,7 +123,7 @@ def compare(
 
 def compare_split_k(config, shape, timing, *, seed, batches, repeats):
     """Compare split counts with the same tile geometry and exact-shaped inputs."""
-    real_stages = ceildiv(shape[2], config.stage_k)
+    real_stages = math.ceil(shape[2] / config.stage_k)
     splits = (1, 2, 4)
     configured_split = max(
         split

@@ -2,6 +2,7 @@
 
 import argparse
 import ctypes
+import math
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -11,8 +12,6 @@ import torch
 from flydsl._mlir import ir
 from flydsl._mlir.dialects import gpu, llvm, scf
 from flydsl.expr.typing import Vector as Vec
-
-from lesson_arithmetic import ceildiv
 
 BLOCK_THREADS = 256
 MX_BLOCK_K = 32
@@ -1364,9 +1363,9 @@ def _workspace_for(config, shape, device, stream, capture_id):
     m, n, _ = shape
     physical_m = config.group_tile_m * config.wave_groups_m
     tiles = (
-        (ceildiv(m, physical_m))
+        (math.ceil(m / physical_m))
         * config.wave_groups_m
-        * (ceildiv(n, config.group_tile_n * config.wave_groups_n))
+        * (math.ceil(n / (config.group_tile_n * config.wave_groups_n)))
         * config.wave_groups_n
     )
     partial_count = tiles * config.split_k * config.group_tile_m * config.group_tile_n
@@ -1463,8 +1462,8 @@ def matmul_mxfp4_w4a16(
     if b_packed.ndim != 1 or b_scales.ndim != 2:
         raise ValueError("packed weights must be flat and scales must be 2-D")
     n = b_scales.shape[1]
-    if b_packed.numel() != ceildiv(k * n, 2) or b_scales.shape != (
-        ceildiv(k, MX_BLOCK_K),
+    if b_packed.numel() != math.ceil(k * n / 2) or b_scales.shape != (
+        math.ceil(k / MX_BLOCK_K),
         n,
     ):
         raise ValueError("packed weights or scale shape does not match K and N")

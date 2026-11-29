@@ -1,11 +1,10 @@
 """Decode 2D MXFP4 weights packed along the input-feature dimension."""
 
+import math
 import runpy
 from pathlib import Path
 
 import torch
-
-from lesson_arithmetic import ceildiv
 
 _decode_vector = runpy.run_path(
     str(Path(__file__).resolve().parent.parent / "1d/solution.py")
@@ -20,8 +19,8 @@ def dequantize_weights(b_packed, b_scales, k):
         raise ValueError("b_packed must be 2D with at least one output channel")
 
     n = b_packed.shape[0]
-    packed_shape = (n, ceildiv(k, 2))
-    scale_shape = (n, ceildiv(k, 32))
+    packed_shape = (n, math.ceil(k / 2))
+    scale_shape = (n, math.ceil(k / 32))
 
     if b_packed.shape != packed_shape:
         raise ValueError(f"b_packed must have shape {packed_shape}")
@@ -35,7 +34,7 @@ def dequantize_weights(b_packed, b_scales, k):
     return torch.stack(rows)
 
 
-def solve():
+def solve(decode=dequantize_weights):
     """Check two output channels with distinct codes and scales at the K tail."""
     b_packed = torch.tensor(
         [[0x32] * 17, [0x54] * 17], dtype=torch.uint8, device="cuda"
@@ -43,7 +42,7 @@ def solve():
     b_scales = torch.tensor(
         [[126, 128], [127, 125]], dtype=torch.uint8, device="cuda"
     )
-    actual = dequantize_weights(b_packed, b_scales, k=33)
+    actual = decode(b_packed, b_scales, k=33)
     expected = torch.tensor(
         [[0.5, 0.75] * 16 + [2.0], [2.0, 3.0] * 16 + [0.5]],
         dtype=torch.bfloat16,
