@@ -8,7 +8,7 @@ The decoder launches 64 threads per block. Block 2, thread 17 owns flat index `2
 
 ![Block 2 thread 17 reads the high nibble of byte 72 and the E4M3 scale at (1,1), then multiplies by the tensor scale to store 0.75.](../../../../../assets/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/02-scalar-dequant/one-weight.svg)
 
-Byte 72 contains `0x29`. Its high nibble is `0x2`, giving the value 1. Read `b_scales[floordiv(16, 16), 1]` to get `0x3c`, or 1.5. Then read the one-element FP32 tensor `b_tensor_scale` to get 0.5. Multiply in FP32 and store BF16 0.75.
+Byte 72 contains `0x29`. Its high nibble is `0x2`, giving the value 1. Read `b_scales[16 // 16, 1]` to get `0x3c`, or 1.5. Then read the one-element FP32 tensor `b_tensor_scale` to get 0.5. Multiply in FP32 and store BF16 0.75.
 
 The E4M3 decoder handles exponent-zero bytes with `mantissa * 2^-9`. For example, the scale byte `0x01` at `(1,8)` is `2^-9`. The weight nibble there is `0x1`, so `B[16,8] = 0.5 × 2^-9 × 0.5 = 2^-11`. E4M3FN reserves magnitude code `0x7f` for NaN.
 

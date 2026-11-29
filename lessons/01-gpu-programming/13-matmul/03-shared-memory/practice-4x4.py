@@ -1,7 +1,6 @@
 """BF16 matmul: 03-shared-memory. See README.md for the exercise."""
 
 import runpy
-from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -69,16 +68,16 @@ def _matmul_bf16(
     c_accums = fx.make_rmem_tensor(fx.make_layout((4, 4), (4, 1)), fx.Float32)
     c_accums.fill(0)
     # 4. Stage, synchronize, consume, then synchronize before overwriting LDS.
-    for tile_k in range(floordiv(k, BLOCK_K)):
+    for tile_k in range(k // BLOCK_K):
         a_block_view = fx.slice(a_tiled_view, (None, None, block_row, tile_k))
         b_block_view = fx.slice(b_tiled_view, (None, None, tile_k, block_col))
         # Each thread copies 16 elements from each global tile into LDS.
-        for load_slot in fx.range_constexpr(floordiv(BLOCK_M * BLOCK_K, THREADS_PER_BLOCK)):
+        for load_slot in fx.range_constexpr(BLOCK_M * BLOCK_K // THREADS_PER_BLOCK):
             copy_coordinate = fx.idx2crd(
                 fx.thread_idx.x + load_slot * THREADS_PER_BLOCK, a_copy_layout
             )
             a_lds_view[copy_coordinate] = a_block_view[copy_coordinate]
-        for load_slot in fx.range_constexpr(floordiv(BLOCK_K * BLOCK_N, THREADS_PER_BLOCK)):
+        for load_slot in fx.range_constexpr(BLOCK_K * BLOCK_N // THREADS_PER_BLOCK):
             copy_coordinate = fx.idx2crd(
                 fx.thread_idx.x + load_slot * THREADS_PER_BLOCK, b_copy_layout
             )
@@ -111,7 +110,7 @@ def _launch_matmul_bf16(
     stream: fx.Stream = fx.Stream(None),  # noqa: B008 -- native stream default
 ):
     _matmul_bf16(a, b, c, m, n, k).launch(
-        grid=(floordiv(n, BLOCK_N), floordiv(m, BLOCK_M), 1),
+        grid=(n // BLOCK_N, m // BLOCK_M, 1),
         block=(THREADS_PER_BLOCK, 1, 1),
         stream=stream,
     )

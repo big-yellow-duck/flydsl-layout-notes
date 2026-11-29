@@ -8,7 +8,7 @@ Trace the same `(M,N,K) = (2,9,17)` example. The default `16×64×32` group tile
 
 ![A 32-row K stage contains two 16-row scale blocks. Lane 0 uses the first scale word for rows 0, 4, 8, and 12, and the second for row 16. Rows beyond K are padded.](../../../../../assets/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/03-fused-staging/scale-ownership.svg)
 
-Follow lane 0 from row 12 to row 16. The scale word changes because `floordiv(row, 16)` changes. Every byte in a word belongs to a different N column. `load_b_stage` loads the scale words and packed weight words with separate physical byte limits. Inside `publish_stage`, the lane extracts each nibble and its E4M3 byte, computes the E2M1 and E4M3 values with arithmetic, and multiplies by the FP32 tensor scale. Invalid K rows are cleared before the BF16 tile reaches WMMA.
+Follow lane 0 from row 12 to row 16. The scale word changes because `row // 16` changes. Every byte in a word belongs to a different N column. `load_b_stage` loads the scale words and packed weight words with separate physical byte limits. Inside `publish_stage`, the lane extracts each nibble and its E4M3 byte, computes the E2M1 and E4M3 values with arithmetic, and multiplies by the FP32 tensor scale. Invalid K rows are cleared before the BF16 tile reaches WMMA.
 
 The LDS path selects FP32 zero for padded K rows after both scale multiplications, then converts the selected values to BF16. Step 04 replaces the E2M1 magnitude arithmetic with a register lookup. [Matched K-tail timings](../../results/README.md#masking-the-quantized-k-tail)
 

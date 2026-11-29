@@ -9,7 +9,7 @@ A token can use several experts. Each top-k slot selects an expert and gives its
 The example uses three one-value tokens `[1, 2, 3]`, four experts, and top-2 routing. Flattening the routing array gives expert IDs `[0, 1, 1, 0, 0, 2]`. Route 3 corresponds to token 1, slot 1, and expert 0.
 
 ```python
-token = floordiv(route, TOP_K)
+token = route // TOP_K
 expert = ids[route]
 x_row = fx.slice(x, (token, None))
 expert_weights = fx.slice(w_gate_up, (expert, None, None))

@@ -10,7 +10,6 @@ import runpy
 import statistics
 from dataclasses import asdict, replace
 from functools import partial
-from operator import floordiv
 from pathlib import Path
 
 COURSE = Path(__file__).resolve().parent.parent
@@ -155,7 +154,7 @@ def compare(
         "batches": batches,
         "repeats": repeats,
         "seed": seed,
-        "right_staging_BF16_values_per_thread": floordiv(config.stage_k * config.group_tile_n, config.compute_threads),
+        "right_staging_BF16_values_per_thread": config.stage_k * config.group_tile_n // config.compute_threads,
         "lds_bytes": config.lds_bytes,
         "scope": "Warm matched buffers, synchronized host clock, allocations excluded; performance is an observation.",
     }

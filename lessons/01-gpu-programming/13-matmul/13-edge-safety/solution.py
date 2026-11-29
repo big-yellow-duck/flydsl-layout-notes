@@ -5,7 +5,6 @@ import ctypes
 import runpy
 from dataclasses import dataclass
 from functools import lru_cache
-from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -58,8 +57,8 @@ class Config:
     def accumulator_values(self):
         return (
             8
-            * floordiv(self.group_tile_m, 16 * self.waves_per_group_m)
-            * floordiv(self.group_tile_n, 16 * self.waves_per_group_n)
+            * (self.group_tile_m // (16 * self.waves_per_group_m))
+            * (self.group_tile_n // (16 * self.waves_per_group_n))
         )
 
     @property
@@ -106,14 +105,14 @@ def validate_config(config, shape=(16, 1024, 8192)):
         raise ValueError("gfx11 cache modifiers must fit three bits")
     staging_tiles = ((bk, bn),) if config.left_in_registers else ((bm, bk), (bk, bn))
     for rows, columns in staging_tiles:
-        chunks = floordiv(columns, 8)
+        chunks = columns // 8
         if (
             columns % 8
             or chunks > config.compute_threads
             or config.compute_threads % chunks
         ):
             raise ValueError("Copy geometry must distribute aligned eight-BF16 chunks")
-        if rows % floordiv(config.compute_threads, chunks):
+        if rows % (config.compute_threads // chunks):
             raise ValueError(
                 "Every cooperative staging thread must own complete chunks"
             )
@@ -137,7 +136,7 @@ def _predicated_copy(
     values = fx.size(coordinates.shape[0]).to_py_value()
     rest_rows = fx.size(coordinates.shape[1]).to_py_value()
     rest_columns = fx.size(coordinates.shape[2]).to_py_value()
-    atoms = floordiv(values, width)
+    atoms = values // width
     # The leading value mode has one boolean per vector, not per BF16.
     predicate = fx.make_rmem_tensor(
         fx.make_layout(
@@ -248,7 +247,7 @@ def _matmul_bf16(
     BLOCK_M = GROUP_TILE_M * WAVE_GROUPS_M
     BLOCK_N = GROUP_TILE_N * WAVE_GROUPS_N
     THREADS_PER_GROUP = 32 * WAVES_M * WAVES_N
-    wave_group = floordiv(fx.thread_idx.x, THREADS_PER_GROUP)
+    wave_group = fx.thread_idx.x // THREADS_PER_GROUP
     thread_id_in_wave_group = fx.thread_idx.x % THREADS_PER_GROUP
 
     lds_address_spaces = ir.ArrayAttr.get(
@@ -406,8 +405,8 @@ def _matmul_bf16(
         # Cooperatively load contiguous K chunks for the padded A tile in LDS.
         a_staging_thread_layout = fx.make_ordered_layout(
             (
-                floordiv(THREADS_PER_GROUP, floordiv(STAGE_K, 8)),
-                floordiv(STAGE_K, 8),
+                THREADS_PER_GROUP // (STAGE_K // 8),
+                STAGE_K // 8,
             ),
             (1, 0),
         )
@@ -433,8 +432,8 @@ def _matmul_bf16(
     )
     b_staging_thread_layout = fx.make_ordered_layout(
         (
-            floordiv(THREADS_PER_GROUP, floordiv(GROUP_TILE_N, 8)),
-            floordiv(GROUP_TILE_N, 8),
+            THREADS_PER_GROUP // (GROUP_TILE_N // 8),
+            GROUP_TILE_N // 8,
         ),
         (1, 0),
     )
@@ -469,7 +468,7 @@ def _matmul_bf16(
         # Divide the three fragment axes into three inner and three outer axes.
         # For example, (16, 2, 2) becomes (16, 2, 1, 1, 1, 2) for two K steps.
         a_compute_tiled = fx.flat_divide(
-            a_compute_fragment, (MMA_K, floordiv(GROUP_TILE_M, MMA_M * WAVES_M), 1)
+            a_compute_fragment, (MMA_K, GROUP_TILE_M // (MMA_M * WAVES_M), 1)
         )
         a_r_destination = a_r_tile
     else:
@@ -573,7 +572,7 @@ def _matmul_bf16(
         lds_barrier()
 
     def compute_stage():
-        for inner_k in fx.range_constexpr(floordiv(STAGE_K, MMA_K)):
+        for inner_k in fx.range_constexpr(STAGE_K // MMA_K):
             if fx.const_expr(LEFT_IN_REGISTERS):
                 # Keep the three inner axes that match a_r_tile. The outer
                 # register-slot and M axes have one tile each, so only K varies.

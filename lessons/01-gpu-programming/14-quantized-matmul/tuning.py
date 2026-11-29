@@ -4,7 +4,6 @@ import json
 import runpy
 from dataclasses import asdict, replace
 from functools import partial
-from operator import floordiv
 from pathlib import Path
 from statistics import median
 
@@ -192,7 +191,7 @@ def tune(
             if m > best.group_tile_m:
                 for traversal in (2, 4, 8):
                     if (
-                        m > (floordiv(traversal, 2)) * best.group_tile_m
+                        m > (traversal // 2) * best.group_tile_m
                         and n > best.group_tile_n
                     ):
                         screen(replace(best, traversal_group_m=traversal))

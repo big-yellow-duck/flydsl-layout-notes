@@ -3,7 +3,6 @@
 import argparse
 import runpy
 from dataclasses import asdict, replace
-from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -27,14 +26,14 @@ PAIR_COUNT = 16 * 256
 def _decode_all_pairs(direct: fx.Tensor):
     index = fx.block_idx.x * THREADS + fx.thread_idx.x
     code = (index % 16).to(fx.Uint32)
-    scale = (floordiv(index, 16)).to(fx.Int32)
+    scale = (index // 16).to(fx.Int32)
     direct[index] = scale_weight(code, scale)
 
 
 @flyc.jit
 def _launch_decode_all_pairs(direct: fx.Tensor):
     _decode_all_pairs(direct).launch(
-        grid=(floordiv(PAIR_COUNT, THREADS), 1, 1), block=(THREADS, 1, 1)
+        grid=(PAIR_COUNT // THREADS, 1, 1), block=(THREADS, 1, 1)
     )
 
 
@@ -69,7 +68,7 @@ def check_full_range(config, baseline):
     codes = torch.cat((codes, codes[:1])).to(torch.uint8)
     scales = torch.cat((scales, scales[:1])).to(torch.uint8)
     packed = codes[::2].clone()
-    packed[: floordiv(codes.numel(), 2)] |= codes[1::2] << 4
+    packed[: codes.numel() // 2] |= codes[1::2] << 4
     a = torch.ones((1, 1), dtype=torch.bfloat16, device="cuda")
     for right_in_registers in (False, True):
         output = check_matmul(

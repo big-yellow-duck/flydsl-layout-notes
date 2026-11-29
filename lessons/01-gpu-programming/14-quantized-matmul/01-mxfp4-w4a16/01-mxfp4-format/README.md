@@ -12,13 +12,13 @@ A full MXFP4 block represents 32 weights. Each packed byte holds two four-bit co
 | `b_scales` | `(1,)` | One E8M0 scale stored as a `uint8` byte |
 | Dequantized weights | `(32,)` | 32 decoded values multiplied by the same scale |
 
-For weight index `i` from 0 to 31, read `b_packed[floordiv(i, 2)]`. The low nibble (bits 0–3) gives the code for even `i`, and the high nibble (bits 4–7) gives the code for odd `i`. Both weights use `b_scales[0]`.
+For weight index `i` from 0 to 31, read `b_packed[i // 2]`. The low nibble (bits 0–3) gives the code for even `i`, and the high nibble (bits 4–7) gives the code for odd `i`. Both weights use `b_scales[0]`.
 
 For example, if the first byte is `0x32`, weight 0 uses code `0x2` and weight 1 uses code `0x3`. These decode to `1.0` and `1.5`. With a scale byte of `126`, the shared multiplier is `0.5`, so the first two dequantized weights are `0.5` and `0.75`.
 
 ### When the final block is partial
 
-In this lesson's packing layout, a 1D vector of 24 weights uses 12 packed bytes and one scale. For any valid index `i`, the scale is still `b_scales[floordiv(i, 32)]`. A vector of 56 weights uses 28 packed bytes and two scales. The first covers indices 0–31, and the second covers indices 32–55.
+In this lesson's packing layout, a 1D vector of 24 weights uses 12 packed bytes and one scale. For any valid index `i`, the scale is still `b_scales[i // 32]`. A vector of 56 weights uses 28 packed bytes and two scales. The first covers indices 0–31, and the second covers indices 32–55.
 
 The decoder needs the logical weight count to check bounds before reading or writing. For example, vectors of 23 and 24 weights both use 12 bytes. With 23 weights, the last byte's high nibble is unused and the decoded shape is `(23,)`. Checkpoint exporters may pad the final block to 32 slots, so the stored shape depends on the export layout.
 
@@ -51,8 +51,8 @@ Store the logical weight matrix as `(N, K)`, with one output channel per row and
 
 | Tensor | Shape | Lookup for output channel `n` and input feature `k` |
 | --- | --- | --- |
-| `b_packed` | `(N, ceildiv(K, 2))` | `b_packed[n, floordiv(k, 2)]`, low nibble for even `k`, high for odd `k` |
-| `b_scales` | `(N, ceildiv(K, 32))` | `b_scales[n, floordiv(k, 32)]` |
+| `b_packed` | `(N, ceildiv(K, 2))` | `b_packed[n, k // 2]`, low nibble for even `k`, high for odd `k` |
+| `b_scales` | `(N, ceildiv(K, 32))` | `b_scales[n, k // 32]` |
 | Dequantized weights | `(N, K)` | One decoded value at `[n, k]` |
 
 In the [2D practice](2d/practice.py), derive the input shapes, then select the matching weight and scale rows for each output channel. The exercise decodes each row with the 1D solution and stacks the results. With `N = 2` and `K = 33`, each row has 17 packed bytes and two scales. In row 0, weight 32 uses the low nibble of byte 16 (`0x2` in `0x32`) and scale byte 128, giving `1.0 × 2 = 2.0`.
@@ -117,7 +117,7 @@ The next exercise uses B with shape `(K,N) = (33,3)` and packs adjacent codes fr
 
 ![Rows 0 through 31 of B share one scale per column. Row 32 uses a new scale row. In column 1, E8M0 bytes 127 and 126 give scales 1 and 0.5.](../../../../../assets/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/block-scales.svg)
 
-Follow column 1 down the diagram. The same code `0x1` would give `0.5` in the first block and `0.25` in the second block. The code and scale are addressed separately. The scale row is `floordiv(k, 32)` for K coordinate `k`.
+Follow column 1 down the diagram. The same code `0x1` would give `0.5` in the first block and `0.25` in the second block. The code and scale are addressed separately. The scale row is `k // 32` for K coordinate `k`.
 
 This lesson packs the weight codes consecutively in row-major order. Even flat indices use a byte's low nibble, the low four bits. Odd flat indices use its high nibble. In the exercise, byte `0x32` holds code `0x2` for `B[0,2]` in its low nibble and code `0x3` for `B[1,0]` in its high nibble. The row boundary falls between the two nibbles.
 
@@ -129,7 +129,7 @@ If `B[32,1]` has code `0x1`, which scale byte applies, and what value does the d
 
 <details><summary>Answer</summary>
 
-The scale is `b_scales[1,1] = 126` because `floordiv(32, 32) = 1`. Code `0x1` has magnitude `0.5`, so the decoded value is `0.5 × 2^(126 − 127) = 0.25`.
+The scale is `b_scales[1,1] = 126` because `32 // 32 = 1`. Code `0x1` has magnitude `0.5`, so the decoded value is `0.5 × 2^(126 − 127) = 0.25`.
 
 </details>
 

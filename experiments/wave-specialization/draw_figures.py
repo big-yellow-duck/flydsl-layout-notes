@@ -2,7 +2,6 @@
 
 import json
 import sys
-from operator import floordiv
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
@@ -54,7 +53,7 @@ def ownership(config):
     d.arrow(288, 348, 337, 348)
     d.box(351, 176, 248, 365, TEAL)
     d.text(366, 194, "SHARED LDS RING", 21)
-    cell_height = min(82, floordiv(260, stages))
+    cell_height = min(82, 260 // stages)
     for stage in range(stages):
         y = 243 + stage * cell_height
         d.box(368, y, 214, cell_height - 10, "white")
@@ -123,7 +122,7 @@ def handoffs(config):
     for x, label in headers:
         d.text(x, 163, label, 17)
     for tile in range(tiles):
-        stage, generation = tile % stages, floordiv(tile, stages) + 1
+        stage, generation = tile % stages, tile // stages + 1
         y = 202 + tile * 42
         d.box(30, y - 3, 896, 38, GOLD if stage == 0 else "white")
         for x, value in (
@@ -155,7 +154,7 @@ def handoffs(config):
         19,
     )
     partial = bk * (2**tiles - 1)
-    total = floordiv(partial * splits * (splits + 1), 2)
+    total = partial * splits * (splits + 1) // 2
     d.text(
         32,
         y + 134,

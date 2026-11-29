@@ -1,7 +1,6 @@
 """Reproduce the single-kernel split-K lesson diagrams (requires Pillow)."""
 
 from html import escape
-from operator import floordiv
 
 from draw_lesson_visuals import BLUE, GOLD, PURPLE, TEAL, Diagram
 
@@ -38,7 +37,7 @@ def grouped_split_order():
     ]
     for logical_id, (row, col, split) in enumerate(visits):
         x = 32 + (logical_id % 4) * 230
-        y = 158 + (floordiv(logical_id, 4)) * 110
+        y = 158 + (logical_id // 4) * 110
         d.box(x, y, 213, 86, BLUE if split == 0 else TEAL)
         d.text(x + 10, y + 12, f"ID {logical_id}: row {row}, col {col}", 18)
         d.text(x + 10, y + 46, f"K split {split}; tile ID {row * 2 + col}", 18)

@@ -9,7 +9,6 @@ import ast
 import runpy
 import tempfile
 from dataclasses import fields
-from operator import floordiv
 from pathlib import Path
 
 import torch
@@ -98,7 +97,7 @@ def check(module, config):
         for name, field in fields_by_parameter.items()
         if name in run.func.__annotations__
     }
-    tiles_m, tiles_n = floordiv(m, config.group_tile_m), floordiv(n, config.group_tile_n)
+    tiles_m, tiles_n = m // config.group_tile_m, n // config.group_tile_n
     logical_blocks = tiles_m * tiles_n * config.split_k
     partial_count = logical_blocks * config.group_tile_m * config.group_tile_n
     counter_count = (
@@ -121,7 +120,7 @@ def check(module, config):
     a, b = a_cpu.cuda(), b_cpu.cuda()
     reference = (a_cpu.float() @ b_cpu.float()).to(torch.bfloat16)
     gm, gn = getattr(config, "wave_groups_m", 1), getattr(config, "wave_groups_n", 1)
-    physical_m, physical_n = floordiv(tiles_m, gm), floordiv(tiles_n, gn)
+    physical_m, physical_n = tiles_m // gm, tiles_n // gn
     width = min(config.traversal_group_m, physical_m)
     # Independent specification: grouped physical blocks, then wave rows/columns.
     expected = torch.tensor(

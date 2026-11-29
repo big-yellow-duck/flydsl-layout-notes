@@ -22,7 +22,6 @@ from datetime import UTC, datetime
 from functools import lru_cache, partial
 from importlib.metadata import version
 from itertools import product
-from operator import floordiv
 from pathlib import Path
 
 import torch
@@ -289,7 +288,7 @@ def raw_candidates(exhaustive=False):
             wave_arrangements = [
                 (wm, wn)
                 for wm, wn in product((1, 2, 4, 8), repeat=2)
-                if wm <= floordiv(bm, 16) and wm * wn in (1, 2, 4, 8)
+                if wm <= bm // 16 and wm * wn in (1, 2, 4, 8)
             ]
             for bn, bk, (wm, wn), split_k in product(
                 block_columns, block_reductions, wave_arrangements, (1, 2, 4)

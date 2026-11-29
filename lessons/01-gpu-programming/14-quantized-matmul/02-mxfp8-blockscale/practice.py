@@ -2,7 +2,6 @@
 
 import argparse
 import runpy
-from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -185,7 +184,7 @@ def _lookup_e4m3_subnormals(word):
 
 def _subnormal_byte(table, value_id):
     # One lookup word holds four consecutive values from the staging chunk.
-    return ((table[floordiv(value_id, 4)] >> (8 * (value_id % 4))) & 255).to(fx.Int32)
+    return ((table[value_id // 4] >> (8 * (value_id % 4))) & 255).to(fx.Int32)
 
 
 def _decode_scaled_e4m3(code, scale_byte, subnormal_byte):
@@ -214,7 +213,7 @@ def _load_left_tail(resource, row, column, m, k, cache_modifier):
         scf.yield_([word.ir_value()])
     with ir.InsertionPoint(edge.else_block):
         if k % 8:
-            valid_suffix = (column == floordiv(k, 8) * 8) & (row < m)
+            valid_suffix = (column == k // 8 * 8) & (row < m)
             suffix_offset = valid_suffix.select(offset, m * k)
             word = _load_tail_bytes(
                 resource, suffix_offset, k % 8, fx.Uint64, cache_modifier
@@ -257,7 +256,7 @@ def _matmul_mxfp8(
     BLOCK_M = GROUP_TILE_M * WAVE_GROUPS_M
     BLOCK_N = GROUP_TILE_N * WAVE_GROUPS_N
     THREADS_PER_GROUP = 32 * WAVES_M * WAVES_N
-    wave_group = floordiv(fx.thread_idx.x, THREADS_PER_GROUP)
+    wave_group = fx.thread_idx.x // THREADS_PER_GROUP
     thread_id_in_wave_group = fx.thread_idx.x % THREADS_PER_GROUP
     lds_address_spaces = ir.ArrayAttr.get(
         [ir.Attribute.parse("#gpu.address_space<workgroup>")]
@@ -313,7 +312,7 @@ def _matmul_mxfp8(
     blocks_n = fx.size(c_block_tiles.shape[3]).to_py_value()
     group_m_width = min(GROUP_M, blocks_m)
     # Consecutive splits share an output tile. Decode the output tile ID next.
-    output_block_id = floordiv(fx.block_idx.x, SPLIT_K)
+    output_block_id = fx.block_idx.x // SPLIT_K
     split_id = fx.block_idx.x % SPLIT_K
     full_m_groups, tail_rows = divmod(blocks_m, group_m_width)
     full_rows = full_m_groups * group_m_width
@@ -383,28 +382,28 @@ def _matmul_mxfp8(
     c_accum.fill(0)
 
     # Staging ownership. Every lane loads eight contiguous FP8 bytes per chunk.
-    LEFT_K_THREADS = floordiv(STAGE_K, 8)
-    LEFT_M_THREADS = floordiv(THREADS_PER_GROUP, LEFT_K_THREADS)
-    LEFT_ROWS_PER_THREAD = floordiv(GROUP_TILE_M, LEFT_M_THREADS)
-    a_m_lane = floordiv(thread_id_in_wave_group, LEFT_K_THREADS)
+    LEFT_K_THREADS = STAGE_K // 8
+    LEFT_M_THREADS = THREADS_PER_GROUP // LEFT_K_THREADS
+    LEFT_ROWS_PER_THREAD = GROUP_TILE_M // LEFT_M_THREADS
+    a_m_lane = thread_id_in_wave_group // LEFT_K_THREADS
     a_k_col = thread_id_in_wave_group % LEFT_K_THREADS * 8
     a_codes = fx.make_rmem_tensor(LEFT_ROWS_PER_THREAD, fx.Uint64)
     a_scale_bytes = fx.make_rmem_tensor(LEFT_ROWS_PER_THREAD, fx.Uint8)
 
     if fx.const_expr(not RIGHT_IN_REGISTERS):
-        RIGHT_N_THREADS = floordiv(GROUP_TILE_N, 8)
-        RIGHT_K_THREADS = floordiv(THREADS_PER_GROUP, RIGHT_N_THREADS)
-        RIGHT_ROWS_PER_THREAD = floordiv(STAGE_K, RIGHT_K_THREADS)
-        b_k_lane = floordiv(thread_id_in_wave_group, RIGHT_N_THREADS)
+        RIGHT_N_THREADS = GROUP_TILE_N // 8
+        RIGHT_K_THREADS = THREADS_PER_GROUP // RIGHT_N_THREADS
+        RIGHT_ROWS_PER_THREAD = STAGE_K // RIGHT_K_THREADS
+        b_k_lane = thread_id_in_wave_group // RIGHT_N_THREADS
         b_n_col = thread_id_in_wave_group % RIGHT_N_THREADS * 8
         global_n_col = output_group_col * GROUP_TILE_N + b_n_col
         if fx.const_expr(STAGE_K in (16, 32)):
             ROW_SLOTS_PER_SCALE = RIGHT_ROWS_PER_THREAD
         elif fx.const_expr(STAGE_K % MX_BLOCK_K == 0 and MX_BLOCK_K % RIGHT_K_THREADS == 0):
-            ROW_SLOTS_PER_SCALE = floordiv(MX_BLOCK_K, RIGHT_K_THREADS)
+            ROW_SLOTS_PER_SCALE = MX_BLOCK_K // RIGHT_K_THREADS
         else:
             ROW_SLOTS_PER_SCALE = 1
-        RIGHT_SCALE_SLOTS = floordiv(RIGHT_ROWS_PER_THREAD, ROW_SLOTS_PER_SCALE)
+        RIGHT_SCALE_SLOTS = RIGHT_ROWS_PER_THREAD // ROW_SLOTS_PER_SCALE
         b_codes = fx.make_rmem_tensor(RIGHT_ROWS_PER_THREAD, fx.Uint64)
         b_scale_words = fx.make_rmem_tensor(RIGHT_SCALE_SLOTS, fx.Uint64)
 
@@ -434,12 +433,12 @@ def _matmul_mxfp8(
         )
         b_r_destination = b_r_tile
         b_compute_fragment = thread_mma.make_fragment_B(b_group_model)
-        B_COLUMNS_PER_THREAD = floordiv(GROUP_TILE_N, MMA_N * WAVES_N)
+        B_COLUMNS_PER_THREAD = GROUP_TILE_N // (MMA_N * WAVES_N)
         # Use 16-row slots when a stage starts between two scale boundaries.
         B_REGISTER_ROWS_PER_SCALE = MX_BLOCK_K if STAGE_K % MX_BLOCK_K == 0 else MMA_K
-        B_REGISTER_SCALE_SLOTS = floordiv(STAGE_K, B_REGISTER_ROWS_PER_SCALE)
+        B_REGISTER_SCALE_SLOTS = STAGE_K // B_REGISTER_ROWS_PER_SCALE
         b_register_codes = fx.make_rmem_tensor(
-            (floordiv(STAGE_K, 8)) * B_COLUMNS_PER_THREAD, fx.Uint64
+            (STAGE_K // 8) * B_COLUMNS_PER_THREAD, fx.Uint64
         )
         b_register_scale_bytes = fx.make_rmem_tensor(
             B_REGISTER_SCALE_SLOTS * B_COLUMNS_PER_THREAD, fx.Uint8
@@ -448,7 +447,7 @@ def _matmul_mxfp8(
             b_compute_fragment, (MMA_K, B_COLUMNS_PER_THREAD, 1)
         )
         # gfx11 WMMA duplicates each lane's B column in the other half-wave.
-        wave_n = floordiv(floordiv(thread_id_in_wave_group, 32), WAVES_M)
+        wave_n = thread_id_in_wave_group // 32 // WAVES_M
         b_first_column = output_group_col * GROUP_TILE_N + wave_n * MMA_N
         b_first_column = b_first_column + thread_id_in_wave_group % MMA_N
     else:
@@ -512,13 +511,13 @@ def _matmul_mxfp8(
                 valid_n = b_column < n
             for scale_slot in fx.range_constexpr(B_REGISTER_SCALE_SLOTS):
                 first_k = tile_k * STAGE_K + scale_slot * B_REGISTER_ROWS_PER_SCALE
-                scale_offset_b = (floordiv(first_k, MX_BLOCK_K)) * n + b_column
+                scale_offset_b = (first_k // MX_BLOCK_K) * n + b_column
                 if fx.const_expr(HAS_N_TAIL):
                     scale_offset_b = valid_n.select(scale_offset_b, SCALE_ROWS * n)
                 b_register_scale_bytes[column_slot * B_REGISTER_SCALE_SLOTS + scale_slot] = _load_buffer_word(
                     b_scale_resource, scale_offset_b, fx.Uint8, RIGHT_CACHE_MODIFIER
                 )
-            for chunk in fx.range_constexpr(floordiv(STAGE_K, 8)):
+            for chunk in fx.range_constexpr(STAGE_K // 8):
                 if fx.const_expr(n == 1 and k % 8 == 0):
                     # Eight consecutive K values form one complete packed word.
                     first_k = tile_k * STAGE_K + chunk * 8
@@ -536,7 +535,7 @@ def _matmul_mxfp8(
                             b_resource, b_byte_offset, fx.Uint8, RIGHT_CACHE_MODIFIER
                         )
                         word = word | (code.to(fx.Uint64) << (value_id * 8))
-                b_register_codes[column_slot * (floordiv(STAGE_K, 8)) + chunk] = word
+                b_register_codes[column_slot * (STAGE_K // 8) + chunk] = word
 
     def load_b_stage(tile_k, check_boundary):
         first_row = tile_k * STAGE_K + b_k_lane
@@ -624,14 +623,14 @@ def _matmul_mxfp8(
                     ]
                 ).to(fx.Int32)
                 for chunk_in_scale in fx.range_constexpr(
-                    floordiv(B_REGISTER_ROWS_PER_SCALE, 8)
+                    B_REGISTER_ROWS_PER_SCALE // 8
                 ):
                     chunk = (
-                        scale_slot * (floordiv(B_REGISTER_ROWS_PER_SCALE, 8))
+                        scale_slot * (B_REGISTER_ROWS_PER_SCALE // 8)
                         + chunk_in_scale
                     )
                     word = fx.Uint64(
-                        b_register_codes[column_slot * (floordiv(STAGE_K, 8)) + chunk]
+                        b_register_codes[column_slot * (STAGE_K // 8) + chunk]
                     )
                     subnormals = _lookup_e4m3_subnormals(word)
                     for value_id in fx.range_constexpr(8):
@@ -644,7 +643,7 @@ def _matmul_mxfp8(
                             valid_k = tile_k * STAGE_K + local_k < k
                             value = valid_k.select(value, fx.BFloat16(0.0))
                         b_compute_fragment[
-                            (local_k % MMA_K, column_slot, floordiv(local_k, MMA_K))
+                            (local_k % MMA_K, column_slot, local_k // MMA_K)
                         ] = value
 
     def publish_stage(tile_k):
@@ -680,7 +679,7 @@ def _matmul_mxfp8(
                 local_row = b_k_lane + row_slot * RIGHT_K_THREADS
                 word = fx.Uint64(b_codes[row_slot])
                 scale_word = fx.Uint64(
-                    b_scale_words[floordiv(row_slot, ROW_SLOTS_PER_SCALE)]
+                    b_scale_words[row_slot // ROW_SLOTS_PER_SCALE]
                 )
                 if fx.const_expr(HAS_K_TAIL):
                     valid_k = tile_k * STAGE_K + local_row < k
@@ -704,7 +703,7 @@ def _matmul_mxfp8(
         lds_barrier()
 
     def compute_stage():
-        for inner_k in fx.range_constexpr(floordiv(STAGE_K, MMA_K)):
+        for inner_k in fx.range_constexpr(STAGE_K // MMA_K):
             a_mma_view = fx.slice(a_group_staging_tiled, (None, None, 0, inner_k))
             a_source = a_lds2reg_thread_copy.partition_S(a_mma_view)
             if fx.const_expr(RIGHT_IN_REGISTERS):

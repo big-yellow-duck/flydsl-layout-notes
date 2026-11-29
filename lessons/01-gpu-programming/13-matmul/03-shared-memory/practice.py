@@ -1,7 +1,6 @@
 """BF16 matmul: 03-shared-memory. See README.md for the exercise."""
 
 import runpy
-from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -58,7 +57,7 @@ def _matmul_bf16(
     c_accums = fx.make_rmem_tensor(fx.make_layout(4, 1), fx.Float32)
     c_accums.fill(0)
     # 4. Stage, synchronize, consume, then synchronize before overwriting LDS.
-    for tile_k in range(floordiv(k, 16)):
+    for tile_k in range(k // 16):
         a_block_view = fx.slice(a_tiled_view, (None, None, block_row, tile_k))
         b_block_view = fx.slice(b_tiled_view, (None, None, tile_k, block_col))
         # The copy coordinate is local to both the global window and its LDS tile.
@@ -94,7 +93,7 @@ def _launch_matmul_bf16(
     stream: fx.Stream = fx.Stream(None),  # noqa: B008 -- native stream default
 ):
     _matmul_bf16(a, b, c, m, n, k).launch(
-        grid=(floordiv(n, 16), floordiv(m, 16), 1), block=(64, 1, 1), stream=stream
+        grid=(n // 16, m // 16, 1), block=(64, 1, 1), stream=stream
     )
 
 

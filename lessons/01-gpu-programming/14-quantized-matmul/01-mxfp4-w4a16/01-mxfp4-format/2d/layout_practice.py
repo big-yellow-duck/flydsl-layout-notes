@@ -1,6 +1,5 @@
 """Trace MXFP4 packed byte offsets, bit shifts, and scale byte offsets."""
 
-from operator import floordiv
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -71,7 +70,7 @@ def solve():
     actual = map_weights(2, 33).cpu().tolist()
     expected = [
         [
-            [n * 17 + floordiv(k, 2), 4 * (k % 2), n * 2 + floordiv(k, 32)]
+            [n * 17 + k // 2, 4 * (k % 2), n * 2 + k // 32]
             for k in range(33)
         ]
         for n in range(2)

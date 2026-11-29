@@ -4,7 +4,6 @@ Run: pixi run python lessons/01-gpu-programming/13-matmul/07-interleaved-loads/s
 """
 
 import runpy
-from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -130,7 +129,7 @@ def _matmul_bf16(
         fx.barrier()
 
     def compute_lds():
-        for inner_k in fx.range_constexpr(floordiv(BLOCK_K, MMA_K)):
+        for inner_k in fx.range_constexpr(BLOCK_K // MMA_K):
             a_mma_view = fx.slice(a_lds_tiled, (None, None, 0, inner_k))
             b_mma_view = fx.slice(
                 b_lds_transposed_tiled, (None, None, 0, inner_k)
@@ -142,7 +141,7 @@ def _matmul_bf16(
             fx.gemm(mma_atom, c_accum, a_r_tile, b_r_tile, c_accum)
 
     if schedule == "serial":
-        for tile_k in range(floordiv(k, BLOCK_K)):
+        for tile_k in range(k // BLOCK_K):
             gmem2reg_load_tile(tile_k)
             reg2lds_copy_tile()
             compute_lds()
@@ -153,7 +152,7 @@ def _matmul_bf16(
         gmem2reg_load_tile(initial_tile_k)
         reg2lds_copy_tile()
 
-        for tile_k in range(floordiv(k, BLOCK_K) - 1):
+        for tile_k in range(k // BLOCK_K - 1):
             next_tile_k = tile_k + 1
             gmem2reg_load_tile(next_tile_k)
             compute_lds()
@@ -186,7 +185,7 @@ def _launch_matmul_bf16(
     stream: fx.Stream = fx.Stream(None),  # noqa: B008 -- native stream default
 ):
     _matmul_bf16(a, b, c, m, n, k, schedule).launch(
-        grid=(floordiv(n, BLOCK_N), floordiv(m, BLOCK_M), 1),
+        grid=(n // BLOCK_N, m // BLOCK_M, 1),
         block=(THREADS_PER_BLOCK, 1, 1),
         stream=stream,
     )
@@ -296,7 +295,7 @@ def check_boundaries(schedule):
         m, n = BLOCK_M, BLOCK_N
         k = BLOCK_K * tiles
         # A's K tiles contain 1,2,4; B contains 1. Expected sums are 64,192,448.
-        tags = (2 ** (floordiv(torch.arange(k, dtype=torch.int32), BLOCK_K))).to(torch.bfloat16)
+        tags = (2 ** (torch.arange(k, dtype=torch.int32) // BLOCK_K)).to(torch.bfloat16)
         a = tags.expand(m, k).contiguous().cuda()
         b = torch.ones((k, n), dtype=torch.bfloat16, device="cuda")
         storage = torch.full((m * n + 16,), -99, dtype=torch.bfloat16, device="cuda")

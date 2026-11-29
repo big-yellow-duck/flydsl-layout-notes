@@ -12,7 +12,7 @@ Each tile descriptor holds its expert, compact start row, valid row count, and t
 
 ## Feed both projections
 
-Gate/up gathers `x[floordiv(sorted_ids[start + row], TOP_K)]`. For B, slice the expert axis, divide its weight view into projection halves, then divide each half into K/N tiles. The slices retain the original row stride of the packed weights.
+Gate/up gathers `x[(sorted_ids[start + row]) // TOP_K]`. For B, slice the expert axis, divide its weight view into projection halves, then divide each half into K/N tiles. The slices retain the original row stride of the packed weights.
 
 Build separate `fx.make_layout_tv` plans for contiguous K chunks of A and N chunks of B. In the aligned default `16×32×32` tile, A's thread layout is `(16, 4):(4, 1)` and its value layout is `(1, 8)`. Thread 5 owns row 1 and K positions 8–15. Partition both the A LDS view and its identity coordinate view with that plan. The coordinate gives the compact row to gather and the K position inside the selected token row. For B, partition the selected global tile with the same plan used by its LDS destination.
 

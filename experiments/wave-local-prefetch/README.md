@@ -15,13 +15,13 @@ The wide configuration uses a **16×64×16 tile per wave**, `wave_groups=2`, `sp
 Follow physical thread 35: it belongs to wave 1 and has local thread ID 3. Its logical block ID is `2*2+1=5`. Stage 09's native layouts then decode that ID into output tile 5, selecting matrix rows 0–15 and columns 320–383.
 
 ```python
-wave_group = floordiv(fx.thread_idx.x, THREADS_PER_GROUP)
+wave_group = fx.thread_idx.x // THREADS_PER_GROUP
 compute_thread_id = fx.thread_idx.x % THREADS_PER_GROUP
 logical_block_id = fx.block_idx.x * WAVE_GROUPS + wave_group
 split_block_coords = fx.idx2crd(logical_block_id, split_block_layout)
 ```
 
-The one-dimensional launch uses `grid=(floordiv(logical_blocks, WAVE_GROUPS), 1, 1)`. Copy and MMA plans use `compute_thread_id`, so their ownership maps stay local to each compute group.
+The one-dimensional launch uses `grid=(logical_blocks // WAVE_GROUPS, 1, 1)`. Copy and MMA plans use `compute_thread_id`, so their ownership maps stay local to each compute group.
 
 | Configuration field | Work it assigns |
 | --- | --- |

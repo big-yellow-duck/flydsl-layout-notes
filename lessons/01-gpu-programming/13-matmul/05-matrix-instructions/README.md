@@ -27,7 +27,7 @@ staging_thread_layout = fx.make_ordered_layout((16, 8), (1, 0))
 staging_value_layout = fx.make_ordered_layout((1, 8), (1, 0))
 ```
 
-The thread layout has strides `(8,1)`. Together with eight contiguous values per thread, it covers a 16×64 copy tile that repeats four times along the rows. Thread 17 starts at local row `floordiv(17, 8)=2`, columns `(17%8)*8=8` through 15. Its other groups use rows 18, 34, and 50. Each thread stages 32 BF16 elements per operand.
+The thread layout has strides `(8,1)`. Together with eight contiguous values per thread, it covers a 16×64 copy tile that repeats four times along the rows. Thread 17 starts at local row `17 // 8=2`, columns `(17%8)*8=8` through 15. Its other groups use rows 18, 34, and 50. Each thread stages 32 BF16 elements per operand.
 
 At block `(x,y)=(1,2)` and `tile_k=2`, thread 17's first group reads A row 130, columns 136–143, and B row 130, columns 72–79. The selected views already carry those block offsets.
 
@@ -119,7 +119,7 @@ The A/B helpers derive thread/value ownership from `mma`. `retile` creates a cop
 After staging each 64-wide K tile and synchronizing, run this inner loop directly inside the outer `tile_k` loop:
 
 ```python
-for inner_k in fx.range_constexpr(floordiv(BLOCK_K, MMA_K)):
+for inner_k in fx.range_constexpr(BLOCK_K // MMA_K):
     a_subview = fx.slice(
         fx.flat_divide(a_lds_view, (BLOCK_M, MMA_K)),
         (None, None, 0, inner_k),
@@ -163,7 +163,7 @@ rmem2gmem_dest = rmem2gmem_thread_copy.partition_D(c_block_view)
 fx.copy(copy_16b, rmem2gmem_source, rmem2gmem_dest)
 ```
 
-`ACCUMULATOR_VALUES = floordiv(BLOCK_M * BLOCK_N, THREADS_PER_BLOCK) = 32`. The C plan derives output ownership from MMA and maps all 4096 values into the selected global block view, retaining row stride 1024.
+`ACCUMULATOR_VALUES = BLOCK_M * BLOCK_N // THREADS_PER_BLOCK = 32`. The C plan derives output ownership from MMA and maps all 4096 values into the selected global block view, retaining row stride 1024.
 
 ## Practice, validation, and timing
 

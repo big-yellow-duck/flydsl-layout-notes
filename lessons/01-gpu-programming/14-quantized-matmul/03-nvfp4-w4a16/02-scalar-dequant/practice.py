@@ -2,7 +2,6 @@
 
 import argparse
 import runpy
-from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -39,11 +38,11 @@ def _dequantize_nvfp4(
     # One thread owns one logical element of dense B.
     flat_index = fx.block_idx.x * block_threads + fx.thread_idx.x
     if flat_index < k * n:
-        row = floordiv(flat_index, n)
+        row = flat_index // n
         column = flat_index % n
 
         # The byte index and shift use the flat index, even across row boundaries.
-        b_packed_byte = fx.Uint8(b_packed[floordiv(flat_index, 2)]).to(fx.Int32)
+        b_packed_byte = fx.Uint8(b_packed[flat_index // 2]).to(fx.Int32)
         nibble = (b_packed_byte >> (4 * (flat_index % 2))) & 0xF
 
         # E2M1 uses one sign bit, two exponent bits and one mantissa bit.

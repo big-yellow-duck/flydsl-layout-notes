@@ -5,7 +5,6 @@ import json
 import runpy
 from dataclasses import dataclass
 from functools import lru_cache, partial
-from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -41,8 +40,8 @@ class Config:
     def accumulator_values(self):
         return (
             8
-            * floordiv(self.group_tile_m, 16 * self.waves_per_group_m)
-            * floordiv(self.group_tile_n, 16 * self.waves_per_group_n)
+            * (self.group_tile_m // (16 * self.waves_per_group_m))
+            * (self.group_tile_n // (16 * self.waves_per_group_n))
         )
 
     @property
@@ -73,16 +72,16 @@ def validate_config(config, shape=(1024, 1024, 1024)):
     ):
         raise ValueError("Block tile must contain whole WMMA groups and K fragments")
     for rows, columns in ((bm, bk), (bk, bn)):
-        chunks = floordiv(columns, 8)
+        chunks = columns // 8
         if columns % 8 or chunks > config.threads or config.threads % chunks:
             raise ValueError("Copy geometry must distribute aligned eight-BF16 chunks")
-        if rows % floordiv(config.threads, chunks):
+        if rows % (config.threads // chunks):
             raise ValueError(
                 "Every cooperative staging thread must own complete chunks"
             )
     if config.traversal_group_m < 1:
         raise ValueError("traversal_group_m must be positive")
-    tile_rows = floordiv(shape[0], bm)
+    tile_rows = shape[0] // bm
     if tile_rows % min(config.traversal_group_m, tile_rows):
         raise ValueError("traversal_group_m must form complete output tile row groups")
     if config.lds_bytes > 65536:
@@ -132,8 +131,8 @@ def _matmul_bf16(
     c_global_view = fx.make_view(
         fx.get_iter(c_buffer), fx.make_layout((m, n), (n, 1))
     )
-    tiles_m = floordiv(m, BLOCK_M)
-    tiles_n = floordiv(n, BLOCK_N)
+    tiles_m = m // BLOCK_M
+    tiles_n = n // BLOCK_N
     flat_block_id = fx.block_idx.x
 
     # For case (1024,1024,1024)
@@ -144,7 +143,7 @@ def _matmul_bf16(
     # block tile order = (2,32,4): (32,1,64)
     group_width = min(GROUP_M, tiles_m)
     block_tile_order = fx.make_layout(
-        (group_width, tiles_n, floordiv(tiles_m, group_width)),
+        (group_width, tiles_n, tiles_m // group_width),
         (tiles_n, 1, group_width * tiles_n),
     )
 
@@ -170,8 +169,8 @@ def _matmul_bf16(
     copy_128b = fx.make_copy_atom(fx.UniversalCopy128b(), fx.BFloat16)
     a_staging_thread_layout = fx.make_ordered_layout(
         (
-            floordiv(THREADS_PER_BLOCK, floordiv(BLOCK_K, 8)),
-            floordiv(BLOCK_K, 8),
+            THREADS_PER_BLOCK // (BLOCK_K // 8),
+            BLOCK_K // 8,
         ),
         (1, 0),
     )
@@ -262,7 +261,7 @@ def _matmul_bf16(
         fx.barrier()
 
     def compute_lds():
-        for inner_k in fx.range_constexpr(floordiv(BLOCK_K, MMA_K)):
+        for inner_k in fx.range_constexpr(BLOCK_K // MMA_K):
             a_mma_view = fx.slice(a_lds_tiled, (None, None, 0, inner_k))
             b_mma_view = fx.slice(
                 b_lds_transposed_tiled, (None, None, 0, inner_k)
@@ -278,7 +277,7 @@ def _matmul_bf16(
     gmem2reg_load_tile(initial_tile_k)
     reg2lds_copy_tile()
 
-    for tile_k in range(floordiv(k, BLOCK_K) - 1):
+    for tile_k in range(k // BLOCK_K - 1):
         next_tile_k = tile_k + 1
         gmem2reg_load_tile(next_tile_k)
         compute_lds()
@@ -337,7 +336,7 @@ def _launch_matmul_bf16(
         WAVES_N=WAVES_N,
         GROUP_M=GROUP_M,
     ).launch(
-        grid=(floordiv(m, BLOCK_M) * floordiv(n, BLOCK_N), 1, 1),
+        grid=(m // BLOCK_M * (n // BLOCK_N), 1, 1),
         block=(THREADS_PER_BLOCK, 1, 1),
         stream=stream,
     )
@@ -463,7 +462,7 @@ def check_boundaries(config):
     checked = []
     for tiles in (1, 2, 3):
         m, n, k = config.group_tile_m, config.group_tile_n, config.stage_k * tiles
-        tags = (2 ** (floordiv(torch.arange(k, dtype=torch.int32), config.stage_k))).to(
+        tags = (2 ** (torch.arange(k, dtype=torch.int32) // config.stage_k)).to(
             torch.bfloat16
         )
         a = tags.expand(m, k).contiguous().cuda()

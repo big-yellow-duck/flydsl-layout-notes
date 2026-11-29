@@ -1,7 +1,6 @@
 """Direct per-assignment BF16 GEMV for sparse decode."""
 
 import runpy
-from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -30,8 +29,8 @@ def _project(
     ATOMIC: fx.Constexpr,
     K_LANES: fx.Constexpr,
 ):
-    WAVES = floordiv(THREADS, WAVE)
-    COLUMNS = floordiv(WAVE, K_LANES)
+    WAVES = THREADS // WAVE
+    COLUMNS = WAVE // K_LANES
     thread_layout = fx.make_ordered_layout((WAVES, K_LANES, COLUMNS), (2, 1, 0))
     thread_coordinate = fx.idx2crd(fx.thread_idx.x, thread_layout)
     wave = fx.get_scalar(thread_coordinate[0])
@@ -45,10 +44,10 @@ def _project(
 
     if (expert >= 0) & (expert < E):
         if fx.const_expr(GATE_UP):
-            row = floordiv(route, TOP_K)
+            row = route // TOP_K
         else:
             row = route
-        A_ROWS = floordiv(R, TOP_K) if GATE_UP else R
+        A_ROWS = R // TOP_K if GATE_UP else R
         B_COLUMNS = 2 * N if GATE_UP else N
         a_global_view = fx.make_view(
             fx.get_iter(a), fx.make_layout((A_ROWS, K), (K, 1))
@@ -89,7 +88,7 @@ def _project(
             else:
                 value = total * weights[route]
                 if fx.const_expr(ATOMIC):
-                    token_output = fx.slice(c, (floordiv(route, TOP_K), None))
+                    token_output = fx.slice(c, (route // TOP_K, None))
                     fx.atomic_add(
                         fx.get_iter(token_output) + channel,
                         value,
@@ -116,7 +115,7 @@ def project(
     K_LANES: fx.Constexpr,
     stream: fx.Stream,
 ):
-    columns = floordiv(THREADS, K_LANES)
+    columns = THREADS // K_LANES
     _project(a, b, ids, weights, c, R, K, N, E, TOP_K, GATE_UP, ATOMIC, K_LANES).launch(
         grid=(fx.ceildiv(N, columns), R, 1),
         block=(THREADS, 1, 1),

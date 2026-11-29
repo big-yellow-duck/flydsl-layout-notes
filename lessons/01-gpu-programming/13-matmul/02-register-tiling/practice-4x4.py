@@ -1,7 +1,6 @@
 """BF16 matmul: 02-register-tiling. See README.md for the exercise."""
 
 import runpy
-from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -99,7 +98,7 @@ def _launch_matmul_bf16(
     stream: fx.Stream = fx.Stream(None),  # noqa: B008 -- native stream default
 ):
     _matmul_bf16(a, b, c, m, n, k).launch(
-        grid=(floordiv(n, BLOCK_M), floordiv(m, BLOCK_N), 1),
+        grid=(n // BLOCK_M, m // BLOCK_N, 1),
         block=(THREADS_PER_BLOCK, 1, 1),
         stream=stream,
     )

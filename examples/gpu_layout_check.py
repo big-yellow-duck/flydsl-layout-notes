@@ -1,6 +1,5 @@
 """Run the lessons and additional native FlyDSL examples on a ROCm GPU."""
 
-from operator import floordiv
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -46,7 +45,7 @@ def extra_kernel(out: fx.Tensor, source: fx.Tensor):
     matrix = fx.make_view(fx.get_iter(source), fx.make_layout((4, 8), (8, 1)))
     zipped = fx.zipped_divide(matrix, (2, 4))
     tile = fx.slice(zipped, (None, (1, 1)))
-    out[tid * 12 + 11] = tile[fx.make_coord(floordiv(tid % 8, 4), tid % 4)]
+    out[tid * 12 + 11] = tile[fx.make_coord(tid % 8 // 4, tid % 4)]
 
 
 @flyc.jit

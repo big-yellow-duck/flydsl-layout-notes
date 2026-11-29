@@ -1,7 +1,6 @@
 """Draw exact SVG and PNG figures for the divider comparison (requires Pillow)."""
 
 from html import escape
-from operator import floordiv
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -99,9 +98,9 @@ def main():
     fig.text(32, 150, "Split each original axis independently.")
     fig.text(512, 150, "Group eight scalar logical indices.")
     fig.grid(
-        32, 190, lambda r, c: 8 * r + c, lambda r, c: COLORS[(floordiv(r, 2)) * 2 + floordiv(c, 4)]
+        32, 190, lambda r, c: 8 * r + c, lambda r, c: COLORS[(r // 2) * 2 + c // 4]
     )
-    fig.grid(512, 190, lambda r, c: 8 * r + c, lambda r, c: COLORS[floordiv(c, 2)])
+    fig.grid(512, 190, lambda r, c: 8 * r + c, lambda r, c: COLORS[c // 2])
     for index, label in enumerate(["(0,0)", "(0,1)", "(1,0)", "(1,1)"]):
         fig.cell(32 + index * 105, 393, label, COLORS[index], 100)
         fig.cell(512 + index * 105, 393, index, COLORS[index], 100)

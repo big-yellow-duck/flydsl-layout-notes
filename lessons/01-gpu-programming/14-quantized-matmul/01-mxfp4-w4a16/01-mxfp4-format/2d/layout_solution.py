@@ -1,6 +1,5 @@
 """Trace MXFP4 packed byte offsets, bit shifts, and scale byte offsets."""
 
-from operator import floordiv
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -29,9 +28,9 @@ def _map_weights(out: fx.Tensor, n: fx.Constexpr, k: fx.Constexpr):
         coordinate = block_coordinates[fx.thread_idx.x]
         channel = fx.get_scalar(coordinate[0])
         weight = fx.get_scalar(coordinate[1])
-        packed_coordinate = fx.make_coord(channel, floordiv(weight, 2))
+        packed_coordinate = fx.make_coord(channel, weight // 2)
         shift = 4 * (weight % 2)
-        scale_coordinate = fx.make_coord(channel, floordiv(weight, 32))
+        scale_coordinate = fx.make_coord(channel, weight // 32)
 
         out[channel, weight, 0] = fx.Int64(fx.get_scalar(fx.crd2idx(packed_coordinate, packed_layout)))
         out[channel, weight, 1] = fx.Int64(shift)
@@ -64,7 +63,7 @@ def solve():
     actual = map_weights(2, 33).cpu().tolist()
     expected = [
         [
-            [n * 17 + floordiv(k, 2), 4 * (k % 2), n * 2 + floordiv(k, 32)]
+            [n * 17 + k // 2, 4 * (k % 2), n * 2 + k // 32]
             for k in range(33)
         ]
         for n in range(2)

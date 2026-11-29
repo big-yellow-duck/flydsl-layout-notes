@@ -4,7 +4,6 @@ These figures illustrate the fixed examples in the READMEs, not GPU execution.
 """
 
 from html import escape
-from operator import floordiv
 
 from draw_divide_comparison import COLORS, INK, Figure
 
@@ -175,8 +174,8 @@ def tiled_copy():
         d.text(32, y - 41, label, 22)
         for offset in range(8):
             x = 32 + offset * 112
-            d.cell(x, y, 3 * offset + 7, COLORS[floordiv(offset, 2)], 105)
-            d.text(x + 4, y + 53, f"i={offset} / T{floordiv(offset, 2)}", 17)
+            d.cell(x, y, 3 * offset + 7, COLORS[offset // 2], 105)
+            d.text(x + 4, y + 53, f"i={offset} / T{offset // 2}", 17)
     d.card(
         32, 251, 315, "partition_S / partition_D", "Describe this thread's views", BLUE
     )
@@ -257,7 +256,7 @@ def tails():
         for local in range(8):
             index = 8 * block + local
             x = 157 + local * 96
-            d.cell(x, y, index, COLORS[floordiv(local, 2)] if index < 19 else GRAY, 90)
+            d.cell(x, y, index, COLORS[local // 2] if index < 19 else GRAY, 90)
             d.text(x + 5, y + 49, "valid" if index < 19 else "skip", 17)
     d.text(
         32,
@@ -303,8 +302,8 @@ def vector_add():
         for local in range(8):
             index = 8 * block + local
             x = 157 + local * 96
-            d.cell(x, y, index, COLORS[floordiv(local, 2)] if index < 9 else GRAY, 90)
-            d.text(x + 2, y + 50, f"T{floordiv(local, 2)} / V{local % 2}", 17)
+            d.cell(x, y, index, COLORS[local // 2] if index < 9 else GRAY, 90)
+            d.text(x + 2, y + 50, f"T{local // 2} / V{local % 2}", 17)
     d.text(
         32,
         357,

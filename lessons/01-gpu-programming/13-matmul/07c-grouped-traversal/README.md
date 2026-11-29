@@ -17,8 +17,8 @@ On Radeon 8060S, the fixed `1024³` host-clock run includes dispatch and synchro
 The [solution](solution.py) launches `(tiles_m * tiles_n, 1, 1)`, or `(256,1,1)` for this workload. Each block already has a scalar physical ID:
 
 ```python
-tiles_m = floordiv(m, BLOCK_M)
-tiles_n = floordiv(n, BLOCK_N)
+tiles_m = m // BLOCK_M
+tiles_n = n // BLOCK_N
 flat_block_id = fx.block_idx.x
 ```
 
@@ -31,7 +31,7 @@ Set `GROUP_M=2`. This counts **tile rows**, each containing 64 matrix rows, so a
 ```python
 group_width = min(GROUP_M, tiles_m)
 block_tile_order = fx.make_layout(
-    (group_width, tiles_n, floordiv(tiles_m, group_width)),
+    (group_width, tiles_n, tiles_m // group_width),
     (tiles_n, 1, group_width * tiles_n),
 )
 ```

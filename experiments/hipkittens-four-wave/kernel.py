@@ -10,7 +10,6 @@ import json
 import runpy
 from dataclasses import dataclass
 from functools import lru_cache
-from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -24,10 +23,10 @@ from lesson_arithmetic import ceildiv
 
 def staging_values(rows, columns, threads):
     for values in (8, 4, 2, 1):
-        chunks = floordiv(columns, values)
+        chunks = columns // values
         if columns % values or chunks > threads or threads % chunks:
             continue
-        if rows % (floordiv(threads, chunks)) == 0:
+        if rows % (threads // chunks) == 0:
             return values
     raise ValueError("Staging threads must own complete vectors")
 
@@ -65,8 +64,8 @@ class Config:
     def accumulator_values(self):
         return (
             8
-            * (floordiv(self.block_m, 16 * self.waves_m))
-            * (floordiv(self.block_n, 16 * self.waves_n))
+            * (self.block_m // (16 * self.waves_m))
+            * (self.block_n // (16 * self.waves_n))
         )
 
     @property
@@ -106,7 +105,7 @@ def validate_config(config, shape=(16, 1024, 8192)):
         raise ValueError("k_unroll must be 1, 2, 4, 8, or 16")
     if config.right_cache_modifier not in (0, 2):
         raise ValueError("Use the measured gfx11 B cache modifiers 0 or 2")
-    logical_blocks = (floordiv(shape[0], bm)) * (floordiv(shape[1], bn)) * config.split_k
+    logical_blocks = (shape[0] // bm) * (shape[1] // bn) * config.split_k
     if logical_blocks % config.wave_groups:
         raise ValueError("Logical blocks must form complete independent wave groups")
     staging_values(bm, bk, config.compute_threads)
@@ -119,7 +118,7 @@ def validate_config(config, shape=(16, 1024, 8192)):
         raise ValueError("Use front or spread global issue")
     if config.group_m < 1:
         raise ValueError("group_m must be positive")
-    tile_rows = floordiv(shape[0], bm)
+    tile_rows = shape[0] // bm
     if tile_rows % min(config.group_m, tile_rows):
         raise ValueError("group_m must form complete output tile row groups")
     if config.lds_bytes > 65536:
@@ -146,13 +145,13 @@ def build(config):
     WAVE_GROUPS = config.wave_groups
     K_UNROLL = config.k_unroll
     RIGHT_CACHE_MODIFIER = config.right_cache_modifier
-    ACCUMULATOR_VALUES = 8 * (floordiv(BLOCK_M, 16 * WAVES_M)) * (floordiv(BLOCK_N, 16 * WAVES_N))
+    ACCUMULATOR_VALUES = 8 * (BLOCK_M // (16 * WAVES_M)) * (BLOCK_N // (16 * WAVES_N))
     LEFT_VALUES = staging_values(BLOCK_M, BLOCK_K, THREADS_PER_GROUP)
     RIGHT_VALUES = staging_values(BLOCK_K, BLOCK_N, THREADS_PER_GROUP)
-    LEFT_CHUNKS = floordiv(BLOCK_M * BLOCK_K, THREADS_PER_GROUP * LEFT_VALUES)
-    RIGHT_CHUNKS = floordiv(BLOCK_K * BLOCK_N, THREADS_PER_GROUP * RIGHT_VALUES)
-    REPEATS_M, REPEATS_N = floordiv(BLOCK_M, 16 * WAVES_M), floordiv(BLOCK_N, 16 * WAVES_N)
-    ATOMS = (floordiv(BLOCK_K, MMA_K)) * REPEATS_M * REPEATS_N
+    LEFT_CHUNKS = BLOCK_M * BLOCK_K // (THREADS_PER_GROUP * LEFT_VALUES)
+    RIGHT_CHUNKS = BLOCK_K * BLOCK_N // (THREADS_PER_GROUP * RIGHT_VALUES)
+    REPEATS_M, REPEATS_N = BLOCK_M // (16 * WAVES_M), BLOCK_N // (16 * WAVES_N)
+    ATOMS = (BLOCK_K // MMA_K) * REPEATS_M * REPEATS_N
     ISSUE_GROUP, FENCE = config.issue_group, config.compiler_fence
     ISSUE_GROUPS = ceildiv(ATOMS, ISSUE_GROUP)
     SCHEDULE = config.schedule
@@ -178,7 +177,7 @@ def build(config):
         k: fx.Constexpr,
     ):
         # Map each physical block's independent wave to one logical block.
-        wave_group = floordiv(fx.thread_idx.x, THREADS_PER_GROUP)
+        wave_group = fx.thread_idx.x // THREADS_PER_GROUP
         compute_thread_id = fx.thread_idx.x % THREADS_PER_GROUP
         logical_block_id = fx.block_idx.x * WAVE_GROUPS + wave_group
         lds_address_spaces = ir.ArrayAttr.get(
@@ -209,15 +208,15 @@ def build(config):
             fx.make_layout((m, n), (n, 1)),
         )
         # Keep the grouped strategy; express block selection with native layouts.
-        tiles_m = floordiv(m, BLOCK_M)
-        tiles_n = floordiv(n, BLOCK_N)
+        tiles_m = m // BLOCK_M
+        tiles_n = n // BLOCK_N
         split_block_layout = fx.make_layout((SPLIT_K, tiles_m * tiles_n), (1, SPLIT_K))
         split_block_coords = fx.idx2crd(logical_block_id, split_block_layout)
         split_id = fx.get_scalar(split_block_coords[0])
         flat_block_id = fx.get_scalar(split_block_coords[1])
         group_width = min(GROUP_M, tiles_m)
         block_tile_order = fx.make_layout(
-            (group_width, tiles_n, floordiv(tiles_m, group_width)),
+            (group_width, tiles_n, tiles_m // group_width),
             (tiles_n, 1, group_width * tiles_n),
         )
         output_tile_offset = fx.crd2idx(flat_block_id, block_tile_order)
@@ -266,15 +265,15 @@ def build(config):
         )
         a_copy_threads = fx.make_ordered_layout(
             (
-                floordiv(THREADS_PER_GROUP, floordiv(BLOCK_K, LEFT_VALUES)),
-                floordiv(BLOCK_K, LEFT_VALUES),
+                THREADS_PER_GROUP // (BLOCK_K // LEFT_VALUES),
+                BLOCK_K // LEFT_VALUES,
             ),
             (1, 0),
         )
         b_copy_threads = fx.make_ordered_layout(
             (
-                floordiv(THREADS_PER_GROUP, floordiv(BLOCK_N, RIGHT_VALUES)),
-                floordiv(BLOCK_N, RIGHT_VALUES),
+                THREADS_PER_GROUP // (BLOCK_N // RIGHT_VALUES),
+                BLOCK_N // RIGHT_VALUES,
             ),
             (1, 0),
         )
@@ -359,7 +358,7 @@ def build(config):
             lds_barrier()
 
         def compute_lds():
-            for inner_k in fx.range_constexpr(floordiv(BLOCK_K, MMA_K)):
+            for inner_k in fx.range_constexpr(BLOCK_K // MMA_K):
                 a_mma_view = fx.slice(a_lds_tiled, (None, None, 0, inner_k))
                 b_mma_view = fx.slice(
                     b_lds_transposed_tiled, (None, None, 0, inner_k)
@@ -395,7 +394,7 @@ def build(config):
                 fx.group(b_fragment, 0, fx.rank(b_fragment)),
                 (RIGHT_VALUES,),
             )
-            for inner_k in fx.range_constexpr(floordiv(BLOCK_K, MMA_K)):
+            for inner_k in fx.range_constexpr(BLOCK_K // MMA_K):
                 a_mma_view = fx.slice(a_lds_tiled, (None, None, 0, inner_k))
                 b_mma_view = fx.slice(
                     b_lds_transposed_tiled, (None, None, 0, inner_k)
@@ -419,14 +418,14 @@ def build(config):
                         ):
                             if FENCE:
                                 fx.rocdl.sched_barrier(0)
-                            issue_index = floordiv(atom_index, ISSUE_GROUP)
+                            issue_index = atom_index // ISSUE_GROUP
                             first = (
-                                floordiv((LEFT_CHUNKS + RIGHT_CHUNKS)
-                                * issue_index, ISSUE_GROUPS)
+                                (LEFT_CHUNKS + RIGHT_CHUNKS)
+                                * issue_index // ISSUE_GROUPS
                             )
                             last = (
-                                floordiv((LEFT_CHUNKS + RIGHT_CHUNKS)
-                                * (issue_index + 1), ISSUE_GROUPS)
+                                (LEFT_CHUNKS + RIGHT_CHUNKS)
+                                * (issue_index + 1) // ISSUE_GROUPS
                             )
                             for chunk in fx.range_constexpr(first, last):
                                 if chunk < LEFT_CHUNKS:
@@ -475,13 +474,13 @@ def build(config):
         # 6. Interleave next-tile input vectors with single WMMA atoms.
 
         # Prologue: make tile 0 visible in LDS before any consumer reads it.
-        tiles_per_split = floordiv(k, BLOCK_K * SPLIT_K)
+        tiles_per_split = k // (BLOCK_K * SPLIT_K)
         initial_tile_k = split_id * tiles_per_split
         gmem2reg_load_tile(initial_tile_k)
         reg2lds_copy_tile()
         # Steady state: prefetch next globals into private registers, consume LDS,
         # protect current readers, then publish the next tile into the same LDS.
-        for group_k in range(floordiv(tiles_per_split - 1, K_UNROLL)):
+        for group_k in range((tiles_per_split - 1) // K_UNROLL):
             for step in fx.range_constexpr(K_UNROLL):
                 next_tile_k = initial_tile_k + group_k * K_UNROLL + step + 1
                 if SCHEDULE == "interleave":
@@ -494,7 +493,7 @@ def build(config):
         for tail in fx.range_constexpr((tiles_per_split - 1) % K_UNROLL):
             next_tile_k = (
                 initial_tile_k
-                + (floordiv(tiles_per_split - 1, K_UNROLL)) * K_UNROLL
+                + ((tiles_per_split - 1) // K_UNROLL) * K_UNROLL
                 + tail
                 + 1
             )
@@ -592,10 +591,7 @@ def build(config):
     ):
         exercise_kernel(a, b, out, partials, counters, m, n, k).launch(
             grid=(
-                floordiv(
-                    floordiv(m, BLOCK_M) * floordiv(n, BLOCK_N) * SPLIT_K,
-                    WAVE_GROUPS,
-                ),
+                m // BLOCK_M * (n // BLOCK_N) * SPLIT_K // WAVE_GROUPS,
                 1,
                 1,
             ),
@@ -663,7 +659,7 @@ def make_workspace(config, shape):
     """Allocate once; only counters need initialization. Reuse on one stream."""
     validate_config(config, shape)
     m, n, _ = shape
-    tiles = (floordiv(m, config.block_m)) * (floordiv(n, config.block_n))
+    tiles = (m // config.block_m) * (n // config.block_n)
     partial_count = tiles * config.split_k * config.block_m * config.block_n
     counter_count = tiles * config.compute_threads
     partial_storage = torch.full(
@@ -711,8 +707,8 @@ def check_boundaries(config):
     ):
         m, n = config.block_m, config.block_n * config.wave_groups
         k = config.block_k * config.split_k * tiles_per_split
-        tile_ids = floordiv(torch.arange(k), config.block_k)
-        split_ids = floordiv(tile_ids, tiles_per_split)
+        tile_ids = torch.arange(k) // config.block_k
+        split_ids = tile_ids // tiles_per_split
         tags = (split_ids + 1) * 2 ** (tile_ids % tiles_per_split)
         a = tags.to(torch.bfloat16).expand(m, k).contiguous().cuda()
         b = torch.ones((k, n), dtype=torch.bfloat16, device="cuda")

@@ -1,7 +1,6 @@
 """Implement BF16 MoE in route order with scalar dot products."""
 
 import runpy
-from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -31,7 +30,7 @@ def _moe_bf16(
 ):
     route, channel = _output_coordinates(R, I, THREADS)
     if channel < I:
-        token = floordiv(route, TOP_K)
+        token = route // TOP_K
         expert = ids[route]
         if (expert >= 0) & (expert < E):
             x_row = fx.slice(x, (token, None))

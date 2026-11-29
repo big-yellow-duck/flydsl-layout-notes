@@ -15,7 +15,7 @@ Use the same program structure in every practice and solution:
 Run `pixi run python tools/check_lesson_style.py --gpu --practices --output /tmp/lesson-style-check` and `pixi run gpu-check` when changing this structure. Preserve existing learner edits and unfinished expressions; temporary completed copies provide practice validation.
 
 - Preserve the coordinate/offset distinction and show parentheses explicitly.
-- Use `lesson_arithmetic.ceildiv` for host-side integer round-up and `operator.floordiv` for floor division. In FlyDSL kernels and launches, use `fx.ceildiv` for integer round-up. When a round-up of compile-time constants feeds a Python shape or range, extract the static result with `.value`.
+- Use `lesson_arithmetic.ceildiv` for host-side integer round-up and `//` for floor division in Python and FlyDSL. In FlyDSL kernels and launches, use `fx.ceildiv` for integer round-up. When a round-up of compile-time constants feeds a Python shape or range, extract the static result with `.value`.
 - Use exact diagrams with readable labels; keep the drawing source in `tools/`.
 - Use native FlyDSL operations in lessons; do not add a Python layout interpreter. Run `pixi run gpu-check` and record the FlyDSL version and target GPU. Use thread-dependent coordinates to check the whole small domain.
 - Link to the relevant upstream source. Mark API patterns, pseudocode, and runnable programs clearly.

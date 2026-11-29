@@ -1,6 +1,5 @@
 """Trace MXFP4 packed byte offsets, bit shifts, and scale byte offsets."""
 
-from operator import floordiv
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -61,7 +60,7 @@ def map_weights(k):
 def solve():
     for k in (23, 24, 32, 56):
         actual = map_weights(k).cpu().tolist()
-        expected = [[floordiv(i, 2), 4 * (i % 2), floordiv(i, 32)] for i in range(k)]
+        expected = [[i // 2, 4 * (i % 2), i // 32] for i in range(k)]
         assert actual == expected
     return f"Weight 32 of the 56-weight vector maps to {actual[32]}."
 

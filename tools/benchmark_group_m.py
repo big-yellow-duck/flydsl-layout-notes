@@ -11,7 +11,6 @@ import runpy
 import statistics
 from dataclasses import asdict, replace
 from functools import partial
-from operator import floordiv
 from pathlib import Path
 
 from matmul_config_archive import config_from_archive
@@ -37,7 +36,7 @@ WAVE_SHAPES = ((1, 1), (1, 2), (2, 1), (2, 2))
 def geometry(config, shape):
     m, n, k = shape
     pm = ceildiv(m, config.group_tile_m * config.wave_groups_m)
-    pn = floordiv(n, config.group_tile_n * config.wave_groups_n)
+    pn = n // (config.group_tile_n * config.wave_groups_n)
     gm = min(config.traversal_group_m, pm)
     return {
         "physical_tile_MN": [
@@ -50,16 +49,16 @@ def geometry(config, shape):
         "physical_blocks": pm * pn * config.split_k,
         "M_span_per_traversal_group": config.group_tile_m * config.wave_groups_m * gm,
         "unique_B_bytes_per_column_and_split": (
-            2 * (floordiv(k, config.split_k)) * config.group_tile_n * config.wave_groups_n
+            2 * (k // config.split_k) * config.group_tile_n * config.wave_groups_n
         ),
         "B_matrix_bytes": 2 * k * n,
         "lds_bytes_per_block": config.lds_bytes,
         "threads_per_block": config.threads,
         "first_blocks_row_split_column": [
             [
-                pid % gm + (floordiv(pid, gm * config.split_k * pn)) * gm,
-                (floordiv(pid, gm)) % config.split_k,
-                (floordiv(pid, gm * config.split_k)) % pn,
+                pid % gm + (pid // (gm * config.split_k * pn)) * gm,
+                (pid // gm) % config.split_k,
+                (pid // (gm * config.split_k)) % pn,
             ]
             for pid in range(min(16, pm * pn * config.split_k))
         ],

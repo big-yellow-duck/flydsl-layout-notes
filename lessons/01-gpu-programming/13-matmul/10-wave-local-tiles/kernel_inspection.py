@@ -10,7 +10,6 @@ import runpy
 import subprocess
 import sys
 from collections import Counter
-from operator import floordiv
 from pathlib import Path
 
 
@@ -107,7 +106,7 @@ def main(here):
         "wavefront_scope_present": 'syncscope("wavefront")' in llvm,
         "LDS_only_metadata_present": '"amdgpu-synchronize-as", !"local"' in llvm,
         "B_SLC_load_sites": slc_loads,
-        "right_staging_BF16_values_per_thread": floordiv(config.stage_k * config.group_tile_n, config.compute_threads),
+        "right_staging_BF16_values_per_thread": config.stage_k * config.group_tile_n // config.compute_threads,
         "native_factory_sha256": hashlib.sha256(
             inspect.getsource(native["_matmul_bf16"]._original_func).encode()
         ).hexdigest(),

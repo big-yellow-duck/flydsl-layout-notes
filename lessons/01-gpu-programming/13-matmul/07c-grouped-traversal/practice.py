@@ -4,7 +4,6 @@ Run: pixi run python lessons/01-gpu-programming/13-matmul/07c-grouped-traversal/
 """
 
 import runpy
-from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -40,8 +39,8 @@ def _matmul_bf16(
     mapping_only: fx.Constexpr = False,
 ):
     # Change only which logical output tile a physical block selects.
-    tiles_m = floordiv(m, BLOCK_M)
-    tiles_n = floordiv(n, BLOCK_N)
+    tiles_m = m // BLOCK_M
+    tiles_n = n // BLOCK_N
     flat_block_id = fx.block_idx.x
     group_width = min(GROUP_M, tiles_m)  # noqa: F841 -- used by practice TODOs
     # Scalar block ID expands row-in-group first, then column, then row group.
@@ -99,15 +98,15 @@ def _matmul_bf16(
         gmem_load_128b = fx.make_copy_atom(fx.rocdl.BufferCopy128b(), fx.BFloat16)
         a_staging_thread_layout = fx.make_ordered_layout(
             (
-                floordiv(THREADS_PER_BLOCK, floordiv(BLOCK_K, 8)),
-                floordiv(BLOCK_K, 8),
+                THREADS_PER_BLOCK // (BLOCK_K // 8),
+                BLOCK_K // 8,
             ),
             (1, 0),
         )
         b_staging_thread_layout = fx.make_ordered_layout(
             (
-                floordiv(THREADS_PER_BLOCK, floordiv(BLOCK_N, 8)),
-                floordiv(BLOCK_N, 8),
+                THREADS_PER_BLOCK // (BLOCK_N // 8),
+                BLOCK_N // 8,
             ),
             (1, 0),
         )
@@ -194,7 +193,7 @@ def _matmul_bf16(
             fx.barrier()
 
         def compute_lds():
-            for inner_k in fx.range_constexpr(floordiv(BLOCK_K, MMA_K)):
+            for inner_k in fx.range_constexpr(BLOCK_K // MMA_K):
                 a_mma_view = fx.slice(a_lds_tiled, (None, None, 0, inner_k))
                 b_mma_view = fx.slice(
                     b_lds_transposed_tiled, (None, None, 0, inner_k)
@@ -210,7 +209,7 @@ def _matmul_bf16(
         gmem2reg_load_tile(initial_tile_k)
         reg2lds_copy_tile()
 
-        for tile_k in range(floordiv(k, BLOCK_K) - 1):
+        for tile_k in range(k // BLOCK_K - 1):
             next_tile_k = tile_k + 1
             gmem2reg_load_tile(next_tile_k)
             compute_lds()
@@ -243,7 +242,7 @@ def _launch_matmul_bf16(
     stream: fx.Stream = fx.Stream(None),  # noqa: B008 -- native stream default
 ):
     _matmul_bf16(a, b, c, m, n, k).launch(
-        grid=(floordiv(m, BLOCK_M) * floordiv(n, BLOCK_N), 1, 1),
+        grid=(m // BLOCK_M * (n // BLOCK_N), 1, 1),
         block=(THREADS_PER_BLOCK, 1, 1),
         stream=stream,
     )
@@ -310,7 +309,7 @@ def matmul_bf16(input, other, *, out=None, stream=None):
         or shape[2] % BLOCK_K
     ):
         raise ValueError("M,N,K must contain complete positive block tiles")
-    tile_rows = floordiv(shape[0], BLOCK_M)
+    tile_rows = shape[0] // BLOCK_M
     if tile_rows % min(GROUP_M, tile_rows):
         raise ValueError("M tiles must form complete row groups")
     if c is not None:
@@ -354,7 +353,7 @@ def _launch_record_tile_order(
     stream: fx.Stream = fx.Stream(None),  # noqa: B008 -- native stream default
 ):
     _matmul_bf16(c, c, c, m, n, BLOCK_K, True).launch(
-        grid=(floordiv(m, BLOCK_M) * floordiv(n, BLOCK_N), 1, 1),
+        grid=(m // BLOCK_M * (n // BLOCK_N), 1, 1),
         block=(THREADS_PER_BLOCK, 1, 1),
         stream=stream,
     )
@@ -364,7 +363,7 @@ def record_tile_order(m, n, *, out=None, device="cuda", stream=None):
     """Record grouped block coordinates for a complete output-tile grid."""
     if m <= 0 or n <= 0 or m % BLOCK_M or n % BLOCK_N:
         raise ValueError("M,N must contain complete positive block tiles")
-    count = 2 * floordiv(m, BLOCK_M) * floordiv(n, BLOCK_N)
+    count = 2 * (m // BLOCK_M) * (n // BLOCK_N)
     device = out.device if out is not None else torch.device(device)
     with torch.cuda.device(device), torch.cuda.stream(stream):
         if out is None:
@@ -413,7 +412,7 @@ def check_boundaries():
         m, n = BLOCK_M, BLOCK_N
         k = BLOCK_K * tiles
         # A's K tiles contain 1,2,4; B contains 1. Expected sums are 64,192,448.
-        tags = (2 ** (floordiv(torch.arange(k, dtype=torch.int32), BLOCK_K))).to(torch.bfloat16)
+        tags = (2 ** (torch.arange(k, dtype=torch.int32) // BLOCK_K)).to(torch.bfloat16)
         a = tags.expand(m, k).contiguous().cuda()
         b = torch.ones((k, n), dtype=torch.bfloat16, device="cuda")
         storage = torch.full((m * n + 16,), -99, dtype=torch.bfloat16, device="cuda")

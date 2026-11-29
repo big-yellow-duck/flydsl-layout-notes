@@ -2,7 +2,6 @@
 
 import argparse
 import runpy
-from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -37,11 +36,11 @@ def _dequantize_mxfp4(
     # One thread owns one logical element of dense B.
     flat_index = fx.block_idx.x * block_threads + fx.thread_idx.x
     if flat_index < k * n:
-        row = floordiv(flat_index, n)
+        row = flat_index // n
         column = flat_index % n
 
         # The byte index and shift use the flat index, even across row boundaries.
-        b_packed_byte = fx.Uint8(b_packed[floordiv(flat_index, 2)]).to(fx.Int32)
+        b_packed_byte = fx.Uint8(b_packed[flat_index // 2]).to(fx.Int32)
         # TODO 1. Fill in nibble.
         nibble = None
         nibble = (b_packed_byte >> (4 * (flat_index % 2))) & 0xF
@@ -56,7 +55,7 @@ def _dequantize_mxfp4(
         value = ((nibble & 8) != 0).select(-magnitude, magnitude)
 
         # One E8M0 scale per column and per 32 rows of B.
-        b_scale_row = floordiv(row, MX_BLOCK_K)
+        b_scale_row = row // MX_BLOCK_K
         b_scale_byte = fx.Uint8(b_scales[b_scale_row, column]).to(fx.Int32)
         # TODO 3. Fill in power.
         power = None

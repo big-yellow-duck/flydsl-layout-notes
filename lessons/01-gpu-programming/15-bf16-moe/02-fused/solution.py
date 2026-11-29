@@ -2,7 +2,6 @@
 
 import runpy
 from functools import partial
-from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -66,7 +65,7 @@ def _launch_moe_bf16(
 def _dispatch(shape, dispatch):
     if dispatch == "auto":
         tokens, hidden, experts, intermediate, top_k = shape
-        if tokens * top_k <= floordiv(experts, 2):
+        if tokens * top_k <= experts // 2:
             return "gemv" if max(hidden, intermediate) <= 512 else "direct-wmma"
         return "grouped"
     if dispatch not in ("gemv", "direct-wmma", "grouped"):

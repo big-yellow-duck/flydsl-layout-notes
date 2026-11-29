@@ -91,7 +91,7 @@ Production barrier mode has no ready/free polling or diagnostic counter writes. 
 
 ```text
 slot = t % lds_stages
-generation = floordiv(t, lds_stages) + 1
+generation = t // lds_stages + 1
 producer waits for free >= (generation-1) * compute_waves
 producer writes A/B, then publishes ready arrivals
 consumer waits for ready >= generation * loader_waves

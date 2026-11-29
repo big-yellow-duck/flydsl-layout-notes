@@ -1,6 +1,5 @@
 """Reproduce the 07c grouped block traversal SVG/PNG pair (requires Pillow)."""
 
-from operator import floordiv
 
 from draw_divide_comparison import COLORS
 from draw_lesson_visuals import Diagram
@@ -36,8 +35,8 @@ def main():
             y = 242 + row * 27
             d.text(x + 7, y + 4, str(row), 14)
             for col in range(4):
-                pid = (floordiv(row, 2)) * 32 + col * 2 + row % 2 if grouped else row * 16 + col
-                color = gold if pid < 2 else (teal if (floordiv(row, 2)) % 2 == 0 else blue)
+                pid = (row // 2) * 32 + col * 2 + row % 2 if grouped else row * 16 + col
+                color = gold if pid < 2 else (teal if (row // 2) % 2 == 0 else blue)
                 d.box(x + 51 + col * 81, y, 77, 25, color)
                 d.text(x + 60 + col * 81, y + 3, str(pid), 15)
     d.text(32, 692, "Trace pid 2: (row,col) = (0,2) before; (0,1) after grouping.", 20)

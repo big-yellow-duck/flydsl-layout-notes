@@ -71,8 +71,8 @@ For `WM` by `WN` wave groups:
 
 ```text
 threads             = 32 * WM * WN
-register_M_tiles    = floordiv(BLOCK_M, 16 * WM)
-register_N_tiles    = floordiv(BLOCK_N, 16 * WN)
+register_M_tiles    = BLOCK_M // (16 * WM)
+register_N_tiles    = BLOCK_N // (16 * WN)
 accumulators/thread = 8 * register_M_tiles * register_N_tiles
 ```
 
@@ -126,7 +126,7 @@ Trace stage 0. First, copy K=0–15 from LDS into operand registers and update t
 The solution allocates MMA operand fragments for K=16 and slices each LDS stage into matching subviews. As in 07c, `a_lds_tiled` and `b_lds_transposed_tiled` name those tiled views. The helpers `gmem2reg_load_tile`, `reg2lds_copy_tile`, and `compute_lds` handle global prefetch, LDS publication, and compute respectively. This API fragment shows the compute step:
 
 ```python
-for inner_k in fx.range_constexpr(floordiv(BLOCK_K, MMA_K)):
+for inner_k in fx.range_constexpr(BLOCK_K // MMA_K):
     a_mma_view = fx.slice(a_lds_tiled, (None, None, 0, inner_k))
     b_mma_view = fx.slice(b_lds_transposed_tiled, (None, None, 0, inner_k))
     a_r_source = a_lds2reg_thread_copy.partition_S(a_mma_view)
@@ -145,15 +145,15 @@ Each staging chunk contains eight BF16 values, or 128 bits. A is contiguous alon
 ```python
 a_staging_thread_layout = fx.make_ordered_layout(
     (
-        floordiv(THREADS_PER_BLOCK, floordiv(BLOCK_K, 8)),
-        floordiv(BLOCK_K, 8),
+        THREADS_PER_BLOCK // (BLOCK_K // 8),
+        BLOCK_K // 8,
     ),
     (1, 0),
 )
 b_staging_thread_layout = fx.make_ordered_layout(
     (
-        floordiv(THREADS_PER_BLOCK, floordiv(BLOCK_N, 8)),
-        floordiv(BLOCK_N, 8),
+        THREADS_PER_BLOCK // (BLOCK_N // 8),
+        BLOCK_N // 8,
     ),
     (1, 0),
 )
@@ -174,12 +174,12 @@ Global views use `fx.rocdl.make_buffer_tensor` with `BufferCopy128b` for loads a
 Launch a one-dimensional grid `(tiles_m * tiles_n, 1, 1)` and use `block_idx.x` directly as the physical ID. Block selection follows 07c's native layout pattern with `GROUP_M = config.traversal_group_m` (eight in the selected configuration):
 
 ```python
-tiles_m = floordiv(m, BLOCK_M)
-tiles_n = floordiv(n, BLOCK_N)
+tiles_m = m // BLOCK_M
+tiles_n = n // BLOCK_N
 flat_block_id = fx.block_idx.x
 group_width = min(GROUP_M, tiles_m)
 block_tile_order = fx.make_layout(
-    (group_width, tiles_n, floordiv(tiles_m, group_width)),
+    (group_width, tiles_n, tiles_m // group_width),
     (tiles_n, 1, group_width * tiles_n),
 )
 output_tile_offset = fx.crd2idx(flat_block_id, block_tile_order)

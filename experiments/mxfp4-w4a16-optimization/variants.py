@@ -1,6 +1,5 @@
 """Experimental alternatives to the lesson's standalone MXFP4 unpack kernel."""
 
-from operator import floordiv
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -19,20 +18,20 @@ def _unpack_direct_bits(
 ):
     """Unpack E2M1 nibbles and build scaled BF16 bits without an FP8 mapping."""
     element_count = K * N
-    b_packed_count = floordiv(element_count, 2)
+    b_packed_count = element_count // 2
     b_packed_words = fx.make_view(
         fx.recast_iter(fx.Uint32, fx.get_iter(b_packed)),
-        fx.make_layout(floordiv(b_packed_count, 4), 1),
+        fx.make_layout(b_packed_count // 4, 1),
     )
     b_packed_words = fx.rocdl.make_buffer_tensor(
         b_packed_words, num_records_bytes=b_packed_count
     )
     b_scale_words = fx.make_view(
         fx.recast_iter(fx.Uint64, fx.get_iter(b_scales)),
-        fx.make_layout((floordiv(K, 32)) * (floordiv(N, 8)), 1),
+        fx.make_layout((K // 32) * (N // 8), 1),
     )
     b_scale_words = fx.rocdl.make_buffer_tensor(
-        b_scale_words, num_records_bytes=(floordiv(K, 32)) * N
+        b_scale_words, num_records_bytes=(K // 32) * N
     )
 
     word_id = fx.block_idx.x * BLOCK_THREADS + fx.thread_idx.x
@@ -58,9 +57,9 @@ def _unpack_direct_bits(
     codes.store(code_words.bitcast(fx.Uint8))
 
     first_index = word_id * 8
-    row = floordiv(first_index, N)
+    row = first_index // N
     col = first_index % N
-    b_scale_id = (floordiv(row, 32)) * (floordiv(N, 8)) + floordiv(col, 8)
+    b_scale_id = (row // 32) * (N // 8) + col // 8
     b_scale_word = fx.Uint64(fx.get_scalar(b_scale_words[b_scale_id]))
     output = fx.make_rmem_tensor(8, fx.BFloat16)
     for value_id in fx.range_constexpr(8):
@@ -109,7 +108,7 @@ def launch_direct_unpack(
     stream: fx.Stream = fx.Stream(None),  # noqa: B008 -- native stream default
 ):
     _unpack_direct_bits(b_packed, b_scales, b, K, N).launch(
-        grid=(floordiv(floordiv(K * N, 8), BLOCK_THREADS), 1, 1),
+        grid=(K * N // 8 // BLOCK_THREADS, 1, 1),
         block=(BLOCK_THREADS, 1, 1),
         stream=stream,
     )

@@ -5,7 +5,6 @@ import hashlib
 import json
 import runpy
 from dataclasses import asdict, replace
-from operator import floordiv
 from pathlib import Path
 
 
@@ -77,18 +76,18 @@ def main():
     for name, config in configs.items():
         module["validate_config"](config, shape)
         blocks = (
-            floordiv(floordiv(shape[0], config.group_tile_m)
-            * (floordiv(shape[1], config.group_tile_n)), config.wave_groups)
+            shape[0] // config.group_tile_m
+            * (shape[1] // config.group_tile_n) // config.wave_groups
         )
         report["resources"][name] = {
             "configuration": asdict(config),
             "threads_per_block": config.threads,
             "physical_blocks": blocks,
             "lds_bytes_per_block": config.lds_bytes,
-            "logical_A_staging_BF16_per_thread": floordiv(config.group_tile_m
-            * config.stage_k, config.compute_threads),
-            "logical_B_staging_BF16_per_thread": floordiv(config.stage_k
-            * config.group_tile_n, config.compute_threads),
+            "logical_A_staging_BF16_per_thread": config.group_tile_m
+            * config.stage_k // config.compute_threads,
+            "logical_B_staging_BF16_per_thread": config.stage_k
+            * config.group_tile_n // config.compute_threads,
             "accumulator_FP32_per_thread": config.accumulator_values,
         }
         report["validation"][name] = module["solve"](config, shape)

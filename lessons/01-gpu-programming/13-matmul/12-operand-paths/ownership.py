@@ -1,6 +1,5 @@
 """Record native operand-copy offsets for the lesson's 32x64x64 walkthrough."""
 
-from operator import floordiv
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -61,15 +60,15 @@ def solve():
     tid = torch.arange(64)[:, None]
     slot = torch.arange(128)[None, :]
     a_expected = (
-        ((tid % 16) + 16 * (floordiv(slot, 16) % 2)) * 8192 + 16 * floordiv(slot, 32) + slot % 16
+        ((tid % 16) + 16 * (slot // 16 % 2)) * 8192 + 16 * (slot // 32) + slot % 16
     )
     torch.testing.assert_close(a, a_expected.to(torch.int32), rtol=0, atol=0)
     slot = torch.arange(64)[None, :]
-    stage_expected = (floordiv(tid, 8) + 8 * floordiv(slot, 8)) * 1024 + (tid % 8) * 8 + slot % 8
+    stage_expected = (tid // 8 + 8 * (slot // 8)) * 1024 + (tid % 8) * 8 + slot % 8
     torch.testing.assert_close(stage, stage_expected.to(torch.int32), rtol=0, atol=0)
     slot = torch.arange(32)[None, :]
     operand_expected = (
-        (16 + slot % 16) * 64 + tid % 16 + floordiv(tid, 32) * 16 + floordiv(slot, 16) * 32
+        (16 + slot % 16) * 64 + tid % 16 + tid // 32 * 16 + slot // 16 * 32
     )
     torch.testing.assert_close(
         operand, operand_expected.to(torch.int32), rtol=0, atol=0
