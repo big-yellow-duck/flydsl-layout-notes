@@ -36,6 +36,8 @@ Use `lessons/<section>/<number>-<topic>/` with `README.md`, `practice.py`, and `
 
 Use the pinned environment in `pixi.toml` and `pixi.lock`; verify unfamiliar APIs against the installed FlyDSL source. The currently documented baseline is FlyDSL 0.4.1 / ROCm 10 on `gfx1152`; record the environment actually tested rather than assuming it is unchanged.
 
+Use named integer division in lesson code and matching walkthrough snippets. Use `lesson_arithmetic.ceildiv` in host Python for packed sizes and group counts, and `fx.ceildiv` in FlyDSL kernels and launch bridges. Use `operator.floordiv` for integer floor division in both contexts. FlyDSL 0.4.1 supports tracing that operator through its numeric types and has no `fx.floordiv`. For a static `fx.ceildiv` result that must be a Python integer, such as a shape or range extent, read `.value`.
+
 Keep the established boundary: a private module-level `@flyc.kernel` implements the example; a private `@flyc.jit` bridge defines its launch; one public Python launcher validates arguments, infers dimensions, allocates optional output and required scratch, and returns output. `solve()` supplies fixtures, synchronizes, checks, and returns a readable checkpoint. Use names such as `_matmul_bf16`, `_launch_matmul_bf16`, and `matmul_bf16`. Pass tuning parameters explicitly as `fx.Constexpr`; avoid `build` factories and `run`/`launch_for` aliases. Unsupported calls raise descriptive errors. Split-K scratch is allocated only when needed and isolated by config, shape, device, stream, and capture. Expected tables or PyTorch arithmetic provide independent checks, not a replacement Python layout implementation.
 
 For memory lessons, make the access path visible:
