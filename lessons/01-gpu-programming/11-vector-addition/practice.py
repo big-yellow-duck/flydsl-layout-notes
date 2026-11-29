@@ -9,7 +9,7 @@ from flydsl._mlir.dialects import scf
 
 @flyc.kernel
 def _vector_add(left: fx.Tensor, right: fx.Tensor, out: fx.Tensor, count: fx.Constexpr):
-    padded_count = ((count + 7) // 8) * 8
+    padded_count = fx.ceildiv(count, 8) * 8
     # 1. Reuse left/right/out as memory views. Build a separate index-only view.
     coordinate_layout = fx.make_layout(padded_count, 1)
     index_origin = fx.make_int_tuple(0)
@@ -47,7 +47,7 @@ def _launch_vector_add(
     stream: fx.Stream = fx.Stream(None),  # noqa: B008 -- native stream default
 ):
     _vector_add(left, right, out, count).launch(
-        grid=((count + 7) // 8, 1, 1), block=(4, 1, 1), stream=stream
+        grid=(fx.ceildiv(count, 8), 1, 1), block=(4, 1, 1), stream=stream
     )
 
 

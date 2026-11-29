@@ -1,6 +1,7 @@
 """Verify the enlarged MMA's real C ownership with a native tiled-copy kernel."""
 
 import runpy
+from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -50,7 +51,7 @@ def check(m, n, waves_per_group_m, waves_per_group_n):
     torch.cuda.synchronize()
     actual = output.cpu()
     rows, cols = torch.meshgrid(torch.arange(m), torch.arange(n), indexing="ij")
-    wave_m, wave_n = (rows // 16) % waves_per_group_m, (cols // 16) % waves_per_group_n
+    wave_m, wave_n = floordiv(rows, 16) % waves_per_group_m, floordiv(cols, 16) % waves_per_group_n
     expected = cols % 16 + 16 * (rows % 2) + 32 * (wave_m + waves_per_group_m * wave_n)
     torch.testing.assert_close(actual, expected.float(), rtol=0, atol=0)
     owners, counts = torch.unique(actual, return_counts=True)
@@ -59,7 +60,7 @@ def check(m, n, waves_per_group_m, waves_per_group_n):
         torch.arange(32 * waves_per_group_m * waves_per_group_n, dtype=torch.float32),
     )
     assert torch.all(
-        counts == m * n // (32 * waves_per_group_m * waves_per_group_n)
+        counts == floordiv(m * n, 32 * waves_per_group_m * waves_per_group_n)
     ).item()
     positions = torch.nonzero(actual == 17).tolist()
     return {

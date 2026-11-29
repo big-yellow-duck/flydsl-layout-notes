@@ -6,6 +6,8 @@ Run from the repository root:
 Layout algebra is traced by FlyDSL; thread-dependent mappings run on the GPU.
 """
 
+from operator import floordiv
+
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
@@ -81,7 +83,7 @@ def solve():
     # Host code only checks and formats results; it does not implement layouts.
     expected_offsets = [0, 1, 4, 5, 8, 9, 12, 13, 16, 17, 20, 21]
     expected = [
-        [12, thread_id % 2, (thread_id // 2) % 2, thread_id // 4, offset, offset]
+        [12, thread_id % 2, (floordiv(thread_id, 2)) % 2, floordiv(thread_id, 4), offset, offset]
         for thread_id, offset in enumerate(expected_offsets)
     ]
     assert rows == expected, rows

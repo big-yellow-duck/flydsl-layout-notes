@@ -30,7 +30,7 @@ The thread layout distributes 256 threads across 32 rows and eight column chunks
 For thread `tid` and repetition `repeat`, its chunk starts at:
 
 ```text
-row = tid // 8 + repeat * 32       repeat = 0, 1
+row = floordiv(tid, 8) + repeat * 32       repeat = 0, 1
 column = (tid % 8) * 8            eight consecutive columns
 ```
 
@@ -68,7 +68,7 @@ load both global tiles into register fragments → store both to LDS → barrier
 The compute layout is `fx.make_ordered_layout((16,16), (1,0))`, equivalent to `(16,16):(16,1)`. Its coordinates are **output row group, output column group**. Columns vary fastest:
 
 ```text
-thread_row = tid // 16
+thread_row = floordiv(tid, 16)
 thread_col = tid % 16
 output rows = 4*thread_row .. 4*thread_row+3
 output columns = 4*thread_col .. 4*thread_col+3
@@ -94,7 +94,7 @@ b_lds2reg_thread_copy = b_lds2reg_copy_plan.get_slice(thread_coord[1])
 
 `get_slice` chooses a logical slot in a copy plan; it does not launch a thread, loop over 0–15, or load data. The row or column coordinate is already in 0–15. Many physical threads intentionally choose the same slot, then load the same shared elements into their own private registers.
 
-Follow **thread 17**: `17 // 16 = 1`, `17 % 16 = 1`, so its coordinate is `(1,1)` using zero-based indexing—the second thread row and second thread column. It owns output rows 4–7 and columns 4–7 within its block. At `inner_k=2`:
+Follow **thread 17**: `floordiv(17, 16) = 1`, `17 % 16 = 1`, so its coordinate is `(1,1)` using zero-based indexing—the second thread row and second thread column. It owns output rows 4–7 and columns 4–7 within its block. At `inner_k=2`:
 
 | Physical threads | Logical slot | Elements read from the current LDS tile |
 | --- | --- | --- |

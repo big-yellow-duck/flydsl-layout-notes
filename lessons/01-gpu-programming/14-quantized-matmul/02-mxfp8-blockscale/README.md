@@ -4,19 +4,19 @@ Give both A and B E4M3FN values and E8M0 block scales. A scale follows one row a
 
 ## Trace one pair of scales
 
-Use `(M,N,K) = (17,77,46)`. A and B are contiguous row-major `uint8` matrices holding the E4M3FN bit patterns. The scale tensors are `uint8`, with A scales shaped `(M,ceil(K/32))` and B scales shaped `(ceil(K/32),N)`. The last 14 values in each K vector share the second scale. E4M3FN uses exponent bias 7, retains subnormals, and reserves the largest all-ones magnitude code for NaN. An E8M0 byte scales its block by `2^(byte−127)`. Byte `255` supplies a NaN scale. [OCP MX Formats](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf)
+Use `(M,N,K) = (17,77,46)`. A and B are contiguous row-major `uint8` matrices holding the E4M3FN bit patterns. The scale tensors are `uint8`, with A scales shaped `(M,ceildiv(K, 32))` and B scales shaped `(ceildiv(K, 32),N)`. The last 14 values in each K vector share the second scale. E4M3FN uses exponent bias 7, retains subnormals, and reserves the largest all-ones magnitude code for NaN. An E8M0 byte scales its block by `2^(byte−127)`. Byte `255` supplies a NaN scale. [OCP MX Formats](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf)
 
 ![A at row 16 and B at column 76 use different E8M0 scales in the same K block. Their contribution at K 44 is 0.765625.](../../../../assets/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/blockscale-lookups.svg)
 
-Follow `K=44` for `C[16,76]`. Both operands use MX block `44 // 32 = 1`. A's data byte is at offset `16 * 46 + 44 = 780` and its scale byte is at offset `16 * 2 + 1 = 33`. Code `0x7e` is 448, which becomes `1.75` with scale byte 119. B's data byte is at offset `44 * 77 + 76 = 3464` and its scale byte is at offset `1 * 77 + 76 = 153`. Code `0x66` is 56, which becomes `0.4375` with scale byte 120. Their product contributes `0.765625` to the FP32 sum.
+Follow `K=44` for `C[16,76]`. Both operands use MX block `floordiv(44, 32) = 1`. A's data byte is at offset `16 * 46 + 44 = 780` and its scale byte is at offset `16 * 2 + 1 = 33`. Code `0x7e` is 448, which becomes `1.75` with scale byte 119. B's data byte is at offset `44 * 77 + 76 = 3464` and its scale byte is at offset `1 * 77 + 76 = 153`. Code `0x66` is 56, which becomes `0.4375` with scale byte 120. Their product contributes `0.765625` to the FP32 sum.
 
 ## Load, decode, publish
 
 A lane owns eight neighboring K bytes from one row. It shares one A scale across those values because each chunk starts at a multiple of eight. A B lane owns eight neighboring N bytes in one K row. It has a separate scale for each column and reuses the scale word for rows in the same MX block. Separate byte offsets keep the two lookups independent.
 
 ```python
-a_scale_offset = row * SCALE_ROWS + column // MX_BLOCK_K
-b_scale_row = b_k // MX_BLOCK_K
+a_scale_offset = row * SCALE_ROWS + floordiv(column, MX_BLOCK_K)
+b_scale_row = floordiv(b_k, MX_BLOCK_K)
 b_scale_offset = b_scale_row * n + global_n_col
 ```
 

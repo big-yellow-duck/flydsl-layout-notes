@@ -14,6 +14,7 @@ import tempfile
 from dataclasses import dataclass
 from functools import lru_cache
 from html import escape
+from operator import floordiv
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -226,7 +227,7 @@ def stages():
         stored=True,
     )
     for pid in range(1, 9):
-        row, col = pid % 8, pid // 8
+        row, col = pid % 8, floordiv(pid, 8)
         yield State(
             "map",
             f"Block mapping: logical block {pid} owns output tile (row={row}, col={col}).",
@@ -284,7 +285,7 @@ def render(s):
         c.box(x, 190, w, 570)
     c.text(48, 210, "Whole C: 1024 x 1024", 23)
     c.text(48, 248, "Each cell = 128 x 128 outputs", 17)
-    row, col = s.pid % 8, s.pid // 8
+    row, col = s.pid % 8, floordiv(s.pid, 8)
     for r in range(8):
         c.text(44, 293 + r * 30, r, 17)
         for n in range(8):
@@ -394,7 +395,7 @@ def render(s):
             if r == 0:
                 c.text(1080 + n * 36, 277, n, 17)
             active = s.phase in ("repeat", "drain_compute", "half") or (
-                s.update is not None and r == s.update // 2 and n // 4 == s.update % 2
+                s.update is not None and r == floordiv(s.update, 2) and floordiv(n, 4) == s.update % 2
             )
             fill = GREEN if s.covered == 1024 else WAVES[n % 4]
             c.box(
@@ -605,8 +606,8 @@ def encode_video(story, ffmpeg):
         )
     print(f"Wrote {path.relative_to(ROOT)}: {path.stat().st_size / 1024:.0f} KiB")
     for chapter in chapters:
-        seconds = chapter["start"] // 1000
-        print(f"{seconds // 60:02}:{seconds % 60:02}  {chapter['title']}")
+        seconds = floordiv(chapter["start"], 1000)
+        print(f"{floordiv(seconds, 60):02}:{seconds % 60:02}  {chapter['title']}")
 
 
 if __name__ == "__main__":

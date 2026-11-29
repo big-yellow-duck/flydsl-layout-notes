@@ -6,6 +6,7 @@ import json
 import runpy
 from dataclasses import dataclass
 from functools import lru_cache
+from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -53,8 +54,8 @@ class Config:
     def accumulator_values(self):
         return (
             8
-            * (self.group_tile_m // (16 * self.waves_per_group_m))
-            * (self.group_tile_n // (16 * self.waves_per_group_n))
+            * floordiv(self.group_tile_m, 16 * self.waves_per_group_m)
+            * floordiv(self.group_tile_n, 16 * self.waves_per_group_n)
         )
 
     @property
@@ -112,20 +113,20 @@ def validate_config(config, shape=(16, 1024, 8192)):
     if shape[0] % physical_m:
         raise ValueError("M must contain complete physical block tiles")
     for rows, columns in ((bm, bk), (bk, bn)):
-        chunks = columns // 8
+        chunks = floordiv(columns, 8)
         if (
             columns % 8
             or chunks > config.compute_threads
             or config.compute_threads % chunks
         ):
             raise ValueError("Copy geometry must distribute aligned eight-BF16 chunks")
-        if rows % (config.compute_threads // chunks):
+        if rows % floordiv(config.compute_threads, chunks):
             raise ValueError(
                 "Every cooperative staging thread must own complete chunks"
             )
     if config.traversal_group_m < 1:
         raise ValueError("traversal_group_m must be positive")
-    tile_rows = shape[0] // physical_m
+    tile_rows = floordiv(shape[0], physical_m)
     if tile_rows % min(config.traversal_group_m, tile_rows):
         raise ValueError(
             "traversal_group_m must form complete physical block row groups"
@@ -162,7 +163,7 @@ def _matmul_bf16(
     BLOCK_M = GROUP_TILE_M * WAVE_GROUPS_M
     BLOCK_N = GROUP_TILE_N * WAVE_GROUPS_N
     THREADS_PER_GROUP = 32 * WAVES_M * WAVES_N
-    wave_group = fx.thread_idx.x // THREADS_PER_GROUP
+    wave_group = floordiv(fx.thread_idx.x, THREADS_PER_GROUP)
     thread_id_in_wave_group = fx.thread_idx.x % THREADS_PER_GROUP
     # TODO 1: Select the LDS memory address space.
     lds_address_spaces = None
@@ -202,11 +203,11 @@ def _matmul_bf16(
     group_row = fx.get_scalar(group_coords[0])
     group_col = fx.get_scalar(group_coords[1])
 
-    blocks_m = m // BLOCK_M
-    blocks_n = n // BLOCK_N
+    blocks_m = floordiv(m, BLOCK_M)
+    blocks_n = floordiv(n, BLOCK_N)
     group_m_width = min(GROUP_M, blocks_m)
     split_block_layout = fx.make_ordered_layout(
-        (group_m_width, SPLIT_K, blocks_n, blocks_m // group_m_width),
+        (group_m_width, SPLIT_K, blocks_n, floordiv(blocks_m, group_m_width)),
         (0, 1, 2, 3),
     )
     block_coords = fx.idx2crd(fx.block_idx.x, split_block_layout)
@@ -224,8 +225,8 @@ def _matmul_bf16(
 
     # Workspace IDs name group output tiles independently of launch order.
     output_group_layout = fx.make_layout(
-        (m // GROUP_TILE_M, n // GROUP_TILE_N),
-        (n // GROUP_TILE_N, 1),
+        (floordiv(m, GROUP_TILE_M), floordiv(n, GROUP_TILE_N)),
+        (floordiv(n, GROUP_TILE_N), 1),
     )
     output_group_row = block_row * WAVE_GROUPS_M + group_row
     output_group_col = block_col * WAVE_GROUPS_N + group_col
@@ -277,10 +278,18 @@ def _matmul_bf16(
     a_gmem_load_128b = fx.make_copy_atom(fx.rocdl.BufferCopy128b(), fx.BFloat16)
     b_gmem_load_128b = fx.make_copy_atom(fx.rocdl.BufferCopy128b(), fx.BFloat16)
     a_staging_thread_layout = fx.make_ordered_layout(
-        (THREADS_PER_GROUP // (STAGE_K // 8), STAGE_K // 8), (1, 0)
+        (
+            floordiv(THREADS_PER_GROUP, floordiv(STAGE_K, 8)),
+            floordiv(STAGE_K, 8),
+        ),
+        (1, 0),
     )
     b_staging_thread_layout = fx.make_ordered_layout(
-        (THREADS_PER_GROUP // (GROUP_TILE_N // 8), GROUP_TILE_N // 8), (1, 0)
+        (
+            floordiv(THREADS_PER_GROUP, floordiv(GROUP_TILE_N, 8)),
+            floordiv(GROUP_TILE_N, 8),
+        ),
+        (1, 0),
     )
     staging_value_layout = fx.make_ordered_layout((1, 8), (1, 0))
     a_staging_copy_tile, a_staging_copy_tv = fx.make_layout_tv(
@@ -374,7 +383,7 @@ def _matmul_bf16(
         lds_barrier()
 
     def compute_lds():
-        for inner_k in fx.range_constexpr(STAGE_K // MMA_K):
+        for inner_k in fx.range_constexpr(floordiv(STAGE_K, MMA_K)):
             a_mma_view = fx.slice(a_group_lds_tiled, (None, None, 0, inner_k))
             b_mma_view = fx.slice(
                 b_lds_group_transposed_tiled, (None, None, 0, inner_k)
@@ -387,7 +396,7 @@ def _matmul_bf16(
 
     # 6. Prefetch next globals while consuming the current LDS tile.
     # Prologue: make tile 0 visible in LDS before any consumer reads it.
-    tiles_per_split = k // (STAGE_K * SPLIT_K)
+    tiles_per_split = floordiv(k, STAGE_K * SPLIT_K)
     initial_tile_k = split_id * tiles_per_split
     gmem2reg_load_tile(initial_tile_k)
     reg2lds_copy_tile()
@@ -518,7 +527,7 @@ def _launch_matmul_bf16(
         GROUP_M=GROUP_M,
         SPLIT_K=SPLIT_K,
     ).launch(
-        grid=(m // BLOCK_M * (n // BLOCK_N) * SPLIT_K, 1, 1),
+        grid=(floordiv(m, BLOCK_M) * floordiv(n, BLOCK_N) * SPLIT_K, 1, 1),
         block=(THREADS_PER_BLOCK, 1, 1),
         stream=stream,
     )
@@ -571,7 +580,7 @@ def _workspace_for(config, shape, device, stream, capture_id):
     if config.split_k == 1:
         return None
     m, n, _ = shape
-    tiles = (m // config.group_tile_m) * (n // config.group_tile_n)
+    tiles = floordiv(m, config.group_tile_m) * floordiv(n, config.group_tile_n)
     partial_count = tiles * config.split_k * config.group_tile_m * config.group_tile_n
     counter_count = tiles * config.compute_threads
     with torch.cuda.device(device), torch.cuda.stream(stream):
@@ -747,8 +756,8 @@ def check_boundaries(config):
             config.group_tile_n * config.wave_groups_n,
         )
         k = config.stage_k * config.split_k * tiles_per_split
-        tile_ids = torch.arange(k) // config.stage_k
-        split_ids = tile_ids // tiles_per_split
+        tile_ids = floordiv(torch.arange(k), config.stage_k)
+        split_ids = floordiv(tile_ids, tiles_per_split)
         tags = (split_ids + 1) * 2 ** (tile_ids % tiles_per_split)
         a = tags.to(torch.bfloat16).expand(m, k).contiguous().cuda()
         b = torch.ones((k, n), dtype=torch.bfloat16, device="cuda")

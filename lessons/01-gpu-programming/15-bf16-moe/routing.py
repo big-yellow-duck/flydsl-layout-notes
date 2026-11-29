@@ -4,6 +4,8 @@ import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
 
+from lesson_arithmetic import ceildiv
+
 THREADS = 128
 
 
@@ -42,10 +44,10 @@ def _index(
         for previous in range(expert):
             rows = counts[previous]
             start = start + rows
-            first_tile = first_tile + (rows + BM - 1) // BM
+            first_tile = first_tile + fx.ceildiv(rows, BM)
 
         size = counts[expert]
-        num_tiles = (size + BM - 1) // BM
+        num_tiles = fx.ceildiv(size, BM)
         offsets[expert] = start
         cursors[expert] = fx.Int32(0)
         for tile in range(num_tiles):
@@ -93,8 +95,8 @@ def build_worklist(
     BM: fx.Constexpr,
     stream: fx.Stream,
 ):
-    expert_grid = ((E + THREADS - 1) // THREADS, 1, 1)
-    route_grid = ((R + THREADS - 1) // THREADS, 1, 1)
+    expert_grid = (fx.ceildiv(E, THREADS), 1, 1)
+    route_grid = (fx.ceildiv(R, THREADS), 1, 1)
     block = (THREADS, 1, 1)
     _clear(counts, E).launch(grid=expert_grid, block=block, stream=stream)
     _count(ids, counts, R, E).launch(grid=route_grid, block=block, stream=stream)
@@ -109,7 +111,7 @@ def build_worklist(
 def tile_capacity(routes, experts, block_m):
     # sum(ceil(M_e/BM)) <= ceil(sum(M_e)/BM) + active_experts - 1.
     return max(
-        0, min(routes, (routes + block_m - 1) // block_m + min(experts, routes) - 1)
+        0, min(routes, ceildiv(routes, block_m) + min(experts, routes) - 1)
     )
 
 

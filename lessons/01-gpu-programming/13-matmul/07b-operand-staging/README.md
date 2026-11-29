@@ -22,10 +22,18 @@ Eight BF16 elements occupy 128 bits. Physical A `(M,K)` is contiguous along K; p
 
 ```python
 a_staging_thread_layout = fx.make_ordered_layout(
-    (THREADS_PER_BLOCK // (BLOCK_K // 8), BLOCK_K // 8), (1, 0)
+    (
+        floordiv(THREADS_PER_BLOCK, floordiv(BLOCK_K, 8)),
+        floordiv(BLOCK_K, 8),
+    ),
+    (1, 0),
 )
 b_staging_thread_layout = fx.make_ordered_layout(
-    (THREADS_PER_BLOCK // (BLOCK_N // 8), BLOCK_N // 8), (1, 0)
+    (
+        floordiv(THREADS_PER_BLOCK, floordiv(BLOCK_N, 8)),
+        floordiv(BLOCK_N, 8),
+    ),
+    (1, 0),
 )
 staging_value_layout = fx.make_ordered_layout((1, 8), (1, 0))
 ```

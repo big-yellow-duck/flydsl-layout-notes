@@ -28,7 +28,7 @@ The A K tail can pick up a NaN or Inf from the next row. A zero from B cannot ca
 These expressions select the real-stage and full-column paths in the [solution](solution.py).
 
 ```python
-REAL_K_STAGES = (k + STAGE_K - 1) // STAGE_K
+REAL_K_STAGES = fx.ceildiv(k, STAGE_K)
 stage_exists = tile_k < REAL_K_STAGES
 complete_n = (output_group_col + 1) * GROUP_TILE_N <= n
 ```

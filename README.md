@@ -28,7 +28,7 @@ The examples keep layout construction, thread ownership, and memory access visib
 
 The included Pixi environment pins FlyDSL 0.4.1, ROCm 10, and PyTorch 2.13.0+rocm10.0.0 for Linux x86-64 (glibc 2.35 or newer). The same lock includes ROCm and PyTorch device packages for both AMD `gfx1151` and `gfx1152` (including Radeon 860M), so both machines use the same commands. Activation does not set `PYTORCH_ROCM_ARCH`; kernels target the detected GPU.
 
-Install [Pixi](https://pixi.sh/) (setup checked with 0.67.2), ensure the host GPU driver and `/dev/kfd` and render-node permissions are available, then run:
+Install [Pixi](https://pixi.sh/) (setup checked with 0.85.0), ensure the host GPU driver and `/dev/kfd` and render-node permissions are available, then run:
 
 ```bash
 pixi install --locked

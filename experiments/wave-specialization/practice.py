@@ -10,6 +10,7 @@ import json
 import runpy
 from dataclasses import dataclass
 from functools import lru_cache
+from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -22,10 +23,10 @@ from flydsl._mlir.dialects import gpu, scf
 def copy_values(rows, columns, threads):
     """Choose the widest complete per-thread vector for this loader domain."""
     for values in (8, 4, 2, 1):
-        chunks = columns // values
+        chunks = floordiv(columns, values)
         if columns % values or chunks > threads or threads % chunks:
             continue
-        if rows % (threads // chunks) == 0:
+        if rows % (floordiv(threads, chunks)) == 0:
             return values
     raise ValueError("Loader waves must own complete cooperative copy vectors")
 
@@ -70,8 +71,8 @@ class Config:
     def accumulator_values(self):
         return (
             8
-            * (self.block_m // (16 * self.waves_m))
-            * (self.block_n // (16 * self.waves_n))
+            * (floordiv(self.block_m, 16 * self.waves_m))
+            * (floordiv(self.block_n, 16 * self.waves_n))
         )
 
     @property
@@ -122,7 +123,7 @@ def validate_config(config, shape=(32, 1024, 8192)):
         raise ValueError("Use barrier or semaphore wave specialization")
     if config.signal_mode not in ("auto", "atomic"):
         raise ValueError("Use auto single-writer stores or atomic signals")
-    if config.group_m < 1 or (shape[0] // bm) % min(config.group_m, shape[0] // bm):
+    if config.group_m < 1 or (floordiv(shape[0], bm)) % min(config.group_m, floordiv(shape[0], bm)):
         raise ValueError("group_m must form complete output tile row groups")
     if config.lds_bytes > 65536:
         raise ValueError("LDS allocation exceeds this lesson's 64 KiB limit")
@@ -186,14 +187,14 @@ def build(config, debug=False):
         c_global_view = fx.make_view(
             fx.get_iter(c_buffer), fx.make_layout((m, n), (n, 1))
         )
-        tiles_m, tiles_n = m // BLOCK_M, n // BLOCK_N
+        tiles_m, tiles_n = floordiv(m, BLOCK_M), floordiv(n, BLOCK_N)
         split_block_layout = fx.make_layout((SPLIT_K, tiles_m * tiles_n), (1, SPLIT_K))
         split_block_coords = fx.idx2crd(fx.block_idx.x, split_block_layout)
         split_id = fx.get_scalar(split_block_coords[0])
         flat_block_id = fx.get_scalar(split_block_coords[1])
         group_width = min(GROUP_M, tiles_m)
         block_tile_order = fx.make_layout(
-            (group_width, tiles_n, tiles_m // group_width),
+            (group_width, tiles_n, floordiv(tiles_m, group_width)),
             (tiles_n, 1, group_width * tiles_n),
         )
         output_tile_offset = fx.crd2idx(flat_block_id, block_tile_order)
@@ -206,7 +207,7 @@ def build(config, debug=False):
         b_tiled_view = fx.flat_divide(b_global_view, (BLOCK_K, BLOCK_N))
         c_tiled_view = fx.flat_divide(c_global_view, (BLOCK_M, BLOCK_N))
         c_block_view = fx.slice(c_tiled_view, (None, None, block_row, block_col))
-        tiles_per_split = k // (BLOCK_K * SPLIT_K)
+        tiles_per_split = floordiv(k, BLOCK_K * SPLIT_K)
         initial_tile_k = split_id * tiles_per_split
 
         # 2. One shared ring and counters, reinitialized inside this GEMM kernel.
@@ -288,11 +289,14 @@ def build(config, debug=False):
             fx.BFloat16,
         )
         a_copy_threads = fx.make_ordered_layout(
-            (LOADER_THREADS // (BLOCK_K // LEFT_VALUES), BLOCK_K // LEFT_VALUES),
+            (floordiv(LOADER_THREADS, floordiv(BLOCK_K, LEFT_VALUES)), floordiv(BLOCK_K, LEFT_VALUES)),
             (1, 0),
         )
         b_copy_threads = fx.make_ordered_layout(
-            (LOADER_THREADS // (BLOCK_N // RIGHT_VALUES), BLOCK_N // RIGHT_VALUES),
+            (
+                floordiv(LOADER_THREADS, floordiv(BLOCK_N, RIGHT_VALUES)),
+                floordiv(BLOCK_N, RIGHT_VALUES),
+            ),
             (1, 0),
         )
         a_copy_values = fx.make_ordered_layout((1, LEFT_VALUES), (1, 0))
@@ -401,7 +405,7 @@ def build(config, debug=False):
         b_r_destination = b_lds2reg_thread_copy.retile(b_r_tile)
 
         def compute_lds(stage):
-            for inner_k in fx.range_constexpr(BLOCK_K // MMA_K):
+            for inner_k in fx.range_constexpr(floordiv(BLOCK_K, MMA_K)):
                 a_mma_view = fx.make_view(
                     a_compute_base + stage * LEFT_STAGE_VALUES + inner_k * MMA_K,
                     fx.make_layout((BLOCK_M, MMA_K), (BLOCK_K + 8, 1)),
@@ -502,22 +506,22 @@ def build(config, debug=False):
                 (fx.thread_idx.x < LOADER_THREADS).ir_value(), [], has_else=True
             )
             with ir.InsertionPoint(role.then_block):
-                for loader_cycle in range(tiles_per_split // STAGES):
+                for loader_cycle in range(floordiv(tiles_per_split, STAGES)):
                     for stage in fx.range_constexpr(STAGES):
                         produce(stage, loader_cycle * STAGES + stage, loader_cycle + 1)
                 for stage in fx.range_constexpr(tiles_per_split % STAGES):
                     produce(
                         stage,
-                        (tiles_per_split // STAGES) * STAGES + stage,
-                        tiles_per_split // STAGES + 1,
+                        (floordiv(tiles_per_split, STAGES)) * STAGES + stage,
+                        floordiv(tiles_per_split, STAGES) + 1,
                     )
                 scf.yield_([])
             with ir.InsertionPoint(role.else_block):
-                for compute_cycle in range(tiles_per_split // STAGES):
+                for compute_cycle in range(floordiv(tiles_per_split, STAGES)):
                     for stage in fx.range_constexpr(STAGES):
                         consume(stage, compute_cycle + 1)
                 for stage in fx.range_constexpr(tiles_per_split % STAGES):
-                    consume(stage, tiles_per_split // STAGES + 1)
+                    consume(stage, floordiv(tiles_per_split, STAGES) + 1)
                 finish_output(c_accum)
                 scf.yield_([])
         else:
@@ -526,7 +530,7 @@ def build(config, debug=False):
                 if DEBUG:
                     signal_counter(
                         sync_base + stage * 4,
-                        (tile_k // STAGES + 1) * LOADER_WAVES,
+                        (floordiv(tile_k, STAGES) + 1) * LOADER_WAVES,
                         LOADER_WAVES,
                     )
 
@@ -534,7 +538,7 @@ def build(config, debug=False):
                 if DEBUG:
                     signal_counter(
                         sync_base + stage * 4 + 1,
-                        (tile_k // STAGES + 1) * COMPUTE_WAVES,
+                        (floordiv(tile_k, STAGES) + 1) * COMPUTE_WAVES,
                         COMPUTE_WAVES,
                     )
 
@@ -577,14 +581,14 @@ def build(config, debug=False):
                         scf.yield_([])
                     fx.barrier(address_spaces=spaces)
 
-            for tile_group in range((tiles_per_split - 1) // STAGES):
+            for tile_group in range(floordiv(tiles_per_split - 1, STAGES)):
                 for stage in fx.range_constexpr(STAGES):
                     step(stage, (stage + 1) % STAGES, tile_group * STAGES + stage)
             for stage in fx.range_constexpr((tiles_per_split - 1) % STAGES):
                 step(
                     stage,
                     (stage + 1) % STAGES,
-                    ((tiles_per_split - 1) // STAGES) * STAGES + stage,
+                    (floordiv(tiles_per_split - 1, STAGES)) * STAGES + stage,
                 )
             drain = scf.IfOp(
                 (fx.thread_idx.x >= LOADER_THREADS).ir_value(), [], has_else=False
@@ -622,7 +626,7 @@ def build(config, debug=False):
         exercise_kernel(
             a, b, out, partials, counters, sync_trace, m, n, k
         ).launch(
-            grid=((m // BLOCK_M) * (n // BLOCK_N) * SPLIT_K, 1, 1),
+            grid=((floordiv(m, BLOCK_M)) * (floordiv(n, BLOCK_N)) * SPLIT_K, 1, 1),
             block=(THREADS_PER_BLOCK, 1, 1),
             stream=stream,
         )
@@ -684,7 +688,7 @@ def make_workspace(config, shape):
     """Allocate once; only counters need initialization. Reuse on one stream."""
     validate_config(config, shape)
     m, n, _ = shape
-    tiles = (m // config.block_m) * (n // config.block_n)
+    tiles = (floordiv(m, config.block_m)) * (floordiv(n, config.block_n))
     partial_count = tiles * config.split_k * config.block_m * config.block_n
     counter_count = tiles * config.compute_threads
     partial_storage = torch.full(
@@ -701,7 +705,7 @@ def launch_for(config, shape, debug=False):
     run = build(config, debug)
     partial_storage, counter_storage = make_workspace(config, shape)
     blocks = (
-        (shape[0] // config.block_m) * (shape[1] // config.block_n) * config.split_k
+        (floordiv(shape[0], config.block_m)) * (floordiv(shape[1], config.block_n)) * config.split_k
     )
     trace_count = blocks * config.lds_stages * 4 if debug else 1
     sync_storage = torch.full(
@@ -757,8 +761,8 @@ def check_boundaries(config):
     ):
         m, n = config.block_m, config.block_n
         k = config.block_k * config.split_k * tiles_per_split
-        tile_ids = torch.arange(k) // config.block_k
-        split_ids = tile_ids // tiles_per_split
+        tile_ids = floordiv(torch.arange(k), config.block_k)
+        split_ids = floordiv(tile_ids, tiles_per_split)
         tags = (split_ids + 1) * 2 ** (tile_ids % tiles_per_split)
         a = tags.to(torch.bfloat16).expand(m, k).contiguous().cuda()
         b = torch.ones((k, n), dtype=torch.bfloat16, device="cuda")
@@ -786,7 +790,7 @@ def check_boundaries(config):
         check_workspace(launch)
         flags = launch.sync_trace[:-16].view(-1, config.lds_stages, 4).cpu()
         for stage in range(config.lds_stages):
-            visits = max(0, (tiles_per_split - 1 - stage) // config.lds_stages + 1)
+            visits = max(0, floordiv(tiles_per_split - 1 - stage, config.lds_stages) + 1)
             expected_flags = torch.tensor(
                 [visits * config.loader_waves, visits * config.compute_waves, -17, -23],
                 dtype=torch.int32,

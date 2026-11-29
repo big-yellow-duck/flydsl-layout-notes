@@ -6,6 +6,7 @@ import json
 import runpy
 from dataclasses import dataclass
 from functools import lru_cache
+from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -41,8 +42,8 @@ class Config:
     def accumulator_values(self):
         return (
             8
-            * (self.group_tile_m // (16 * self.waves_per_group_m))
-            * (self.group_tile_n // (16 * self.waves_per_group_n))
+            * floordiv(self.group_tile_m, 16 * self.waves_per_group_m)
+            * floordiv(self.group_tile_n, 16 * self.waves_per_group_n)
         )
 
     @property
@@ -77,16 +78,16 @@ def validate_config(config, shape=(16, 1024, 8192)):
     ):
         raise ValueError("Block tile must contain whole WMMA groups and K fragments")
     for rows, columns in ((bm, bk), (bk, bn)):
-        chunks = columns // 8
+        chunks = floordiv(columns, 8)
         if columns % 8 or chunks > config.threads or config.threads % chunks:
             raise ValueError("Copy geometry must distribute aligned eight-BF16 chunks")
-        if rows % (config.threads // chunks):
+        if rows % floordiv(config.threads, chunks):
             raise ValueError(
                 "Every cooperative staging thread must own complete chunks"
             )
     if config.traversal_group_m < 1:
         raise ValueError("traversal_group_m must be positive")
-    tile_rows = shape[0] // bm
+    tile_rows = floordiv(shape[0], bm)
     if tile_rows % min(config.traversal_group_m, tile_rows):
         raise ValueError("traversal_group_m must form complete output tile row groups")
     if config.lds_bytes > 65536:
@@ -131,12 +132,12 @@ def _matmul_bf16(
         fx.make_layout((m, n), (n, 1)),
     )
     # Keep the grouped strategy; express block selection with native layouts.
-    tiles_m = m // BLOCK_M
-    tiles_n = n // BLOCK_N
+    tiles_m = floordiv(m, BLOCK_M)
+    tiles_n = floordiv(n, BLOCK_N)
     # Visit neighboring M tiles at the same K split before advancing splits.
     group_width = min(GROUP_M, tiles_m)
     split_block_layout = fx.make_layout(
-        (group_width, SPLIT_K, tiles_n, tiles_m // group_width),
+        (group_width, SPLIT_K, tiles_n, floordiv(tiles_m, group_width)),
         (
             1,
             group_width,
@@ -177,10 +178,18 @@ def _matmul_bf16(
     copy_128b = fx.make_copy_atom(fx.UniversalCopy128b(), fx.BFloat16)
     gmem_load_128b = fx.make_copy_atom(fx.rocdl.BufferCopy128b(), fx.BFloat16)
     a_staging_thread_layout = fx.make_ordered_layout(
-        (THREADS_PER_BLOCK // (BLOCK_K // 8), BLOCK_K // 8), (1, 0)
+        (
+            floordiv(THREADS_PER_BLOCK, floordiv(BLOCK_K, 8)),
+            floordiv(BLOCK_K, 8),
+        ),
+        (1, 0),
     )
     b_staging_thread_layout = fx.make_ordered_layout(
-        (THREADS_PER_BLOCK // (BLOCK_N // 8), BLOCK_N // 8), (1, 0)
+        (
+            floordiv(THREADS_PER_BLOCK, floordiv(BLOCK_N, 8)),
+            floordiv(BLOCK_N, 8),
+        ),
+        (1, 0),
     )
     staging_value_layout = fx.make_ordered_layout((1, 8), (1, 0))
     a_staging_copy_tile, a_staging_copy_tv = fx.make_layout_tv(
@@ -265,7 +274,7 @@ def _matmul_bf16(
         fx.barrier()
 
     def compute_lds():
-        for inner_k in fx.range_constexpr(BLOCK_K // MMA_K):
+        for inner_k in fx.range_constexpr(floordiv(BLOCK_K, MMA_K)):
             a_mma_view = fx.slice(a_lds_tiled, (None, None, 0, inner_k))
             b_mma_view = fx.slice(
                 b_lds_transposed_tiled, (None, None, 0, inner_k)
@@ -278,7 +287,7 @@ def _matmul_bf16(
 
     # 6. Prefetch next globals while consuming the current LDS tile.
     # Prologue: make tile 0 visible in LDS before any consumer reads it.
-    tiles_per_split = k // (BLOCK_K * SPLIT_K)
+    tiles_per_split = floordiv(k, BLOCK_K * SPLIT_K)
     # TODO 1: Select this split's first K tile in the full input views.
     initial_tile_k = None
     if initial_tile_k is None:
@@ -403,7 +412,7 @@ def _launch_matmul_bf16(
         GROUP_M=GROUP_M,
         SPLIT_K=SPLIT_K,
     ).launch(
-        grid=(m // BLOCK_M * (n // BLOCK_N) * SPLIT_K, 1, 1),
+        grid=(floordiv(m, BLOCK_M) * floordiv(n, BLOCK_N) * SPLIT_K, 1, 1),
         block=(THREADS_PER_BLOCK, 1, 1),
         stream=stream,
     )
@@ -423,7 +432,7 @@ def _workspace_for(config, shape, device, stream, capture_id):
     if config.split_k == 1:
         return None
     m, n, _ = shape
-    tiles = (m // config.group_tile_m) * (n // config.group_tile_n)
+    tiles = floordiv(m, config.group_tile_m) * floordiv(n, config.group_tile_n)
     partial_count = tiles * config.split_k * config.group_tile_m * config.group_tile_n
     counter_count = tiles * config.threads
     with torch.cuda.device(device), torch.cuda.stream(stream):
@@ -593,8 +602,8 @@ def check_boundaries(config):
     for tiles_per_split in (1, 2, 3):
         m, n = config.group_tile_m, config.group_tile_n
         k = config.stage_k * config.split_k * tiles_per_split
-        tile_ids = torch.arange(k) // config.stage_k
-        split_ids = tile_ids // tiles_per_split
+        tile_ids = floordiv(torch.arange(k), config.stage_k)
+        split_ids = floordiv(tile_ids, tiles_per_split)
         tags = (split_ids + 1) * 2 ** (tile_ids % tiles_per_split)
         a = tags.to(torch.bfloat16).expand(m, k).contiguous().cuda()
         b = torch.ones((k, n), dtype=torch.bfloat16, device="cuda")

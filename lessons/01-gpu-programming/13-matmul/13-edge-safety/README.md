@@ -63,7 +63,7 @@ fx.copy(atom, source, destination, pred=predicate)
 
 The same expression serves A with `(rows, columns) = (M, K)`, B with `(K, N)`, and C with `(M, N)`. Coordinates are nonnegative by construction. In the corner example, the M bound rejects A[17,32] and C[17,64]. The N bound rejects B[32,65] and C[16,65]. The K bound rejects A[16,33] and B[33,64] within the final stage. The separate `stage_valid` check handles a K stage whose entire window lies beyond the reduction.
 
-FlyDSL 0.4.1 expects **one scalar boolean per copy atom**. For a partition with `values` in its first mode, the predicate's first mode is `(1,values//width)`. The leading 1 provides one predicate for the whole vector. Eight independent booleans cannot mask the eight elements of a `BufferCopy128b` atom.
+FlyDSL 0.4.1 expects **one scalar boolean per copy atom**. For a partition with `values` in its first mode, the predicate's first mode is `(1,floordiv(values, width))`. The leading 1 provides one predicate for the whole vector. Eight independent booleans cannot mask the eight elements of a `BufferCopy128b` atom.
 
 ## Initialize every skipped input
 

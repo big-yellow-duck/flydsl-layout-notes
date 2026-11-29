@@ -73,7 +73,7 @@ The practice and solution name the compute helper `compute_lds`:
 
 ```python
 def compute_lds():
-    for inner_k in fx.range_constexpr(BLOCK_K // MMA_K):
+    for inner_k in fx.range_constexpr(floordiv(BLOCK_K, MMA_K)):
         a_mma_view = fx.slice(a_lds_tiled, (None, None, 0, inner_k))
         b_mma_view = fx.slice(b_lds_transposed_tiled, (None, None, 0, inner_k))
         a_r_source = a_lds2reg_thread_copy.partition_S(a_mma_view)
@@ -92,7 +92,7 @@ The serial specialization matches stage 06 with `layout_mode="padded"`: load the
 The serial schedule is:
 
 ```python
-for tile_k in range(k // BLOCK_K):
+for tile_k in range(floordiv(k, BLOCK_K)):
     gmem2reg_load_tile(tile_k)
     reg2lds_copy_tile()
     compute_lds()
@@ -108,7 +108,7 @@ gmem2reg_load_tile(initial_tile_k)
 reg2lds_copy_tile()
 
 # Steady state: consume t while the staging registers hold t+1.
-for tile_k in range(k // BLOCK_K - 1):
+for tile_k in range(floordiv(k, BLOCK_K) - 1):
     next_tile_k = tile_k + 1
     gmem2reg_load_tile(next_tile_k)
     compute_lds()
@@ -132,7 +132,7 @@ Both schedules load each tile once and consume it once. Each executes 32 block b
 
 ## 4. Follow thread 17 at the handoff
 
-In block `(x,y)=(1,2)`, the output window is global rows 128–191 and columns 64–127. The staging layout is `(16,8):(8,1)` with eight contiguous values per group and four row repetitions. Thread 17 begins at local row `17//8=2`, column `(17%8)*8=8`, with further groups at rows 18, 34, and 50.
+In block `(x,y)=(1,2)`, the output window is global rows 128–191 and columns 64–127. The staging layout is `(16,8):(8,1)` with eight contiguous values per group and four row repetitions. Thread 17 begins at local row `floordiv(17, 8)=2`, column `(17%8)*8=8`, with further groups at rows 18, 34, and 50.
 
 During steady-state iteration `t=2`:
 

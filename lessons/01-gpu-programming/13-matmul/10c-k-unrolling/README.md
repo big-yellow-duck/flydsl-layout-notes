@@ -19,7 +19,7 @@ Follow the tile numbers. The prologue prepares tile 0, so six tiles need **five 
 Let `tiles_per_split=K//(STAGE_K*SPLIT_K)`. The [solution](solution.py) uses a runtime loop for full groups and a tracing-time constant loop inside it. The pinned [FlyDSL kernel-authoring guide](https://github.com/ROCm/FlyDSL/blob/888d7d80528f0cf2abab8a86610d5ccca47f205d/docs/kernel_authoring_guide.md) explains these loop forms:
 
 ```python
-for group_k in range((tiles_per_split - 1) // K_UNROLL):
+for group_k in range(floordiv(tiles_per_split - 1, K_UNROLL)):
     for step in fx.range_constexpr(K_UNROLL):
         next_tile_k = initial_tile_k + group_k * K_UNROLL + step + 1
         gmem2reg_load_tile(next_tile_k)
@@ -39,7 +39,7 @@ The number of remaining steady steps is `(tiles_per_split-1)%K_UNROLL`:
 ```python
 for tail in fx.range_constexpr((tiles_per_split - 1) % K_UNROLL):
     next_tile_k = (
-        initial_tile_k + ((tiles_per_split - 1) // K_UNROLL) * K_UNROLL + tail + 1
+        initial_tile_k + floordiv(tiles_per_split - 1, K_UNROLL) * K_UNROLL + tail + 1
     )
     # The same load / compute / handoff sequence follows.
 ```

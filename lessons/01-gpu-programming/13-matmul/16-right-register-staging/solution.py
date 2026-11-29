@@ -4,12 +4,15 @@ import argparse
 import ctypes
 from dataclasses import dataclass, replace
 from functools import lru_cache
+from operator import floordiv
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
 from flydsl._mlir import ir
 from flydsl._mlir.dialects import gpu, scf
+
+from lesson_arithmetic import ceildiv
 
 
 @dataclass(frozen=True)
@@ -55,8 +58,8 @@ class Config:
     def accumulator_values(self):
         return (
             8
-            * (self.group_tile_m // (16 * self.waves_per_group_m))
-            * (self.group_tile_n // (16 * self.waves_per_group_n))
+            * floordiv(self.group_tile_m, 16 * self.waves_per_group_m)
+            * floordiv(self.group_tile_n, 16 * self.waves_per_group_n)
         )
 
     @property
@@ -110,14 +113,14 @@ def validate_config(config, shape=(16, 1024, 8192)):
     if not config.right_in_registers:
         staging_tiles.append((bk, bn))
     for rows, columns in staging_tiles:
-        chunks = columns // 8
+        chunks = floordiv(columns, 8)
         if (
             columns % 8
             or chunks > config.compute_threads
             or config.compute_threads % chunks
         ):
             raise ValueError("Copy geometry must distribute aligned eight-BF16 chunks")
-        if rows % (config.compute_threads // chunks):
+        if rows % floordiv(config.compute_threads, chunks):
             raise ValueError(
                 "Every cooperative staging thread must own complete chunks"
             )
@@ -133,7 +136,7 @@ def _copy_valid_columns(atom, source, destination, coordinates, extent, width, f
     values = fx.size(coordinates.shape[0]).to_py_value()
     rest_rows = fx.size(coordinates.shape[1]).to_py_value()
     rest_columns = fx.size(coordinates.shape[2]).to_py_value()
-    atoms = values // width
+    atoms = floordiv(values, width)
     # The leading value mode has one boolean per vector, not per BF16.
     predicate = fx.make_rmem_tensor(
         fx.make_layout(
@@ -155,7 +158,7 @@ def _copy_valid_columns(atom, source, destination, coordinates, extent, width, f
 
 def _tail_segments(extent):
     """Decompose the suffix after the last eight-value chunk at trace time."""
-    column = extent // 8 * 8
+    column = floordiv(extent, 8) * 8
     segments = []
     for width in (4, 2, 1):
         if extent & width:
@@ -283,7 +286,7 @@ def _matmul_bf16(
     BLOCK_M = GROUP_TILE_M * WAVE_GROUPS_M
     BLOCK_N = GROUP_TILE_N * WAVE_GROUPS_N
     THREADS_PER_GROUP = 32 * WAVES_M * WAVES_N
-    wave_group = fx.thread_idx.x // THREADS_PER_GROUP
+    wave_group = floordiv(fx.thread_idx.x, THREADS_PER_GROUP)
     thread_id_in_wave_group = fx.thread_idx.x % THREADS_PER_GROUP
     lds_address_spaces = ir.ArrayAttr.get(
         [ir.Attribute.parse("#gpu.address_space<workgroup>")]
@@ -316,7 +319,7 @@ def _matmul_bf16(
     # Coordinate views are needed only where a contiguous axis can cross rows.
     LEFT_TAIL_SEGMENTS = _tail_segments(k)
     RIGHT_TAIL_SEGMENTS = _tail_segments(n)
-    REAL_K_STAGES = (k + STAGE_K - 1) // STAGE_K
+    REAL_K_STAGES = fx.ceildiv(k, STAGE_K)
     HAS_EMPTY_K_STAGES = REAL_K_STAGES % SPLIT_K != 0
     HAS_K_TAIL = k % STAGE_K != 0
     HAS_N_TAIL = n % BLOCK_N != 0
@@ -441,7 +444,11 @@ def _matmul_bf16(
     else:
         # Cooperatively load contiguous K chunks for the padded A tile in LDS.
         a_staging_thread_layout = fx.make_ordered_layout(
-            (THREADS_PER_GROUP // (STAGE_K // 8), STAGE_K // 8), (1, 0)
+            (
+                floordiv(THREADS_PER_GROUP, floordiv(STAGE_K, 8)),
+                floordiv(STAGE_K, 8),
+            ),
+            (1, 0),
         )
         a_staging_copy_tile, a_staging_copy_tv = fx.make_layout_tv(
             a_staging_thread_layout, staging_value_layout
@@ -472,7 +479,11 @@ def _matmul_bf16(
             fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.BFloat16
         )
         b_staging_thread_layout = fx.make_ordered_layout(
-            (THREADS_PER_GROUP // (GROUP_TILE_N // 8), GROUP_TILE_N // 8), (1, 0)
+            (
+                floordiv(THREADS_PER_GROUP, floordiv(GROUP_TILE_N, 8)),
+                floordiv(GROUP_TILE_N, 8),
+            ),
+            (1, 0),
         )
         b_staging_copy_tile, b_staging_copy_tv = fx.make_layout_tv(
             b_staging_thread_layout, staging_value_layout
@@ -509,7 +520,7 @@ def _matmul_bf16(
         # Divide the three fragment axes into three inner and three outer axes.
         # For example, (16, 2, 2) becomes (16, 2, 1, 1, 1, 2) for two K steps.
         a_compute_tiled = fx.flat_divide(
-            a_compute_fragment, (MMA_K, GROUP_TILE_M // (MMA_M * WAVES_M), 1)
+            a_compute_fragment, (MMA_K, floordiv(GROUP_TILE_M, MMA_M * WAVES_M), 1)
         )
         a_r_destination = a_r_tile
     else:
@@ -531,12 +542,12 @@ def _matmul_bf16(
         b_r_destination = b_r_tile
         b_staging_fragment = thread_mma.make_fragment_B(b_group_model)
         b_compute_fragment = fx.make_fragment_like(b_staging_fragment)
-        B_COLUMNS_PER_THREAD = GROUP_TILE_N // (MMA_N * WAVES_N)
+        B_COLUMNS_PER_THREAD = floordiv(GROUP_TILE_N, MMA_N * WAVES_N)
         b_compute_tiled = fx.flat_divide(
             b_compute_fragment, (MMA_K, B_COLUMNS_PER_THREAD, 1)
         )
         # gfx11 WMMA duplicates each lane's B column in the other half-wave.
-        wave_n = (thread_id_in_wave_group // 32) // WAVES_M
+        wave_n = floordiv(floordiv(thread_id_in_wave_group, 32), WAVES_M)
         b_first_column = output_group_col * GROUP_TILE_N + wave_n * MMA_N
         b_first_column = b_first_column + thread_id_in_wave_group % MMA_N
     else:
@@ -570,7 +581,7 @@ def _matmul_bf16(
         b_resource = fx.rocdl.get_buffer_rsrc(fx.get_iter(b_buffer))
         for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):
             b_column = b_first_column + column_slot * MMA_N * WAVES_N
-            for step in fx.range_constexpr(STAGE_K // MMA_K):
+            for step in fx.range_constexpr(floordiv(STAGE_K, MMA_K)):
                 for value_id in fx.range_constexpr(MMA_K):
                     b_row = tile_k * STAGE_K + step * MMA_K + value_id
                     b_offset = b_row * n + b_column
@@ -708,7 +719,7 @@ def _matmul_bf16(
         lds_barrier()
 
     def compute_stage():
-        for inner_k in fx.range_constexpr(STAGE_K // MMA_K):
+        for inner_k in fx.range_constexpr(floordiv(STAGE_K, MMA_K)):
             if fx.const_expr(LEFT_IN_REGISTERS):
                 # Keep the three inner axes that match a_r_tile. The outer
                 # register-slot and M axes have one tile each, so only K varies.
@@ -734,7 +745,7 @@ def _matmul_bf16(
 
     # Prime one stage, then prefetch the next stage before consuming the current one.
     # Equal ceiling-counted slots cover K once. Surplus stages load zeros.
-    tiles_per_split = (k + STAGE_K * SPLIT_K - 1) // (STAGE_K * SPLIT_K)
+    tiles_per_split = fx.ceildiv(k, STAGE_K * SPLIT_K)
     initial_tile_k = split_id * tiles_per_split
     load_stage(initial_tile_k)
     publish_stage()
@@ -957,12 +968,9 @@ def _workspace_for(config, shape, device, stream, capture_id):
     m, n, _ = shape
     physical_m = config.group_tile_m * config.wave_groups_m
     tiles = (
-        ((m + physical_m - 1) // physical_m)
+        ceildiv(m, physical_m)
         * config.wave_groups_m
-        * (
-            (n + config.group_tile_n * config.wave_groups_n - 1)
-            // (config.group_tile_n * config.wave_groups_n)
-        )
+        * ceildiv(n, config.group_tile_n * config.wave_groups_n)
         * config.wave_groups_n
     )
     partial_count = tiles * config.split_k * config.group_tile_m * config.group_tile_n

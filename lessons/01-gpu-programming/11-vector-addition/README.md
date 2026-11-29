@@ -25,7 +25,7 @@ The coordinate view is only for deriving indices. Its padded shape does **not** 
 | `@flyc.kernel` | Build coordinate tiles and compute each thread's owned positions |
 | Bounds branch | Allow input loads and output stores only for valid indices |
 
-The block has four threads and each thread owns two values. Therefore `grid = ((count + 7) // 8, 1, 1)` covers count elements. Count is passed as `fx.Constexpr`, so this lesson specializes compiled code to each tested count. It is not demonstrating one dynamically shaped binary for all sizes.
+The block has four threads and each thread owns two values. Therefore `grid = (fx.ceildiv(count, 8), 1, 1)` covers count elements. Count is passed as `fx.Constexpr`, so this lesson specializes compiled code to each tested count. It is not demonstrating one dynamically shaped binary for all sizes.
 
 Inputs are contiguous one-dimensional float32 tensors on the same GPU. The lesson allocates them that way. Supporting arbitrary strides, dtypes, overlapping inputs/outputs, or empty inputs would need an explicit extended contract; the worked examples use positive counts and distinct output storage.
 

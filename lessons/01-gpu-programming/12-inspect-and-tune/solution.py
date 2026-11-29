@@ -2,6 +2,7 @@
 
 import argparse
 import statistics
+from operator import floordiv
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -47,7 +48,7 @@ def _launch_copy_tiles(
     stream: fx.Stream = fx.Stream(None),  # noqa: B008 -- native stream default
 ):
     _copy_tiles(source, out, width).launch(
-        grid=(count // 256, 1, 1), block=(64, 1, 1), stream=stream
+        grid=(floordiv(count, 256), 1, 1), block=(64, 1, 1), stream=stream
     )
 
 

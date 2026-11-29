@@ -16,7 +16,7 @@ The [solution](solution.py) includes M grouping and K partitioning in one launch
 # Visit neighboring M tiles at the same K split before advancing splits.
 group_width = min(GROUP_M, tiles_m)
 split_block_layout = fx.make_layout(
-    (group_width, SPLIT_K, tiles_n, tiles_m // group_width),
+    (group_width, SPLIT_K, tiles_n, floordiv(tiles_m, group_width)),
     (
         1,
         group_width,
@@ -46,7 +46,7 @@ Workspace indexing uses a row-major output tile ID, `block_row * tiles_n + block
 For the illustrated **16×64×64 tile**, each partition contains `8192 / (64*4) = 32` K tiles:
 
 ```python
-tiles_per_split = k // (BLOCK_K * SPLIT_K)
+tiles_per_split = floordiv(k, BLOCK_K * SPLIT_K)
 initial_tile_k = split_id * tiles_per_split
 ```
 

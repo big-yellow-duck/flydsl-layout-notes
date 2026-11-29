@@ -20,7 +20,7 @@ Take the four bytes `[0x91, 0xb2, 0xd4, 0xf6]` in address order. The packed word
 
 Read one column of the diagram. Byte `0xd4` holds codes `0x4` and `0xd`. Mask off the sign bits to get selectors 4 and 5. The two lookups return 4 and 6 for those slots. The original codes still supply the signs.
 
-The even lookup uses bits 0–2 of each byte. The odd lookup shifts the word right by four, then keeps bits 0–2 of each byte. When writing B, take byte `value_id // 2` from the result that matches the parity of `value_id`.
+The even lookup uses bits 0–2 of each byte. The odd lookup shifts the word right by four, then keeps bits 0–2 of each byte. When writing B, take byte `floordiv(value_id, 2)` from the result that matches the parity of `value_id`.
 
 `ldexp(doubled_magnitude, b_scale_byte - 128)` applies the E8M0 scale and cancels the table's factor of two. With scale byte `126` for all eight columns, the output weights are `[0.25, -0.25, 0.5, -0.75, 1.0, -1.5, 2.0, -3.0]`. The fused edge checker runs this chunk with one activation equal to 1 and checks all eight results.
 

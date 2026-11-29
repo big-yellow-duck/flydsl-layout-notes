@@ -16,7 +16,7 @@ The widths and starts are selected at trace time. `_tail_segments(46)` returns `
 
 ```python
 # Shape-specialized start of the suffix.
-column = extent // 8 * 8
+column = floordiv(extent, 8) * 8
 
 # One scalar predicate per atom for a nonzero interval start.
 valid = (column >= first) & (column + width <= extent)

@@ -6,6 +6,7 @@ import json
 import runpy
 import tempfile
 from functools import partial
+from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc  # noqa: F401 -- FlyDSL initializes LLVM before Torch
@@ -162,7 +163,7 @@ def _direct_compact_u16(code, scale_byte):
 def _decode_all_pairs(out: fx.Tensor):
     index = fx.block_idx.x * 256 + fx.thread_idx.x
     code = (index % 16).to(fx.Uint32)
-    scale = (index // 16).to(fx.Int32)
+    scale = (floordiv(index, 16)).to(fx.Int32)
     out[index] = _scale_b_e2m1(code, scale)  # noqa: F821 -- injected lesson helper
 
 
@@ -238,7 +239,7 @@ def verify(modules):
     codes = torch.cat((codes, codes[:1])).to(torch.uint8)
     scales = torch.cat((scales, scales[:1])).to(torch.uint8)
     packed = codes[::2].clone()
-    packed[: codes.numel() // 2] |= codes[1::2] << 4
+    packed[: floordiv(codes.numel(), 2)] |= codes[1::2] << 4
     lesson = modules["bf16_direct"]
     a = torch.ones((1, 1), dtype=torch.bfloat16, device="cuda")
     packed = lesson["_gpu_input"](packed, 255)

@@ -78,7 +78,7 @@ The input thread views keep addressing the same LDS allocation across iterations
 ## 4. Select global windows, then cooperatively populate LDS
 
 ```python
-for tile_k in range(k // 16):
+for tile_k in range(floordiv(k, 16)):
     a_block_view = fx.slice(a_tiled_view, (None, None, block_row, tile_k))
     b_block_view = fx.slice(b_tiled_view, (None, None, tile_k, block_col))
 ```

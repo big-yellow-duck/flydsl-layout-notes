@@ -4,10 +4,13 @@ import json
 import runpy
 from dataclasses import asdict, replace
 from functools import partial
+from operator import floordiv
 from pathlib import Path
 from statistics import median
 
 import torch
+
+from lesson_arithmetic import ceildiv
 
 _benchmark = runpy.run_path(str(Path(__file__).with_name("benchmark.py")))
 capture, measure, wins_each_round = (
@@ -175,9 +178,7 @@ def tune(
                 for unroll in (1, 2, 4, 8, 16):
                     if beam == 1 and cfg.stage_k * unroll > 512:
                         break
-                    if (k + cfg.stage_k * cfg.split_k - 1) // (
-                        cfg.stage_k * cfg.split_k
-                    ) <= unroll:
+                    if ceildiv(k, cfg.stage_k * cfg.split_k) <= unroll:
                         # Equal fully unrolled variants have the same schedule on this shape.
                         screen(replace(cfg, k_unroll=unroll))
                         break
@@ -191,7 +192,7 @@ def tune(
             if m > best.group_tile_m:
                 for traversal in (2, 4, 8):
                     if (
-                        m > (traversal // 2) * best.group_tile_m
+                        m > (floordiv(traversal, 2)) * best.group_tile_m
                         and n > best.group_tile_n
                     ):
                         screen(replace(best, traversal_group_m=traversal))

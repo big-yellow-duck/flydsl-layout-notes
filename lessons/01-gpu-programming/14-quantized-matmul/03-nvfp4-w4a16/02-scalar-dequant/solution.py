@@ -2,11 +2,14 @@
 
 import argparse
 import runpy
+from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
+
+from lesson_arithmetic import ceildiv
 
 NV_BLOCK_K = 16
 BLOCK_THREADS = 64
@@ -36,11 +39,11 @@ def _dequantize_nvfp4(
     # One thread owns one logical element of dense B.
     flat_index = fx.block_idx.x * block_threads + fx.thread_idx.x
     if flat_index < k * n:
-        row = flat_index // n
+        row = floordiv(flat_index, n)
         column = flat_index % n
 
         # The byte index and shift use the flat index, even across row boundaries.
-        b_packed_byte = fx.Uint8(b_packed[flat_index // 2]).to(fx.Int32)
+        b_packed_byte = fx.Uint8(b_packed[floordiv(flat_index, 2)]).to(fx.Int32)
         nibble = (b_packed_byte >> (4 * (flat_index % 2))) & 0xF
 
         # E2M1 uses one sign bit, two exponent bits and one mantissa bit.
@@ -51,7 +54,7 @@ def _dequantize_nvfp4(
         value = ((nibble & 8) != 0).select(-magnitude, magnitude)
 
         # Apply the block scale and then the per-tensor multiplier.
-        b_scale_row = row // NV_BLOCK_K
+        b_scale_row = floordiv(row, NV_BLOCK_K)
         b_scale_byte = fx.Uint8(b_scales[b_scale_row, column]).to(fx.Int32)
         b_block_scale = _decode_e4m3_scale(b_scale_byte)
         tensor_scale = fx.Float32(b_tensor_scale[0])
@@ -73,7 +76,7 @@ def _launch_dequantize_nvfp4(
     _dequantize_nvfp4(
         b_packed, b_scales, b_tensor_scale, b, k, n, block_threads
     ).launch(
-        grid=((k * n + block_threads - 1) // block_threads, 1, 1),
+        grid=(fx.ceildiv(k * n, block_threads), 1, 1),
         block=(block_threads, 1, 1),
         stream=stream,
     )
@@ -111,9 +114,9 @@ def dequantize_nvfp4(
     n = b_scales.shape[1]
     if type(block_threads) is not int or block_threads not in (32, 64, 128, 256, 512):
         raise ValueError("block_threads must be 32, 64, 128, 256, or 512")
-    if n <= 0 or b_scales.shape[0] != (k + NV_BLOCK_K - 1) // NV_BLOCK_K:
+    if n <= 0 or b_scales.shape[0] != ceildiv(k, NV_BLOCK_K):
         raise ValueError("scales must have shape (ceil(K/16), N) with positive N")
-    if b_packed.numel() != (k * n + 1) // 2:
+    if b_packed.numel() != ceildiv(k * n, 2):
         raise ValueError("packed_weights must contain ceil(K*N/2) bytes")
     if torch.version.hip is None:
         raise RuntimeError("This lesson requires ROCm")

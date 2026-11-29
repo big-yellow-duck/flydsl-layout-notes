@@ -1,6 +1,7 @@
 """BF16 matmul: 06-lds-swizzle. See README.md for the exercise."""
 
 import runpy
+from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -140,7 +141,7 @@ def _matmul_bf16(
     lds2reg_thread_copies = (a_lds2reg_thread_copy, b_lds2reg_thread_copy)
 
     # loop through tile K
-    for tile_k in range(k // BLOCK_K):
+    for tile_k in range(floordiv(k, BLOCK_K)):
         a_block_view = fx.slice(a_tiled_view, (None, None, block_row, tile_k))
         b_block_view = fx.slice(b_tiled_view, (None, None, tile_k, block_col))
 
@@ -156,7 +157,7 @@ def _matmul_bf16(
 
         # Consume four distinct K=16 slices before replacing the LDS tile.
         # range_constexpr unrolls this inner loop during compilation.
-        for inner_k in fx.range_constexpr(BLOCK_K // MMA_K):
+        for inner_k in fx.range_constexpr(floordiv(BLOCK_K, MMA_K)):
             a_subview = fx.slice(
                 fx.flat_divide(a_lds_view, (BLOCK_M, MMA_K)),
                 (None, None, 0, inner_k),
@@ -197,7 +198,7 @@ def _launch_matmul_bf16(
     stream: fx.Stream = fx.Stream(None),  # noqa: B008 -- native stream default
 ):
     _matmul_bf16(a, b, c, m, n, k, layout_mode).launch(
-        grid=(n // BLOCK_N, m // BLOCK_M, 1),
+        grid=(floordiv(n, BLOCK_N), floordiv(m, BLOCK_M), 1),
         block=(THREADS_PER_BLOCK, 1, 1),
         stream=stream,
     )

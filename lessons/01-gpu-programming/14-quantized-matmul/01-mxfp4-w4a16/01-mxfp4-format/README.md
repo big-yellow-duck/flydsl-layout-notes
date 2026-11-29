@@ -2,6 +2,39 @@
 
 Stage 15 loads each weight of B as a BF16 value. MXFP4 stores each weight as a four-bit code and shares a scale across 32 weights. This saves storage by offering a small set of values at a scale chosen for the group. In **W4A16**, B uses four-bit weight codes and A keeps its 16-bit BF16 activations. [Stage 15 · Mixed-width edge loads](../../../13-matmul/15-edge-load-widths/README.md)
 
+## Start with one 1D block
+
+A full MXFP4 block represents 32 weights. Each packed byte holds two four-bit codes, called nibbles. One scale applies to the entire block.
+
+| Tensor | Shape | Contents |
+| --- | --- | --- |
+| `b_packed` | `(16,)` | 16 `uint8` bytes, each holding two FP4 codes |
+| `b_scales` | `(1,)` | One E8M0 scale stored as a `uint8` byte |
+| Dequantized weights | `(32,)` | 32 decoded values multiplied by the same scale |
+
+For weight index `i` from 0 to 31, read `b_packed[floordiv(i, 2)]`. The low nibble (bits 0–3) gives the code for even `i`, and the high nibble (bits 4–7) gives the code for odd `i`. Both weights use `b_scales[0]`.
+
+For example, if the first byte is `0x32`, weight 0 uses code `0x2` and weight 1 uses code `0x3`. These decode to `1.0` and `1.5`. With a scale byte of `126`, the shared multiplier is `0.5`, so the first two dequantized weights are `0.5` and `0.75`.
+
+### When the final block is partial
+
+In this lesson's packing layout, a 1D vector of 24 weights uses 12 packed bytes and one scale. For any valid index `i`, the scale is still `b_scales[floordiv(i, 32)]`. A vector of 56 weights uses 28 packed bytes and two scales. The first covers indices 0–31, and the second covers indices 32–55.
+
+The decoder needs the logical weight count to check bounds before reading or writing. For example, vectors of 23 and 24 weights both use 12 bytes. With 23 weights, the last byte's high nibble is unused and the decoded shape is `(23,)`. Checkpoint exporters may pad the final block to 32 slots, so the stored shape depends on the export layout.
+
+### Practice decoding a vector
+
+In the [1D practice](1d/practice.py), fill in the packed byte count, scale count, and decoded output shape from `weight_count`. Round up to count a byte that holds only one code and a scale that covers a partial block. The exercise passes the vector to the scalar GPU decoder as a single-column matrix, so consecutive vector positions share a scale in groups of 32.
+
+Run from the repository root.
+
+```bash
+pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/1d/practice.py
+pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/1d/solution.py
+```
+
+The starter reports the first unfinished TODO. The [1D solution](1d/solution.py) checks every decoded value for lengths 32, 24, 23, and 56. The 23-weight case checks that the unused high nibble stays out of the output. In the 56-weight case, the scale changes at index 32, where the first value of the tail is `2.0`.
+
 ## What fits in four bits
 
 An E2M1 code has one sign bit, two exponent bits, and one mantissa bit. The low three bits select a magnitude. Add the sign bit to get the negative form, including signed zero.
@@ -12,9 +45,70 @@ An E2M1 code has one sign bit, two exponent bits, and one mantissa bit. The low 
 
 A shared E8M0 scale multiplies these levels by a power of two. A byte of `126` gives `2^(126 − 127) = 0.5`, so the first positive levels become `0.25`, `0.5`, and `0.75`. To quantize a weight of `0.30` at this scale, divide by `0.5` to get `0.60` and round to the nearest E2M1 value, `0.5` (code `0x1`). Dequantization multiplies by the scale again and recovers `0.25`. A larger scale extends the range, and the gaps between levels grow with it. E8M0 reserves byte `255` for a NaN scale. [OCP Microscaling Formats v1.0](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1.0-spec-final-pdf)
 
-## Where the code and scale live
+## Pack a 2D weight matrix along K
 
-Use the next exercise's B matrix with shape `(K,N) = (33,3)`. For each column, rows `0–31` share one scale. Row `32` starts a second, partial K block with its own scale. The scale matrix has shape `(2,3)` and stores the following bytes.
+Store the logical weight matrix as `(N, K)`, with one output channel per row and one input feature per column. Packing along K treats each row as its own 1D vector. Each row starts a fresh byte and a fresh scale block, so its last high nibble is unused when K is odd.
+
+| Tensor | Shape | Lookup for output channel `n` and input feature `k` |
+| --- | --- | --- |
+| `b_packed` | `(N, ceildiv(K, 2))` | `b_packed[n, floordiv(k, 2)]`, low nibble for even `k`, high for odd `k` |
+| `b_scales` | `(N, ceildiv(K, 32))` | `b_scales[n, floordiv(k, 32)]` |
+| Dequantized weights | `(N, K)` | One decoded value at `[n, k]` |
+
+In the [2D practice](2d/practice.py), derive the input shapes, then select the matching weight and scale rows for each output channel. The exercise decodes each row with the 1D solution and stacks the results. With `N = 2` and `K = 33`, each row has 17 packed bytes and two scales. In row 0, weight 32 uses the low nibble of byte 16 (`0x2` in `0x32`) and scale byte 128, giving `1.0 × 2 = 2.0`.
+
+Run from the repository root.
+
+```bash
+pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/2d/practice.py
+pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/2d/solution.py
+```
+
+The [2D solution](2d/solution.py) checks all 66 decoded weights. The last column is `[2.0, 0.5]` because each output channel has its own tail scale.
+
+## Map each packed block to its scale
+
+Start with a single output channel. A full block has 16 packed bytes and one scale. With `G = ceildiv(K, 32)` blocks, use the same coordinate `(byte_in_block, block)` for both lookups.
+
+| View | Shape | Strides | Byte offset within the channel |
+| --- | --- | --- | --- |
+| Packed weights | `(16, G)` | `(1, 16)` | `byte_in_block + 16 * block` |
+| Scales | `(16, G)` | `(0, 1)` | `block` |
+
+**The zero stride broadcasts the scale.** Moving from byte 0 to byte 15 changes the packed offset while the scale offset stays fixed. Advancing the block changes the scale offset by one. Both nibbles in each byte use that scale.
+
+For a matrix, prepend the output channel to the coordinate. The packed layout advances by `ceildiv(K, 2)` bytes per channel, and the scale layout advances by `G` bytes per channel. For `K = 33`, the second block has only one stored byte per channel. The layouts describe a full 16-byte tile, so the kernel checks the packed row width before mapping a byte. A decoder also checks the logical weight count before using the final high nibble.
+
+In the [block layout practice](2d/block_layout_practice.py), fill in the scale layout using the shared block shape. The [solution](2d/block_layout_solution.py) checks every stored byte of a 56-weight vector and a `(2, 33)` matrix. For channel 1 of the matrix, the last byte maps to packed offset 33 and scale offset 3.
+
+```bash
+pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/2d/block_layout_practice.py
+pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/2d/block_layout_solution.py
+```
+
+## Trace an individual weight with an identity layout
+
+Use an identity layout over the **logical** weights, with shape `(K,)` for a vector or `(N, K)` for a matrix. `fx.make_view` pairs it with a zero coordinate to create a coordinate-only view. `fx.flat_divide` groups the coordinates into 32-position tiles along K, and `fx.slice` selects the current tile. Each valid lane reads its own logical coordinate from that tile.
+
+From that coordinate, derive the packed byte coordinate and the scale coordinate using the lookups above. `fx.crd2idx` maps each coordinate through its own storage layout to a byte offset. The nibble shift is `0` or `4` within the selected byte. The kernels record these three numbers so you can inspect the mapping directly.
+
+| Exercise | Practice | Solution | Checkpoint `[packed byte offset, shift, scale byte offset]` |
+| --- | --- | --- | --- |
+| 1D | [Layout practice](1d/layout_practice.py) | [Layout solution](1d/layout_solution.py) | Weight 32 of a 56-weight vector maps to `[16, 0, 1]` |
+| 2D | [Layout practice](2d/layout_practice.py) | [Layout solution](2d/layout_solution.py) | Channel 1, weight 32 of a `(2, 33)` matrix maps to `[33, 0, 3]` |
+
+The 2D checkpoint starts at packed byte 17 and scale byte 2 for channel 1. Weight 32 adds 16 to the packed offset and 1 to the scale offset. The tail tile has one valid weight per channel, so the bounds check limits which lanes record an offset.
+
+From the repository root, run each starter with `pixi run python` and its path below. Replace `layout_practice.py` with `layout_solution.py` to run the completed mapping.
+
+```bash
+pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/1d/layout_practice.py
+pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/2d/layout_practice.py
+```
+
+## Follow the scalar kernel's row-major packing
+
+The next exercise uses B with shape `(K,N) = (33,3)` and packs adjacent codes from the flattened matrix. The scale groups still run along K. For each column, rows `0–31` share one scale. Row `32` starts a second, partial K block with its own scale. The scale matrix has shape `(2,3)` and stores the following bytes.
 
 | K rows | Scale for column 0 | Scale for column 1 | Scale for column 2 |
 | --- | ---: | ---: | ---: |
@@ -23,7 +117,7 @@ Use the next exercise's B matrix with shape `(K,N) = (33,3)`. For each column, r
 
 ![Rows 0 through 31 of B share one scale per column. Row 32 uses a new scale row. In column 1, E8M0 bytes 127 and 126 give scales 1 and 0.5.](../../../../../assets/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/block-scales.svg)
 
-Follow column 1 down the diagram. The same code `0x1` would give `0.5` in the first block and `0.25` in the second block. The code and scale are addressed separately. The scale row is `k // 32` for K coordinate `k`.
+Follow column 1 down the diagram. The same code `0x1` would give `0.5` in the first block and `0.25` in the second block. The code and scale are addressed separately. The scale row is `floordiv(k, 32)` for K coordinate `k`.
 
 This lesson packs the weight codes consecutively in row-major order. Even flat indices use a byte's low nibble, the low four bits. Odd flat indices use its high nibble. In the exercise, byte `0x32` holds code `0x2` for `B[0,2]` in its low nibble and code `0x3` for `B[1,0]` in its high nibble. The row boundary falls between the two nibbles.
 
@@ -35,7 +129,7 @@ If `B[32,1]` has code `0x1`, which scale byte applies, and what value does the d
 
 <details><summary>Answer</summary>
 
-The scale is `b_scales[1,1] = 126` because `32 // 32 = 1`. Code `0x1` has magnitude `0.5`, so the decoded value is `0.5 × 2^(126 − 127) = 0.25`.
+The scale is `b_scales[1,1] = 126` because `floordiv(32, 32) = 1`. Code `0x1` has magnitude `0.5`, so the decoded value is `0.5 × 2^(126 − 127) = 0.25`.
 
 </details>
 

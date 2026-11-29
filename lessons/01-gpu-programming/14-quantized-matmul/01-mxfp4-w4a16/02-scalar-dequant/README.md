@@ -8,9 +8,9 @@ Keep the `(33,3)` B and scale rows from the format lesson. The exercise cycles t
 
 ![Block 1, thread 33 decodes B[32,1] from the high nibble of packed byte 48 and scale byte 126 at scales[1,1]. It writes BF16 0.25.](../../../../../assets/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/02-scalar-dequant/scalar-decode.svg)
 
-Follow block 1, thread 33. It gets flat index `97` and dense coordinate `(97 // 3, 97 % 3) = (32,1)`. Index `97` is odd, so shift packed byte `48` right by four bits. That byte holds `0x10`, with the code for `B[32,0]` in its low nibble and `B[32,1]` in its high nibble.
+Follow block 1, thread 33. It gets flat index `97` and dense coordinate `(floordiv(97, 3), 97 % 3) = (32,1)`. Index `97` is odd, so shift packed byte `48` right by four bits. That byte holds `0x10`, with the code for `B[32,0]` in its low nibble and `B[32,1]` in its high nibble.
 
-The kernel works from the E2M1 fields directly. If the exponent is zero, the magnitude is half the mantissa bit. Otherwise it is `(1 + mantissa / 2) × 2^(exponent − 1)`. Apply the sign, then read the byte at `b_scales[row // 32, column]`. Widen it from unsigned 8 bits to signed 32 bits so that subtracting 127 can produce a negative exponent. `ldexp(value, b_scale_byte - 127)` multiplies the decoded value by that power of two. The code `0x1` gives `0.5`, the scale byte `126` gives a factor of `0.5`, and the kernel stores `0.25` at `B[32,1]`. If the scale byte is `255`, the kernel stores NaN.
+The kernel works from the E2M1 fields directly. If the exponent is zero, the magnitude is half the mantissa bit. Otherwise it is `(1 + mantissa / 2) × 2^(exponent − 1)`. Apply the sign, then read the byte at `b_scales[floordiv(row, 32), column]`. Widen it from unsigned 8 bits to signed 32 bits so that subtracting 127 can produce a negative exponent. `ldexp(value, b_scale_byte - 127)` multiplies the decoded value by that power of two. The code `0x1` gives `0.5`, the scale byte `126` gives a factor of `0.5`, and the kernel stores `0.25` at `B[32,1]`. If the scale byte is `255`, the kernel stores NaN.
 
 ## Pass dense B to BF16 matmul
 

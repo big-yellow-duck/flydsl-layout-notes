@@ -1,6 +1,7 @@
 """BF16 matmul: 00-naive. See README.md for the exercise."""
 
 import runpy
+from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -67,7 +68,7 @@ def _launch_matmul_bf16(
     stream: fx.Stream = fx.Stream(None),  # noqa: B008 -- native stream default
 ):
     _matmul_bf16(a, b, c, m, n, k).launch(
-        grid=(n // 16, m // 16, 1), block=(256, 1, 1), stream=stream
+        grid=(floordiv(n, 16), floordiv(m, 16), 1), block=(256, 1, 1), stream=stream
     )
 
 

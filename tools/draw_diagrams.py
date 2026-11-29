@@ -5,6 +5,7 @@ SVGs are native vector assets; PNGs are convenient for local previews.
 """
 
 from html import escape
+from operator import floordiv
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -194,7 +195,7 @@ def divide():
     )
     for r in range(4):
         for n in range(8):
-            p, q = r // 2, n // 4
+            p, q = floordiv(r, 2), floordiv(n, 4)
             color = [BLUE, TEAL, GOLD, PURPLE][p * 2 + q]
             c.cell(40 + n * 62, 140 + r * 59, r * 8 + n, color, w=56, h=50)
     c.box(
@@ -236,12 +237,12 @@ def ownership():
     colors = [BLUE, TEAL, GOLD, PURPLE]
     c.text(40, 112, "Blocked: index = 2*thread + value", 23, bold=True)
     for i in range(8):
-        c.cell(40 + i * 110, 158, i, colors[i // 2], w=99, h=55)
-        c.text(40 + i * 110 + 49, 225, f"T{i // 2}, V{i % 2}", 17, center=True)
+        c.cell(40 + i * 110, 158, i, colors[floordiv(i, 2)], w=99, h=55)
+        c.text(40 + i * 110 + 49, 225, f"T{floordiv(i, 2)}, V{i % 2}", 17, center=True)
     c.text(40, 290, "Interleaved: index = thread + 4*value", 23, bold=True)
     for i in range(8):
         c.cell(40 + i * 110, 337, i, colors[i % 4], w=99, h=55)
-        c.text(40 + i * 110 + 49, 405, f"T{i % 4}, V{i // 4}", 17, center=True)
+        c.text(40 + i * 110 + 49, 405, f"T{i % 4}, V{floordiv(i, 4)}", 17, center=True)
     c.save("00-layout-algebra/07-thread-value-layouts/thread-ownership")
 
 

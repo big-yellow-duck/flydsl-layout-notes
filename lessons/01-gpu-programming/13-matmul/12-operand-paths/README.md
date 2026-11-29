@@ -106,7 +106,7 @@ Loading B directly with the WMMA plan required many narrow global reads in the e
 
 ```python
 a_compute_tiled = fx.flat_divide(
-    a_compute_fragment, (MMA_K, GROUP_TILE_M // (MMA_M * WAVES_M), 1)
+    a_compute_fragment, (MMA_K, floordiv(GROUP_TILE_M, MMA_M * WAVES_M), 1)
 )
 a_source = fx.slice(a_compute_tiled, (None, None, None, 0, 0, inner_k))
 fx.copy(copy_16b, a_source, a_r_destination)

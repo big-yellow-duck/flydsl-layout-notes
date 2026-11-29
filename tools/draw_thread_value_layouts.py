@@ -3,6 +3,8 @@
 Run from the repository root: python3 tools/draw_thread_value_layouts.py
 """
 
+from operator import floordiv
+
 from draw_divide_comparison import COLORS, Figure
 
 
@@ -21,7 +23,7 @@ def ownership():
         fig.text(32, y + 40, "Memory order: left to right = offsets 0 through 7", 18)
         for offset in range(8):
             thread, value = (
-                divmod(offset, 2) if strides == (2, 1) else (offset % 4, offset // 4)
+                divmod(offset, 2) if strides == (2, 1) else (offset % 4, floordiv(offset, 4))
             )
             x = 32 + offset * 112
             fig.cell(x, y + 76, offset, COLORS[thread], 106)

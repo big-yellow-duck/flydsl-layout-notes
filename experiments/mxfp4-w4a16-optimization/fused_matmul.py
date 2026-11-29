@@ -6,6 +6,7 @@ import json
 import runpy
 from dataclasses import dataclass
 from functools import lru_cache
+from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -13,6 +14,8 @@ import flydsl.expr as fx
 import torch
 from flydsl._mlir import ir
 from flydsl._mlir.dialects import gpu, scf
+
+from lesson_arithmetic import ceildiv
 
 
 @dataclass(frozen=True)
@@ -69,8 +72,8 @@ class Config:
     def accumulator_values(self):
         return (
             8
-            * (self.block_m // (16 * self.waves_m))
-            * (self.block_n // (16 * self.waves_n))
+            * (floordiv(self.block_m, 16 * self.waves_m))
+            * (floordiv(self.block_n, 16 * self.waves_n))
         )
 
     @property
@@ -117,20 +120,20 @@ def validate_config(config, shape=(16, 1024, 8192)):
         raise ValueError("N must contain complete physical block tiles")
     staging_tiles = ((bk, bn),) if config.left_in_registers else ((bm, bk), (bk, bn))
     for rows, columns in staging_tiles:
-        chunks = columns // 8
+        chunks = floordiv(columns, 8)
         if (
             columns % 8
             or chunks > config.compute_threads
             or config.compute_threads % chunks
         ):
             raise ValueError("Copy geometry must distribute aligned eight-BF16 chunks")
-        if rows % (config.compute_threads // chunks):
+        if rows % (floordiv(config.compute_threads, chunks)):
             raise ValueError(
                 "Every cooperative staging thread must own complete chunks"
             )
     if config.group_m < 1:
         raise ValueError("group_m must be positive")
-    tile_rows = (shape[0] + physical_m - 1) // physical_m
+    tile_rows = ceildiv(shape[0], physical_m)
     if tile_rows % min(config.group_m, tile_rows):
         raise ValueError("group_m must form complete physical block row groups")
     if config.lds_bytes > 65536:
@@ -222,7 +225,7 @@ def _matmul_w4a16(
     PHYSICAL_M = BLOCK_M * WAVE_GROUPS_M
     PHYSICAL_N = BLOCK_N * WAVE_GROUPS_N
     THREADS_PER_GROUP = 32 * WAVES_M * WAVES_N
-    wave_group = fx.thread_idx.x // THREADS_PER_GROUP
+    wave_group = floordiv(fx.thread_idx.x, THREADS_PER_GROUP)
     compute_thread_id = fx.thread_idx.x % THREADS_PER_GROUP
     launch_coordinate = fx.block_idx.x * WAVE_GROUPS + wave_group
     lds_address_spaces = ir.ArrayAttr.get(
@@ -238,27 +241,27 @@ def _matmul_w4a16(
 
     # 1. Buffer resources retain the existing row-major matrix layouts.
     # M tails use descriptor bounds: missing A rows read zero, C stores drop.
-    PADDED_M = ((m + PHYSICAL_M - 1) // PHYSICAL_M) * PHYSICAL_M
+    PADDED_M = fx.ceildiv(m, PHYSICAL_M).value * PHYSICAL_M
     a_buffer = fx.rocdl.make_buffer_tensor(
         a, num_records_bytes=m * k * 2 if m % PHYSICAL_M else None
     )
     c_buffer = fx.rocdl.make_buffer_tensor(
         c, num_records_bytes=m * n * 2 if m % PHYSICAL_M else None
     )
-    b_packed_count = k * n // 2
+    b_packed_count = floordiv(k * n, 2)
     packed_global_view = fx.make_view(
         fx.recast_iter(fx.Uint32, fx.get_iter(b_packed)),
-        fx.make_layout(b_packed_count // 4, 1),
+        fx.make_layout(floordiv(b_packed_count, 4), 1),
     )
     packed_global_view = fx.rocdl.make_buffer_tensor(
         packed_global_view, num_records_bytes=b_packed_count
     )
     scales_global_view = fx.make_view(
         fx.recast_iter(fx.Uint64, fx.get_iter(b_scales)),
-        fx.make_layout((k // 32) * (n // 8), 1),
+        fx.make_layout((floordiv(k, 32)) * (floordiv(n, 8)), 1),
     )
     scales_global_view = fx.rocdl.make_buffer_tensor(
-        scales_global_view, num_records_bytes=(k // 32) * n
+        scales_global_view, num_records_bytes=(floordiv(k, 32)) * n
     )
     b_buffer = fx.rocdl.make_buffer_tensor(b)
     a_global_view = fx.make_view(
@@ -274,8 +277,8 @@ def _matmul_w4a16(
         fx.make_layout((PADDED_M, n), (n, 1)),
     )
     # Decode wave coordinates inside the physical block, then grouped block order.
-    physical_tiles_m = PADDED_M // PHYSICAL_M
-    physical_tiles_n = n // PHYSICAL_N
+    physical_tiles_m = floordiv(PADDED_M, PHYSICAL_M)
+    physical_tiles_n = floordiv(n, PHYSICAL_N)
     tiles_m = physical_tiles_m * WAVE_GROUPS_M
     tiles_n = physical_tiles_n * WAVE_GROUPS_N
     group_width = min(GROUP_M, physical_tiles_m)
@@ -286,7 +289,7 @@ def _matmul_w4a16(
             group_width,
             SPLIT_K,
             physical_tiles_n,
-            physical_tiles_m // group_width,
+            floordiv(physical_tiles_m, group_width),
         ),
         (
             WAVE_GROUPS_N,
@@ -340,15 +343,15 @@ def _matmul_w4a16(
     # 4. Preserve coalesced global reads for B, whose K axis is strided.
     copy_128b = fx.make_copy_atom(fx.UniversalCopy128b(), fx.BFloat16)
     staging_value_layout = fx.make_ordered_layout((1, 8), (1, 0))
-    RIGHT_K_THREADS = THREADS_PER_GROUP // (BLOCK_N // 8)
-    RIGHT_ROWS_PER_THREAD = BLOCK_K // RIGHT_K_THREADS
-    b_k_lane = compute_thread_id // (BLOCK_N // 8)
-    b_n_lane = compute_thread_id % (BLOCK_N // 8)
+    RIGHT_K_THREADS = floordiv(THREADS_PER_GROUP, floordiv(BLOCK_N, 8))
+    RIGHT_ROWS_PER_THREAD = floordiv(BLOCK_K, RIGHT_K_THREADS)
+    b_k_lane = floordiv(compute_thread_id, floordiv(BLOCK_N, 8))
+    b_n_lane = compute_thread_id % (floordiv(BLOCK_N, 8))
     b_gmem_load_128b = fx.make_copy_atom(
         fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.BFloat16
     )
     b_staging_thread_layout = fx.make_ordered_layout(
-        (THREADS_PER_GROUP // (BLOCK_N // 8), BLOCK_N // 8), (1, 0)
+        (floordiv(THREADS_PER_GROUP, floordiv(BLOCK_N, 8)), floordiv(BLOCK_N, 8)), (1, 0)
     )
     b_staging_copy_tile, b_staging_copy_tv = fx.make_layout_tv(
         b_staging_thread_layout, staging_value_layout
@@ -404,7 +407,7 @@ def _matmul_w4a16(
     a_full_fragment = thread_mma.make_fragment_A(a_global_model)
     a_compute_fragment = fx.make_fragment_like(a_full_fragment)
     a_full_tiled = fx.flat_divide(
-        a_compute_fragment, (16, BLOCK_M // (16 * WAVES_M), 1)
+        a_compute_fragment, (16, floordiv(BLOCK_M, 16 * WAVES_M), 1)
     )
     a_direct_atom = fx.make_copy_atom(
         fx.rocdl.BufferCopy128b(LEFT_CACHE_MODIFIER), fx.BFloat16
@@ -419,7 +422,7 @@ def _matmul_w4a16(
     # not satisfy cooperative staging geometry.
     LEFT_COPY_THREADS = THREADS_PER_GROUP if not LEFT_IN_REGISTERS else 32
     a_staging_thread_layout = fx.make_ordered_layout(
-        (LEFT_COPY_THREADS // (BLOCK_K // 8), BLOCK_K // 8), (1, 0)
+        (floordiv(LEFT_COPY_THREADS, floordiv(BLOCK_K, 8)), floordiv(BLOCK_K, 8)), (1, 0)
     )
     a_staging_copy_tile, a_staging_copy_tv = fx.make_layout_tv(
         a_staging_thread_layout, staging_value_layout
@@ -454,8 +457,8 @@ def _matmul_w4a16(
                 local_row = b_k_lane + row_slot * RIGHT_K_THREADS
                 global_row = tile_k * BLOCK_K + local_row
                 global_col = block_col * BLOCK_N + b_n_lane * 8
-                packed_word_id = (global_row * n + global_col) // 8
-                scale_word_id = (global_row // 32) * (n // 8) + global_col // 8
+                packed_word_id = floordiv(global_row * n + global_col, 8)
+                scale_word_id = (floordiv(global_row, 32)) * (floordiv(n, 8)) + floordiv(global_col, 8)
                 b_packed_fragment[row_slot] = fx.Uint32(
                     fx.get_scalar(packed_global_view[packed_word_id])
                 )
@@ -522,7 +525,7 @@ def _matmul_w4a16(
         lds_barrier()
 
     def compute_lds():
-        for inner_k in fx.range_constexpr(BLOCK_K // MMA_K):
+        for inner_k in fx.range_constexpr(floordiv(BLOCK_K, MMA_K)):
             b_mma_view = fx.slice(
                 b_lds_transposed_tiled, (None, None, 0, inner_k)
             )
@@ -539,7 +542,7 @@ def _matmul_w4a16(
 
     # 6. Prefetch next globals while consuming the current LDS tile.
     # Prologue: make tile 0 visible in LDS before any consumer reads it.
-    tiles_per_split = k // (BLOCK_K * SPLIT_K)
+    tiles_per_split = floordiv(k, BLOCK_K * SPLIT_K)
     initial_tile_k = split_id * tiles_per_split
     b_packed_fragment = fx.make_rmem_tensor(RIGHT_ROWS_PER_THREAD, fx.Uint32)
     b_scale_fragment = fx.make_rmem_tensor(RIGHT_ROWS_PER_THREAD, fx.Uint64)
@@ -552,7 +555,7 @@ def _matmul_w4a16(
     reg2lds_copy_tile(b_packed_fragment, b_scale_fragment)
     # Steady state: prefetch next globals into private registers, consume LDS,
     # protect current readers, then publish the next tile into the same LDS.
-    for group_k in range((tiles_per_split - 1) // K_UNROLL):
+    for group_k in range(floordiv(tiles_per_split - 1, K_UNROLL)):
         for step in fx.range_constexpr(K_UNROLL):
             next_tile_k = initial_tile_k + group_k * K_UNROLL + step + 1
             gmem2reg_load_tile(
@@ -566,7 +569,7 @@ def _matmul_w4a16(
             reg2lds_copy_tile(b_packed_fragment, b_scale_fragment)
     for tail in fx.range_constexpr((tiles_per_split - 1) % K_UNROLL):
         next_tile_k = (
-            initial_tile_k + ((tiles_per_split - 1) // K_UNROLL) * K_UNROLL + tail + 1
+            initial_tile_k + (floordiv(tiles_per_split - 1, K_UNROLL)) * K_UNROLL + tail + 1
         )
         gmem2reg_load_tile(
             next_tile_k,
@@ -706,7 +709,7 @@ def _launch_matmul_bf16(
         FUSED_MXFP4=False,
     ).launch(
         grid=(
-            ((m + PHYSICAL_M - 1) // PHYSICAL_M) * (n // PHYSICAL_N) * SPLIT_K,
+            fx.ceildiv(m, PHYSICAL_M) * floordiv(n, PHYSICAL_N) * SPLIT_K,
             1,
             1,
         ),
@@ -774,7 +777,7 @@ def _launch_matmul_mxfp4_fused(
         FUSED_MXFP4=True,
     ).launch(
         grid=(
-            ((m + PHYSICAL_M - 1) // PHYSICAL_M) * (n // PHYSICAL_N) * SPLIT_K,
+            fx.ceildiv(m, PHYSICAL_M) * floordiv(n, PHYSICAL_N) * SPLIT_K,
             1,
             1,
         ),
@@ -841,9 +844,9 @@ def _workspace_for(config, shape, device, stream, capture_id):
     m, n, _ = shape
     physical_m = config.block_m * config.wave_groups_m
     tiles = (
-        ((m + physical_m - 1) // physical_m)
+        (ceildiv(m, physical_m))
         * config.wave_groups_m
-        * (n // config.block_n)
+        * (floordiv(n, config.block_n))
     )
     partial_count = tiles * config.split_k * config.block_m * config.block_n
     counter_count = tiles * config.compute_threads
@@ -1072,8 +1075,8 @@ def check_boundaries(config):
             config.block_n * config.wave_groups_n,
         )
         k = config.block_k * config.split_k * tiles_per_split
-        tile_ids = torch.arange(k) // config.block_k
-        split_ids = tile_ids // tiles_per_split
+        tile_ids = floordiv(torch.arange(k), config.block_k)
+        split_ids = floordiv(tile_ids, tiles_per_split)
         tags = (split_ids + 1) * 2 ** (tile_ids % tiles_per_split)
         a = tags.to(torch.bfloat16).expand(m, k).contiguous().cuda()
         b = torch.ones((k, n), dtype=torch.bfloat16, device="cuda")

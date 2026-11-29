@@ -7,9 +7,12 @@ import random
 import runpy
 import statistics
 import time
+from operator import floordiv
 from pathlib import Path
 
 import torch
+
+from lesson_arithmetic import ceildiv
 
 ROOT = Path(__file__).resolve().parent
 COMMON = runpy.run_path(str(ROOT / "common.py"))
@@ -53,7 +56,7 @@ def torch_control(cpu_ids, gpu, out):
     for expert in range(down.shape[0]):
         slots = torch.where(cpu_ids.view(-1) == expert)[0]
         if slots.numel():
-            plan.append((expert, slots.cuda(), (slots // top_k).cuda()))
+            plan.append((expert, slots.cuda(), floordiv(slots, top_k).cuda()))
     contributions = torch.empty((route_count, h), dtype=torch.float32, device=x.device)
 
     def launch():
@@ -221,7 +224,7 @@ def timings(launches, iterations, work_per_call, rounds, seed):
 def route_stats(ids, experts, block_m):
     counts = torch.bincount(ids.long().view(-1), minlength=experts)
     active = counts[counts > 0]
-    tiles = ((active + block_m - 1) // block_m).sum().item()
+    tiles = sum(ceildiv(count, block_m) for count in active.tolist())
     padded = tiles * block_m
     return {
         "active_experts": active.numel(),

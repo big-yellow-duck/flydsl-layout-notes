@@ -111,7 +111,7 @@ def _launch_moe_bf16(
     stream: fx.Stream,
 ):
     _moe_bf16(x, w_gate_up, ids, activated, R, H, I, E, TOP_K).launch(
-        grid=((I + THREADS - 1) // THREADS, R, 1),
+        grid=(fx.ceildiv(I, THREADS), R, 1),
         block=(THREADS, 1, 1),
         stream=stream,
     )
@@ -130,7 +130,7 @@ def _launch_down_impl(
     stream: fx.Stream,
 ):
     _down_impl(activated, w_down, ids, contributions, R, H, I, E).launch(
-        grid=((H + THREADS - 1) // THREADS, R, 1),
+        grid=(fx.ceildiv(H, THREADS), R, 1),
         block=(THREADS, 1, 1),
         stream=stream,
     )
@@ -150,7 +150,7 @@ def _launch_combine_impl(
     stream: fx.Stream,
 ):
     _combine_impl(contributions, ids, weights, out, T, H, E, TOP_K, WEIGHTED).launch(
-        grid=((H + THREADS - 1) // THREADS, T, 1),
+        grid=(fx.ceildiv(H, THREADS), T, 1),
         block=(THREADS, 1, 1),
         stream=stream,
     )

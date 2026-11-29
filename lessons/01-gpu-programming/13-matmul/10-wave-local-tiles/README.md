@@ -36,7 +36,7 @@ physical block, and one for physical-block traversal. For the walkthrough,
 Thus `BLOCK_M=16`, `BLOCK_N=128`, and each group has 32 threads.
 
 ```python
-wave_group = fx.thread_idx.x // THREADS_PER_GROUP
+wave_group = floordiv(fx.thread_idx.x, THREADS_PER_GROUP)
 thread_id_in_wave_group = fx.thread_idx.x % THREADS_PER_GROUP
 group_layout = fx.make_layout((WAVE_GROUPS_M, WAVE_GROUPS_N), (WAVE_GROUPS_N, 1))
 group_coords = fx.idx2crd(wave_group, group_layout)
@@ -51,11 +51,11 @@ select group `(0,0)`; threads 32–63 select `(0,1)`, reusing local thread IDs
 The block layout counts output blocks, rather than matrix elements:
 
 ```python
-blocks_m = m // BLOCK_M
-blocks_n = n // BLOCK_N
+blocks_m = floordiv(m, BLOCK_M)
+blocks_n = floordiv(n, BLOCK_N)
 group_m_width = min(GROUP_M, blocks_m)
 split_block_layout = fx.make_ordered_layout(
-    (group_m_width, SPLIT_K, blocks_n, blocks_m // group_m_width),
+    (group_m_width, SPLIT_K, blocks_n, floordiv(blocks_m, group_m_width)),
     (0, 1, 2, 3),
 )
 block_coords = fx.idx2crd(fx.block_idx.x, split_block_layout)
@@ -152,7 +152,7 @@ requests for the same B values closer together, while every wave retains its
 own staging copies and LDS region.
 
 For per-wave height `GROUP_TILE_M`, the number of physical M rows is
-`M // (GROUP_TILE_M * wave_groups_m)` in this full-tile lesson. With one physical row,
+`floordiv(M, GROUP_TILE_M * wave_groups_m)` in this full-tile lesson. With one physical row,
 `min(traversal_group_m, blocks_m)` always gives one. For example, M=32 with 16-row waves and `wave_groups_m=2`
 already fits all M work in one physical row. With M=256, the same packing
 leaves eight physical rows. `traversal_group_m=4` then places four blocks with the same

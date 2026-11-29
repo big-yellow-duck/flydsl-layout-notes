@@ -20,7 +20,7 @@ On Radeon 8060S, the fixed `1024³` host-clock run includes dispatch and synchro
 
 ## 1. Why row-major LDS can conflict
 
-For this target's 32 four-byte banks, a byte address maps to `bank = (byte_address // 4) % 32`. A BF16 occupies two bytes, so a relative element offset `e` maps to `(e // 2) % 32`, up to the buffer base's bank rotation. A 64-element row occupies 128 bytes: at fixed K, adjacent rows map to the same bank. By contrast, adjacent columns of packed B walk neighboring words.
+For this target's 32 four-byte banks, a byte address maps to `bank = floordiv(byte_address, 4) % 32`. A BF16 occupies two bytes, so a relative element offset `e` maps to `floordiv(e, 2) % 32`, up to the buffer base's bank rotation. A 64-element row occupies 128 bytes: at fixed K, adjacent rows map to the same bank. By contrast, adjacent columns of packed B walk neighboring words.
 
 A conflict involves different addresses served through the same bank in the same instruction service phase. Reads of the same word can broadcast; vector instructions have their own lane/address grouping. Counting duplicate bank numbers across an entire wave is therefore only an address sketch. Inspect the emitted loads and collect counters from the complete kernel, including staging writes, rather than declaring a conflict rate from one thread's stride.
 
@@ -65,7 +65,7 @@ fx.barrier()
 The source retains global row stride 1024. The destination maps the same logical coordinates to the new physical locations. After the barrier, each inner K step slices that same composed view:
 
 ```python
-for inner_k in fx.range_constexpr(BLOCK_K // MMA_K):
+for inner_k in fx.range_constexpr(floordiv(BLOCK_K, MMA_K)):
     a_subview = fx.slice(
         fx.flat_divide(a_lds_view, (BLOCK_M, MMA_K)),
         (None, None, 0, inner_k),

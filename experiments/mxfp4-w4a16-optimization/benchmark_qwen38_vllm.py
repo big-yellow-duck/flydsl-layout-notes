@@ -9,6 +9,7 @@ import statistics
 from dataclasses import asdict, replace
 from functools import partial
 from importlib.metadata import version
+from operator import floordiv
 from pathlib import Path
 
 import torch
@@ -51,8 +52,8 @@ def inputs(weights, projection, n, k):
             n, columns
         )
 
-    packed = read("weight", k // 2)
-    scales = read("weight_scale", k // 32)
+    packed = read("weight", floordiv(k, 2))
+    scales = read("weight_scale", floordiv(k, 32))
     assert torch.all(scales != 255), "Checkpoint scale bytes must be finite"
     interleaved = torch.stack((packed & 15, packed >> 4), dim=2).reshape(n, k)
     levels = torch.tensor([0, 0.5, 1, 1.5, 2, 3, 4, 6], dtype=torch.bfloat16)
@@ -63,7 +64,7 @@ def inputs(weights, projection, n, k):
         magnitude = levels[(codes & 7).long()]
         scale = (scales[start : start + 512].float() - 127).exp2().bfloat16()
         dense[start : start + 512] = (
-            torch.where(codes & 8 != 0, -magnitude, magnitude).view(-1, k // 32, 32)
+            torch.where(codes & 8 != 0, -magnitude, magnitude).view(-1, floordiv(k, 32), 32)
             * scale.unsqueeze(-1)
         ).view(-1, k)
     # vLLM packs along K. The FlyDSL lesson interleaves adjacent N values.

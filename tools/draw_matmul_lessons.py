@@ -1,5 +1,7 @@
 """Reproduce the BF16 matmul lesson SVG/PNG pairs (requires Pillow)."""
 
+from operator import floordiv
+
 from draw_divide_comparison import COLORS, Figure
 from draw_lesson_visuals import Diagram
 from draw_wave_tiles import describe
@@ -689,7 +691,7 @@ def lds_swizzle():
             f.text(
                 x + 12,
                 274 + row * 39,
-                f"r{row}       {offset:3}        {offset // 2 % 32:2}",
+                f"r{row}       {offset:3}        {floordiv(offset, 2) % 32:2}",
                 18,
             )
     f.text(

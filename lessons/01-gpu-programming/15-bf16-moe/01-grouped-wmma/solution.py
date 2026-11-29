@@ -2,6 +2,7 @@
 
 import runpy
 from dataclasses import dataclass
+from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -64,10 +65,10 @@ def _coordinates(shape):
 
 def _staging_plan(atom, thread, rows, columns, width, threads):
     """Give each lane one contiguous width-value chunk before repeating."""
-    copy_threads = min(threads, rows * columns // width)
-    thread_columns = min(columns // width, copy_threads)
+    copy_threads = min(threads, floordiv(rows * columns, width))
+    thread_columns = min(floordiv(columns, width), copy_threads)
     thread_layout = fx.make_ordered_layout(
-        (copy_threads // thread_columns, thread_columns), (1, 0)
+        (floordiv(copy_threads, thread_columns), thread_columns), (1, 0)
     )
     value_layout = fx.make_ordered_layout((1, width), (1, 0))
     copy_tile, copy_tv = fx.make_layout_tv(thread_layout, value_layout)
@@ -103,7 +104,7 @@ def _moe_bf16(
     PAIR = MODE in ("pair", "silu")
     A_STRIDE = BK + 8
     B_STRIDE = BN + 8
-    THREADS_PER_BLOCK = BN // MMA * 32
+    THREADS_PER_BLOCK = floordiv(BN, MMA) * 32
 
     @fx.struct
     class SharedStorage:
@@ -133,8 +134,8 @@ def _moe_bf16(
     else:
         if fx.const_expr(GROUP_M > 1):
             flat = fx.block_idx.x
-            N_TILES = (N + BN - 1) // BN
-            tile = flat // N_TILES
+            N_TILES = fx.ceildiv(N, BN)
+            tile = floordiv(flat, N_TILES)
         active = tile < tile_count[0]
         expert = fx.Int32(0)
         start = fx.Int32(0)
@@ -146,7 +147,7 @@ def _moe_bf16(
                 first = tiles[tile, 3]
                 count = tiles[tile, 4]
                 local = flat - first * N_TILES
-                group_base = local // (GROUP_M * N_TILES) * GROUP_M
+                group_base = floordiv(local, GROUP_M * N_TILES) * GROUP_M
                 height = fx.min(GROUP_M, count - group_base)
                 in_group = local - group_base * N_TILES
                 group_layout = fx.make_ordered_layout((height, N_TILES), (0, 1))
@@ -178,7 +179,9 @@ def _moe_bf16(
         mma_atom = fx.make_mma_atom(
             fx.rocdl.WMMA(MMA, MMA, MMA, fx.BFloat16, fx.Float32)
         )
-        mma = fx.make_tiled_mma(mma_atom, fx.make_layout((1, BN // MMA, 1), (1, 1, 0)))
+        mma = fx.make_tiled_mma(
+            mma_atom, fx.make_layout((1, floordiv(BN, MMA), 1), (1, 1, 0))
+        )
         thread_mma = mma.thr_slice(thread)
         c_coordinates = _coordinates((BM, BN))
         # The tile model supplies shape to WMMA. Global stores follow the route mapping.
@@ -254,12 +257,14 @@ def _moe_bf16(
                             source_row = start + row
                             if fx.const_expr(PAIR):
                                 if fx.const_expr(DIRECT):
-                                    source_row = tile // TOP_K
+                                    source_row = floordiv(tile, TOP_K)
                                 else:
-                                    source_row = sorted_ids[source_row] // TOP_K
+                                    source_row = floordiv(sorted_ids[source_row], TOP_K)
                             a_row = fx.slice(a_global_view, (source_row, None))
                             a_row_chunks = fx.flat_divide(a_row, (A_WIDTH,))
-                            source = fx.slice(a_row_chunks, (None, inner // A_WIDTH))
+                            source = fx.slice(
+                                a_row_chunks, (None, floordiv(inner, A_WIDTH))
+                            )
                             target = fx.slice(a_fragment, (None, row_tile, k_tile))
                             fx.copy(a_atom, source, target)
 
@@ -301,7 +306,7 @@ def _moe_bf16(
             fx.barrier()
 
         def compute_stage():
-            for stage in fx.range_constexpr(BK // MMA):
+            for stage in fx.range_constexpr(floordiv(BK, MMA)):
                 a_source = fx.slice(a_k_tiles, (None, None, 0, stage))
                 b_source = fx.slice(b_k_tiles, (None, None, 0, stage))
                 fx.copy(scalar_copy, a_copy.partition_S(a_source), a_compute)
@@ -313,7 +318,7 @@ def _moe_bf16(
                     fx.gemm(mma_atom, up_accum, a_r, b_r, up_accum)
             fx.barrier()
 
-        K_STAGES = (K + BK - 1) // BK
+        K_STAGES = fx.ceildiv(K, BK)
         if fx.const_expr(PREFETCH):
             load_stage(
                 0,
@@ -374,7 +379,7 @@ def _moe_bf16(
                     if fx.const_expr(MODE == "weighted_down" or MODE == "atomic_down"):
                         value = value * weights[route]
                     if fx.const_expr(MODE == "atomic_down"):
-                        token = route // TOP_K
+                        token = floordiv(route, TOP_K)
                         token_output = fx.slice(c, (token, None))
                         fx.atomic_add(
                             fx.get_iter(token_output) + channel,
@@ -412,7 +417,7 @@ def _launch_moe_bf16(
     GROUP_M: fx.Constexpr,
     stream: fx.Stream,
 ):
-    n_tiles = (N + BN - 1) // BN
+    n_tiles = fx.ceildiv(N, BN)
     grid = (
         (n_tiles * CAPACITY, 1, 1)
         if GROUP_M > 1 and not DIRECT
@@ -441,7 +446,7 @@ def _launch_moe_bf16(
         B_WIDTH,
         PREFETCH,
         GROUP_M,
-    ).launch(grid=grid, block=(BN // MMA * 32, 1, 1), stream=stream)
+    ).launch(grid=grid, block=(floordiv(BN, MMA) * 32, 1, 1), stream=stream)
 
 
 @flyc.kernel
@@ -469,7 +474,7 @@ def _launch_activate_impl(
     stream: fx.Stream,
 ):
     _activate_impl(pair, activated, tile_count, R, I).launch(
-        grid=((I + THREADS - 1) // THREADS, R, 1), block=(THREADS, 1, 1), stream=stream
+        grid=(fx.ceildiv(I, THREADS), R, 1), block=(THREADS, 1, 1), stream=stream
     )
 
 

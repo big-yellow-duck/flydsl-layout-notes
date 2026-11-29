@@ -11,7 +11,7 @@ import torch
 
 def main():
     lessons = Path(__file__).resolve().parents[1] / "lessons"
-    solutions = sorted(lessons.rglob("solution.py"))
+    solutions = sorted(lessons.rglob("*solution.py"))
     for solution in solutions:
         print(f"{solution.parent.relative_to(lessons)}:", flush=True)
         # Matmul CLIs benchmark by default; the course suite requests correctness only.

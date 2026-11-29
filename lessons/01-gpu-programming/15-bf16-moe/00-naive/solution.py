@@ -1,6 +1,7 @@
 """Implement BF16 MoE in route order with scalar dot products."""
 
 import runpy
+from operator import floordiv
 from pathlib import Path
 
 import flydsl.compiler as flyc
@@ -30,7 +31,7 @@ def _moe_bf16(
 ):
     route, channel = _output_coordinates(R, I, THREADS)
     if channel < I:
-        token = route // TOP_K
+        token = floordiv(route, TOP_K)
         expert = ids[route]
         if (expert >= 0) & (expert < E):
             x_row = fx.slice(x, (token, None))
@@ -108,7 +109,7 @@ def _launch_moe_bf16(
     stream: fx.Stream,
 ):
     _moe_bf16(x, w_gate_up, ids, activated, R, H, I, E, TOP_K).launch(
-        grid=((I + THREADS - 1) // THREADS, R, 1),
+        grid=(fx.ceildiv(I, THREADS), R, 1),
         block=(THREADS, 1, 1),
         stream=stream,
     )
@@ -127,7 +128,7 @@ def _launch_down_impl(
     stream: fx.Stream,
 ):
     _down_impl(activated, w_down, ids, contributions, R, H, I, E).launch(
-        grid=((H + THREADS - 1) // THREADS, R, 1),
+        grid=(fx.ceildiv(H, THREADS), R, 1),
         block=(THREADS, 1, 1),
         stream=stream,
     )
@@ -147,7 +148,7 @@ def _launch_combine_impl(
     stream: fx.Stream,
 ):
     _combine_impl(contributions, ids, weights, out, T, H, E, TOP_K, WEIGHTED).launch(
-        grid=((H + THREADS - 1) // THREADS, T, 1),
+        grid=(fx.ceildiv(H, THREADS), T, 1),
         block=(THREADS, 1, 1),
         stream=stream,
     )
