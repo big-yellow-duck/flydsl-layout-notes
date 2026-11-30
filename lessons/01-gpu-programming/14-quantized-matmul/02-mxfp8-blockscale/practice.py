@@ -1,33 +1,78 @@
 """14.2 practice: fuse block-scaled E4M3FN operands into BF16 WMMA on gfx11."""
 
 import argparse
+import ctypes
 import math
-import runpy
-from pathlib import Path
+from dataclasses import dataclass
+from functools import lru_cache
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
 from flydsl._mlir import ir
 from flydsl._mlir.dialects import gpu, scf
+from flydsl.expr.typing import Vector as Vec
 
-_MXFP4 = runpy.run_path(
-    str(
-        Path(__file__).resolve().parent.parent
-        / "01-mxfp4-w4a16/04-lut-decode/solution.py"
-    )
-)
-MX_BLOCK_K = _MXFP4["MX_BLOCK_K"]
-Config = _MXFP4["Config"]
-_create_staging_views = _MXFP4["_create_staging_views"]
-_copy_valid_columns = _MXFP4["_copy_valid_columns"]
-_load_buffer_word = _MXFP4["_load_buffer_word"]
-_load_tail_bytes = _MXFP4["_load_tail_bytes"]
-_load_row_word = _MXFP4["_load_row_word"]
-_gpu_input = _MXFP4["_gpu_input"]
-_workspace_for = _MXFP4["_workspace_for"]
-_capture_id = _MXFP4["_capture_id"]
-check_workspace = _MXFP4["check_workspace"]
+MX_BLOCK_K = 32
+
+
+@dataclass(frozen=True)
+class Config:
+    group_tile_m: int = 16
+    group_tile_n: int = 64
+    stage_k: int = 64
+    waves_per_group_m: int = 1
+    waves_per_group_n: int = 2
+    traversal_group_m: int = 1
+    split_k: int = 4
+    wave_groups_m: int = 1
+    wave_groups_n: int = 1
+    k_unroll: int = 8
+    right_cache_modifier: int = 2
+    left_cache_modifier: int = 0
+    left_in_registers: bool = True
+    right_in_registers: bool = False
+
+    @property
+    def name(self):
+        return (
+            f"15_tile{self.group_tile_m}x{self.group_tile_n}_stagek{self.stage_k}"
+            f"_waves{self.waves_per_group_m}x{self.waves_per_group_n}_groups{self.wave_groups_m}x{self.wave_groups_n}"
+            f"_traversalm{self.traversal_group_m}_splitk{self.split_k}"
+            f"_u{self.k_unroll}_ac{self.left_cache_modifier}_bc{self.right_cache_modifier}_ar{int(self.left_in_registers)}"
+            + ("_br1" if self.right_in_registers else "")
+        )
+
+    @property
+    def wave_groups(self):
+        return self.wave_groups_m * self.wave_groups_n
+
+    @property
+    def compute_threads(self):
+        return 32 * self.waves_per_group_m * self.waves_per_group_n
+
+    @property
+    def threads(self):
+        return self.compute_threads * self.wave_groups
+
+    @property
+    def accumulator_values(self):
+        return (
+            8
+            * (self.group_tile_m // (16 * self.waves_per_group_m))
+            * (self.group_tile_n // (16 * self.waves_per_group_n))
+        )
+
+    @property
+    def lds_bytes(self):
+        left_values = (
+            0 if self.left_in_registers else self.group_tile_m * (self.stage_k + 8)
+        )
+        right_values = (
+            0 if self.right_in_registers else self.stage_k * self.group_tile_n
+        )
+        return 2 * self.wave_groups * (left_values + right_values)
+
 
 TRACE_SHAPE = (17, 77, 46)
 # The poisoned-edge checker keeps the same geometry across tuning runs.
@@ -164,9 +209,207 @@ def default_config(shape, *, arch="gfx1151"):
 
 
 def validate_config(config, shape):
-    _MXFP4["validate_config"](config, shape)
+    bm, bn, bk = config.group_tile_m, config.group_tile_n, config.stage_k
+    if any(value <= 0 for value in (bm, bn, bk)):
+        raise ValueError("Group tile dimensions and stage_k must be positive")
+    if len(shape) != 3 or any(value <= 0 for value in shape):
+        raise ValueError("Shape must contain positive M,N,K")
+    if config.split_k not in (1, 2, 4):
+        raise ValueError("split_k must be 1, 2, or 4")
+    if (
+        config.waves_per_group_m < 1
+        or config.waves_per_group_n < 1
+        or config.threads not in (32, 64, 128, 256)
+    ):
+        raise ValueError("Use one, two, four, or eight wave32 waves per block")
+    if (
+        bm % (16 * config.waves_per_group_m)
+        or bn % (16 * config.waves_per_group_n)
+        or bk % 16
+    ):
+        raise ValueError(
+            "Group tile and stage_k must contain whole WMMA tiles and K fragments"
+        )
+    if any(
+        value not in (1, 2) for value in (config.wave_groups_m, config.wave_groups_n)
+    ):
+        raise ValueError("Each wave-group dimension must be 1 or 2")
+    if config.wave_groups > 1 and config.compute_threads != 32:
+        raise ValueError("Independent groups each contain exactly one wave32")
+    if config.k_unroll not in (1, 2, 4, 8, 16):
+        raise ValueError("k_unroll must be 1, 2, 4, 8, or 16")
+    if config.right_cache_modifier not in range(
+        8
+    ) or config.left_cache_modifier not in range(8):
+        raise ValueError("gfx11 cache modifiers must fit three bits")
+    staging_tiles = []
+    if not config.left_in_registers:
+        staging_tiles.append((bm, bk))
+    if not config.right_in_registers:
+        staging_tiles.append((bk, bn))
+    for rows, columns in staging_tiles:
+        chunks = columns // 8
+        if (
+            columns % 8
+            or chunks > config.compute_threads
+            or config.compute_threads % chunks
+        ):
+            raise ValueError("Copy geometry must distribute aligned eight-BF16 chunks")
+        if rows % (config.compute_threads // chunks):
+            raise ValueError(
+                "Every cooperative staging thread must own complete chunks"
+            )
+    if config.traversal_group_m < 1:
+        raise ValueError("traversal_group_m must be positive")
+    if config.lds_bytes > 65536:
+        raise ValueError("LDS allocation exceeds this lesson's 64 KiB limit")
     if config.left_in_registers:
         raise ValueError("MXFP8 requires cooperative LDS staging for A")
+
+
+def _create_staging_views(
+    a_group_global_view,
+    GROUP_TILE_M,
+    GROUP_TILE_N,
+    STAGE_K,
+    LEFT_IN_REGISTERS,
+    WAVE_GROUPS_M,
+    WAVE_GROUPS_N,
+    group_row,
+    group_col,
+    RIGHT_IN_REGISTERS=False,
+):
+    WAVE_GROUPS = WAVE_GROUPS_M * WAVE_GROUPS_N
+
+    @fx.struct
+    class BSharedStorage:
+        b: fx.Array[fx.BFloat16, WAVE_GROUPS * STAGE_K * GROUP_TILE_N, 16]
+
+    @fx.struct
+    class ASharedStorage:
+        a: fx.Array[fx.BFloat16, WAVE_GROUPS * GROUP_TILE_M * (STAGE_K + 8), 16]
+
+    @fx.struct
+    class BothSharedStorage:
+        a: fx.Array[fx.BFloat16, WAVE_GROUPS * GROUP_TILE_M * (STAGE_K + 8), 16]
+        b: fx.Array[fx.BFloat16, WAVE_GROUPS * STAGE_K * GROUP_TILE_N, 16]
+
+    if fx.const_expr(not LEFT_IN_REGISTERS and not RIGHT_IN_REGISTERS):
+        lds = fx.SharedAllocator().allocate(BothSharedStorage).peek()
+    elif fx.const_expr(not LEFT_IN_REGISTERS):
+        lds = fx.SharedAllocator().allocate(ASharedStorage).peek()
+    elif fx.const_expr(not RIGHT_IN_REGISTERS):
+        lds = fx.SharedAllocator().allocate(BSharedStorage).peek()
+
+    a_group_staging_view = a_group_global_view
+    if fx.const_expr(not LEFT_IN_REGISTERS):
+        a_lds_all = lds.a.view(
+            fx.make_layout(
+                (WAVE_GROUPS_M, WAVE_GROUPS_N, GROUP_TILE_M, STAGE_K),
+                (
+                    WAVE_GROUPS_N * GROUP_TILE_M * (STAGE_K + 8),
+                    GROUP_TILE_M * (STAGE_K + 8),
+                    STAGE_K + 8,
+                    1,
+                ),
+            )
+        )
+        a_group_staging_view = fx.slice(
+            a_lds_all, (group_row, group_col, None, None)
+        )
+    b_group_staging_view = None
+    if fx.const_expr(not RIGHT_IN_REGISTERS):
+        b_lds_all = lds.b.view(
+            fx.make_layout(
+                (WAVE_GROUPS_M, WAVE_GROUPS_N, STAGE_K, GROUP_TILE_N),
+                (
+                    WAVE_GROUPS_N * STAGE_K * GROUP_TILE_N,
+                    STAGE_K * GROUP_TILE_N,
+                    GROUP_TILE_N,
+                    1,
+                ),
+            )
+        )
+        # Slice both group axes to select this group's disjoint B tile.
+        b_group_staging_view = fx.slice(
+            b_lds_all, (group_row, group_col, None, None)
+        )
+    return a_group_staging_view, b_group_staging_view
+
+
+def _copy_valid_columns(atom, source, destination, coordinates, extent, width, first=0):
+    """Guard the contiguous axis with one predicate per copy atom."""
+    values = fx.size(coordinates.shape[0]).to_py_value()
+    rest_rows = fx.size(coordinates.shape[1]).to_py_value()
+    rest_columns = fx.size(coordinates.shape[2]).to_py_value()
+    atoms = values // width
+    # The leading value mode has one boolean per vector, not per BF16.
+    predicate = fx.make_rmem_tensor(
+        fx.make_layout(
+            ((1, atoms), rest_rows, rest_columns), ((0, 1), atoms, atoms * rest_rows)
+        ),
+        fx.Boolean,
+    )
+    for z in fx.range_constexpr(rest_columns):
+        for y in fx.range_constexpr(rest_rows):
+            for x in fx.range_constexpr(atoms):
+                coordinate = coordinates[(x * width, y, z)]
+                column = fx.get_scalar(coordinate[1])
+                valid = column + width <= extent
+                if first:
+                    valid = (column >= first) & valid
+                predicate[(x, y, z)] = valid
+    fx.copy(atom, source, destination, pred=predicate)
+
+
+def _load_buffer_word(resource, byte_offset, dtype, cache_modifier):
+    # Byte addressing preserves unaligned row starts for odd widths.
+    result_type = (
+        ir.VectorType.get([2], fx.Uint32.ir_type)
+        if dtype == fx.Uint64
+        else dtype.ir_type
+    )
+    word = fx.rocdl.raw_ptr_buffer_load(
+        result_type, resource, fx.Int32(byte_offset), fx.Int32(0), aux=cache_modifier
+    )
+    if dtype == fx.Uint64:
+        return Vec(word, dtype=fx.Uint32).bitcast(fx.Uint64)[0]
+    return dtype(word)
+
+
+def _load_tail_bytes(resource, byte_offset, count, dtype, cache_modifier):
+    # Assemble 4-, 2-, and 1-byte pieces at their original word offsets.
+    word = dtype(0)
+    byte = 0
+    for width, piece_type in ((4, fx.Uint32), (2, fx.Uint16), (1, fx.Uint8)):
+        if count & width:
+            piece = _load_buffer_word(
+                resource, byte_offset + byte, piece_type, cache_modifier
+            )
+            word = word | (piece.to(dtype) << (8 * byte))
+            byte += width
+    return word
+
+
+def _load_row_word(resource, row, column, rows, n, cache_modifier, check_boundary=True):
+    offset = row * n + column
+    if n % 8 == 0 or not check_boundary:
+        return _load_buffer_word(resource, offset, fx.Uint64, cache_modifier)
+
+    # Full words may cross logical rows while the physical allocation has room.
+    byte_count = rows * n
+    wide = offset + 8 <= byte_count
+    edge = scf.IfOp(wide.ir_value(), [fx.Uint64.ir_type], has_else=True)
+    with ir.InsertionPoint(edge.then_block):
+        word = _load_buffer_word(resource, offset, fx.Uint64, cache_modifier)
+        scf.yield_([word.ir_value()])
+    with ir.InsertionPoint(edge.else_block):
+        suffix = column == (n // 8) * 8
+        valid = suffix & (row < rows)
+        offset = valid.select(offset, byte_count)
+        word = _load_tail_bytes(resource, offset, n % 8, fx.Uint64, cache_modifier)
+        scf.yield_([word.ir_value()])
+    return fx.Uint64(edge.results[0])
 
 
 def _lookup_e4m3_subnormals(word):
@@ -907,6 +1150,65 @@ def _launch_matmul_mxfp8(
     )
 
 
+@lru_cache(maxsize=128)
+def _workspace_for(config, shape, device, stream, capture_id):
+    """Cache buffers per config/device/stream/capture; this never launches GEMM."""
+    if config.split_k == 1:
+        return None
+    m, n, _ = shape
+    physical_m = config.group_tile_m * config.wave_groups_m
+    tiles = (
+        (math.ceil(m / physical_m))
+        * config.wave_groups_m
+        * (math.ceil(n / (config.group_tile_n * config.wave_groups_n)))
+        * config.wave_groups_n
+    )
+    partial_count = tiles * config.split_k * config.group_tile_m * config.group_tile_n
+    counter_count = tiles * config.compute_threads
+    with torch.cuda.device(device), torch.cuda.stream(stream):
+        partials = torch.empty(partial_count + 16, dtype=torch.float32, device=device)
+        counters = torch.zeros(counter_count + 16, dtype=torch.int32, device=device)
+        partials[-16:] = -777
+        counters[-16:] = -123
+    return partials, counters
+
+
+def check_workspace(workspace):
+    if workspace is None:
+        return
+    partials, counters = workspace
+    assert torch.all(partials[-16:] == -777).item(), "Partial sentinel changed"
+    assert torch.all(counters[-16:] == -123).item(), "Counter sentinel changed"
+    assert torch.all(counters[:-16] == 0).item(), "Arrival counters not reset"
+
+
+@lru_cache(None)
+def _capture_info_function():
+    runtime = ctypes.CDLL("libamdhip64.so")
+    function = runtime.hipStreamGetCaptureInfo
+    function.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_ulonglong),
+    ]
+    function.restype = ctypes.c_int
+    return function
+
+
+def _capture_id(stream):
+    if not torch.cuda.is_current_stream_capturing():
+        return 0
+    status, identifier = ctypes.c_int(), ctypes.c_ulonglong()
+    error = _capture_info_function()(
+        ctypes.c_void_p(stream.cuda_stream),
+        ctypes.byref(status),
+        ctypes.byref(identifier),
+    )
+    if error:
+        raise RuntimeError(f"hipStreamGetCaptureInfo failed: {error}")
+    return identifier.value + 1  # Reserve zero for ordinary eager calls.
+
+
 def matmul_mxfp8(
     left, right, left_scales, right_scales, *, out=None, config=None, stream=None
 ):
@@ -1066,6 +1368,17 @@ def make_inputs(shape, seed):
     )
     expected = (dense_a.float() @ dense_b.float()).bfloat16()
     return (a, b, a_scales, b_scales), dense_a, dense_b, expected
+
+
+def _gpu_input(tensor, poison=None):
+    if poison is None:
+        return tensor.cuda()
+    storage = torch.full(
+        (tensor.numel() + 16,), poison, dtype=tensor.dtype, device="cuda"
+    )
+    view = storage[:-16].view(tensor.shape)
+    view.copy_(tensor)
+    return view
 
 
 def _check_matmul(quantized, expected, config, *, poison=False):

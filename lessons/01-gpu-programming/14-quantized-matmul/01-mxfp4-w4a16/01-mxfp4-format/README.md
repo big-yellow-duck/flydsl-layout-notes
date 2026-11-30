@@ -24,7 +24,7 @@ The decoder needs the logical weight count to check bounds before reading or wri
 
 ### Practice decoding a vector
 
-In the [1D practice](1d/practice.py), fill in the packed byte count, scale count, and decoded output shape from `weight_count`. Round up to count a byte that holds only one code and a scale that covers a partial block. The exercise passes the vector to the scalar GPU decoder as a single-column matrix, so consecutive vector positions share a scale in groups of 32.
+In the [1D practice](1d/practice.py), fill in the packed byte count, scale count, and decoded output shape from `weight_count`. Round up to count a byte that holds only one code and a scale that covers a partial block. The scalar GPU decoder assigns one logical weight to each thread and uses one scale per 32 consecutive weights.
 
 Run from the repository root.
 
@@ -55,7 +55,7 @@ Store the logical weight matrix as `(N, K)`, with one output channel per row and
 | `b_scales` | `(N, math.ceil(K / 32))` | `b_scales[n, k // 32]` |
 | Dequantized weights | `(N, K)` | One decoded value at `[n, k]` |
 
-In the [2D practice](2d/practice.py), derive the input shapes, then select the matching weight and scale rows for each output channel. The exercise decodes each row with the 1D solution and stacks the results. With `N = 2` and `K = 33`, each row has 17 packed bytes and two scales. In row 0, weight 32 uses the low nibble of byte 16 (`0x2` in `0x32`) and scale byte 128, giving `1.0 × 2 = 2.0`.
+In the [2D practice](2d/practice.py), derive the input shapes, then select the matching weight and scale rows for each output channel. The local GPU decoder handles each row as a vector, and the launcher stacks the results. With `N = 2` and `K = 33`, each row has 17 packed bytes and two scales. In row 0, weight 32 uses the low nibble of byte 16 (`0x2` in `0x32`) and scale byte 128, giving `1.0 × 2 = 2.0`.
 
 Run from the repository root.
 

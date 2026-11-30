@@ -39,15 +39,16 @@ COUNTERS = (
 
 def worker(mode):
     """Two correctness dispatches, three warm-ups, five sampled dispatches."""
-    module = runpy.run_path(str(HERE / "solution.py"))
-    checkpoint = module["solve"](mode)
+    import solution
+
+    checkpoint = solution.solve(mode)
     generator = torch.Generator().manual_seed(13)
     a_cpu = torch.randn(1024, 1024, generator=generator).to(torch.bfloat16)
     b_cpu = torch.randn(1024, 1024, generator=generator).to(torch.bfloat16)
     a, b = a_cpu.cuda(), b_cpu.cuda()
     output = torch.empty_like(a)
     for _ in range(8):
-        module["matmul_bf16"](a, b, out=output, layout_mode=mode)
+        solution.matmul_bf16(a, b, out=output, layout_mode=mode)
     torch.cuda.synchronize()
     torch.testing.assert_close(
         output.cpu(),
@@ -188,9 +189,10 @@ def collect(output, timing, repeats):
         results[mode]["isa_instruction_counts"] = dict(sorted(instructions.items()))
         print(mode, json.dumps(results[mode]), flush=True)
     # These launches run after profiler subprocesses exit, without counter instrumentation.
-    module = runpy.run_path(str(HERE / "solution.py"))
+    import solution
+
     benchmark = runpy.run_path(str(ROOT / "examples/matmul_benchmark.py"))
-    kernels = {mode: partial(module["matmul_bf16"], layout_mode=mode) for mode in MODES}
+    kernels = {mode: partial(solution.matmul_bf16, layout_mode=mode) for mode in MODES}
     metadata, timings = benchmark["comparison"](kernels, timing, repeats)
     report = {
         "source_sha256": {
@@ -205,9 +207,9 @@ def collect(output, timing, repeats):
         "kernel": platform.release(),
         "profiler_version": profiler_version,
         "shape_MNK": [1024, 1024, 1024],
-        "block_tile_MNK": [module["BLOCK_M"], module["BLOCK_N"], module["BLOCK_K"]],
-        "mma_K": module["MMA_K"],
-        "threads_per_block": module["THREADS_PER_BLOCK"],
+        "block_tile_MNK": [solution.BLOCK_M, solution.BLOCK_N, solution.BLOCK_K],
+        "mma_K": solution.MMA_K,
+        "threads_per_block": solution.THREADS_PER_BLOCK,
         "method": "last five of ten dispatches: two checks, three warm-ups, five samples",
         "commands": commands,
         "profiles": results,

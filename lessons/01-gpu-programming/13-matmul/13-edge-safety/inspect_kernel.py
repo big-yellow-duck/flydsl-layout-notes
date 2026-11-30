@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import re
-import runpy
 import subprocess
 import sys
 from collections import Counter
@@ -21,18 +20,19 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    module = runpy.run_path(str(HERE / "solution.py"))
+    import solution
+
     shape = tuple(args.shape)
     config = (
-        module["Config"](**json.loads(args.config))
+        solution.Config(**json.loads(args.config))
         if args.config
-        else module["default_config"](shape)
+        else solution.default_config(shape)
     )
     if args.worker:
         import torch
 
         torch.set_num_threads(1)
-        print("Exercise passed:", module["solve"](config, shape), flush=True)
+        print("Exercise passed:", solution.solve(config, shape), flush=True)
         return
     output = args.output.resolve()
     if output.exists():

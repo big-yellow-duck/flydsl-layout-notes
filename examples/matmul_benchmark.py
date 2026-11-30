@@ -5,9 +5,10 @@ Host measurements include Python dispatch and batch synchronization overhead.
 """
 
 import argparse
+import importlib.util
 import json
-import runpy
 import statistics
+import sys
 import time
 from functools import partial
 from pathlib import Path
@@ -196,6 +197,25 @@ def arguments():
     return args
 
 
+def load_lesson(stage, source):
+    path = ROOT / "lessons/01-gpu-programming/13-matmul" / stage / source
+    name = f"_matmul_{stage.replace('-', '_')}_{path.stem.replace('-', '_')}"
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot import the matmul lesson at {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    sys.path.insert(0, str(path.parent))
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        del sys.modules[spec.name]
+        raise
+    finally:
+        sys.path.pop(0)
+    return module
+
+
 def main():
     torch.set_num_threads(1)
     args = arguments()
@@ -204,22 +224,17 @@ def main():
         raise SystemExit(
             f"this course's WMMA benchmark supports gfx1151/gfx1152; detected {architecture}"
         )
-    modules = {
-        stage: runpy.run_path(
-            str(ROOT / "lessons/01-gpu-programming/13-matmul" / stage / args.source)
-        )
-        for stage in args.stage
-    }
+    modules = {stage: load_lesson(stage, args.source) for stage in args.stage}
     try:
         if args.check_only:
             for stage, module in modules.items():
-                print(stage, module["solve"]())
+                print(stage, module.solve())
             return
         # Compare each kernel against PyTorch with the same physical B layout.
         groups = {}
         for stage, module in modules.items():
-            layout = module.get("RIGHT_LAYOUT", "row-major")
-            groups.setdefault(layout, {})[stage] = module["matmul_bf16"]
+            layout = getattr(module, "RIGHT_LAYOUT", "row-major")
+            groups.setdefault(layout, {})[stage] = module.matmul_bf16
         for layout, kernels in groups.items():
             metadata, rows = comparison(
                 kernels,

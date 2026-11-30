@@ -5,10 +5,10 @@ import hashlib
 import json
 import os
 import re
-import runpy
 import subprocess
 import sys
 from dataclasses import replace
+from importlib import import_module
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -51,7 +51,8 @@ def main():
     if len(files) != 1:
         raise RuntimeError(f"Expected one ISA dump, found {len(files)}")
     text = files[0].read_text()
-    config = runpy.run_path(str(source))["CONFIGS_BY_SHAPE"][(16, 1024, 8192)]
+    module = import_module(args.implementation)
+    config = module.CONFIGS_BY_SHAPE[(16, 1024, 8192)]
     if args.implementation == "practice":
         config = replace(config, counter_scope=args.counter_scope)
     resources = {}

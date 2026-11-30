@@ -49,14 +49,15 @@ def main():
     if args.output.exists():
         parser.error("Use a fresh output directory")
     args.output.mkdir(parents=True)
-    native = runpy.run_path(str(HERE / "solution.py"))
+    import solution
+
     factory_hash = hashlib.sha256(
-        inspect.getsource(native["_matmul_bf16"]._original_func).encode()
+        inspect.getsource(solution._matmul_bf16._original_func).encode()
     ).hexdigest()
     print("Current kernel SHA256:", factory_hash, flush=True)
-    defaults = {shape: native["CONFIGS_BY_SHAPE"][shape] for shape in native["SHAPES"]}
+    defaults = {shape: solution.CONFIGS_BY_SHAPE[shape] for shape in solution.SHAPES}
     for shape, config in defaults.items():
-        native["validate_config"](config, shape)
+        solution.validate_config(config, shape)
     for name in (
         "solution",
         "practice",

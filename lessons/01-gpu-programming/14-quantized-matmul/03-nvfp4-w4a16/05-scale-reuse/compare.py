@@ -9,6 +9,7 @@ from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 
+import solution as scale_reuse
 import torch
 
 HERE = Path(__file__).resolve().parent
@@ -79,7 +80,10 @@ def main():
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     torch.set_num_threads(1)
-    modules = {name: runpy.run_path(str(path)) for name, path in STAGES.items()}
+    modules = {
+        "lut": runpy.run_path(str(STAGES["lut"])),
+        "scale_reuse": vars(scale_reuse),
+    }
     shared = runpy.run_path(str(HERE.parents[1] / "benchmark.py"))
     report = {
         "device": torch.cuda.get_device_name(0),

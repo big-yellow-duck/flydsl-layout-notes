@@ -1404,6 +1404,13 @@ def main():
             print("Nonfinite K-tail cases passed: 4", flush=True)
             check_tail_widths()
             print("Copy-width remainder cases passed: 14", flush=True)
+        for shape in (tuple(args.shape),) if args.shape else SHAPES:
+            config = default_config(shape)
+            if args.split_k:
+                from dataclasses import replace
+
+                config = replace(config, split_k=args.split_k)
+            print("Exercise passed:", solve(config, shape), flush=True)
     except NotImplementedError as error:
         raise SystemExit(f"Practice not finished: {error}") from None
 

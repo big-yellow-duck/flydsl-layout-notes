@@ -19,6 +19,7 @@ import subprocess
 import sys
 from collections import Counter
 from functools import partial
+from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
 
@@ -39,15 +40,15 @@ COUNTERS = (
 
 def worker(mode, implementation="solution.py"):
     """Three small boundary checks, two full checks, three warm-ups, five samples."""
-    module = runpy.run_path(str(HERE / implementation))
-    checkpoint = module["solve"](mode)
+    module = import_module(Path(implementation).stem)
+    checkpoint = module.solve(mode)
     generator = torch.Generator().manual_seed(13)
     a_cpu = torch.randn(1024, 1024, generator=generator).to(torch.bfloat16)
     b_cpu = torch.randn(1024, 1024, generator=generator).to(torch.bfloat16)
     a, b = a_cpu.cuda(), b_cpu.cuda()
     output = torch.empty_like(a)
     for _ in range(8):
-        module["matmul_bf16"](a, b, out=output, schedule=mode)
+        module.matmul_bf16(a, b, out=output, schedule=mode)
     torch.cuda.synchronize()
     torch.testing.assert_close(
         output.cpu(),
@@ -268,9 +269,9 @@ def collect(output, timing, repeats, implementation="solution.py"):
             )
         print(mode, json.dumps(results[mode]), flush=True)
     # These launches run after profiler subprocesses exit, without counter instrumentation.
-    module = runpy.run_path(str(HERE / implementation))
+    module = import_module(Path(implementation).stem)
     benchmark = runpy.run_path(str(ROOT / "examples/matmul_benchmark.py"))
-    kernels = {mode: partial(module["matmul_bf16"], schedule=mode) for mode in MODES}
+    kernels = {mode: partial(module.matmul_bf16, schedule=mode) for mode in MODES}
     metadata, timings = benchmark["comparison"](kernels, timing, repeats)
     report = {
         "source_sha256": {
@@ -286,9 +287,9 @@ def collect(output, timing, repeats, implementation="solution.py"):
         "profiler_version": profiler_version,
         "implementation": implementation,
         "shape_MNK": [1024, 1024, 1024],
-        "block_tile_MNK": [module["BLOCK_M"], module["BLOCK_N"], module["BLOCK_K"]],
-        "mma_K": module["MMA_K"],
-        "threads_per_block": module["THREADS_PER_BLOCK"],
+        "block_tile_MNK": [module.BLOCK_M, module.BLOCK_N, module.BLOCK_K],
+        "mma_K": module.MMA_K,
+        "threads_per_block": module.THREADS_PER_BLOCK,
         "method": "last five of ten full-workload dispatches: two checks, three warm-ups, five samples; three smaller boundary checks excluded",
         "commands": commands,
         "profiles": results,

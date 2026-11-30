@@ -1,19 +1,15 @@
 """Run both BF16 expert projections with a GPU worklist and wave32 WMMA."""
 
-import runpy
 from dataclasses import dataclass
-from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
+from moe_grouped_routing import build_worklist
+from moe_grouped_routing import workspace_spec as _routing_workspace_spec
+from moe_grouped_runtime import _launch_combine_impl, _silu, prepare, scratch
+from moe_grouped_runtime import output_coordinates as _output_coordinates
 
-ROOT = Path(__file__).resolve().parents[1]
-COMMON = runpy.run_path(str(ROOT / "common.py"))
-ROUTING = runpy.run_path(str(ROOT / "routing.py"))
-NAIVE = runpy.run_path(str(ROOT / "00-naive/solution.py"))
-_silu = NAIVE["_silu"]
-_output_coordinates = COMMON["output_coordinates"]
 THREADS = 128
 MMA = 16
 
@@ -487,7 +483,7 @@ def _workspace_spec(shape, block_m, *, direct=False, fused=False, atomic=False):
     if not fused:
         spec.append(("pair", (routes, 2 * intermediate), torch.float32))
     if not direct:
-        spec.extend(ROUTING["workspace_spec"](routes, experts, block_m))
+        spec.extend(_routing_workspace_spec(routes, experts, block_m))
     return spec
 
 
@@ -517,7 +513,7 @@ def _pipeline(
     storage = dict(
         zip(
             (name for name, _, _ in spec),
-            COMMON["scratch"](spec, x.device, workspace, buffers),
+            scratch(spec, x.device, workspace, buffers),
         )
     )
     activated = storage["activated"]
@@ -534,7 +530,7 @@ def _pipeline(
                 storage[name] for name in ("sorted_ids", "tiles", "tile_count")
             )
             capacity = tiles.shape[0]
-            ROUTING["build_worklist"](
+            build_worklist(
                 ids,
                 storage["counts"],
                 storage["offsets"],
@@ -600,7 +596,7 @@ def _pipeline(
         if finish is not None:
             finish(contributions, stream)
         else:
-            NAIVE["_launch_combine_impl"](
+            _launch_combine_impl(
                 contributions,
                 ids,
                 weights,
@@ -636,7 +632,7 @@ def moe_bf16(
     if config.block_m != down_config.block_m:
         raise ValueError("Both projections must share worklist block_m")
     supplied_out = out is not None
-    out, shape, workspace, buffers = COMMON["prepare"](
+    out, shape, workspace, buffers = prepare(
         x, w_gate_up, w_down, topk_ids, topk_weights, out, workspace
     )
     if shape[0]:

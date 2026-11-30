@@ -1,8 +1,5 @@
 """Verify the enlarged MMA's real C ownership with a native tiled-copy kernel."""
 
-import runpy
-from pathlib import Path
-
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
@@ -71,8 +68,9 @@ def check(m, n, waves_per_group_m, waves_per_group_n):
 
 
 def main():
-    module = runpy.run_path(str(Path(__file__).with_name("solution.py")))
-    config = module["SELECTED_CONFIG"]
+    from solution import SELECTED_CONFIG
+
+    config = SELECTED_CONFIG
     results = [
         check(32, 32, 2, 2),
         check(

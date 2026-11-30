@@ -124,6 +124,14 @@ def structure():
     rows = []
     for path in paths:
         tree = ast.parse(path.read_text())
+        assert not any(
+            (
+                isinstance(node, ast.Import)
+                and any(a.name == "runpy" for a in node.names)
+            )
+            or (isinstance(node, ast.ImportFrom) and node.module == "runpy")
+            for node in ast.walk(tree)
+        ), path
         kernel_nodes = kernels(tree)
         assert all(node in tree.body for node in kernel_nodes), path
         assert all(node.name.startswith("_") for node in kernel_nodes), path
@@ -179,10 +187,16 @@ def public_api_checks():
         "12-inspect-and-tune": (256, torch.float32),
     }
     for path in sorted(LESSONS.rglob("*solution.py")):
-        module = runpy.run_path(str(path))
+        # Match the import directory of a directly invoked lesson script.
+        sys.path.insert(0, str(path.parent))
+        try:
+            module = runpy.run_path(str(path))
+        finally:
+            sys.path.pop(0)
         kernel_nodes = kernels(ast.parse(path.read_text()))
         if not kernel_nodes:
             module["solve"]()
+            rows.append({"file": str(path.relative_to(ROOT)), "operation": "solve"})
             print("Check passed:", path.relative_to(LESSONS), flush=True)
             continue
         kernel = kernel_nodes[0]
@@ -190,6 +204,7 @@ def public_api_checks():
         launch = module[operation]
         if "out" not in inspect.signature(launch).parameters:
             module["solve"]()
+            rows.append({"file": str(path.relative_to(ROOT)), "operation": "solve"})
             print("Check passed:", path.relative_to(LESSONS), flush=True)
             continue
         kwargs = {}
@@ -345,7 +360,7 @@ def practice_checks(output, skipped=()):
                 with log.open("w") as stream:
                     result = subprocess.run(
                         command,
-                        cwd=ROOT,
+                        cwd=path.parent,
                         stdout=stream,
                         stderr=subprocess.STDOUT,
                         timeout=180,

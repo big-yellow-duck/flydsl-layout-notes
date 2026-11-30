@@ -1,14 +1,9 @@
 """Direct per-assignment BF16 GEMV for sparse decode."""
 
-import runpy
-from pathlib import Path
-
 import flydsl.compiler as flyc
 import flydsl.expr as fx
+from moe_fused_runtime import _silu
 
-_silu = runpy.run_path(str(Path(__file__).with_name("00-naive") / "solution.py"))[
-    "_silu"
-]
 THREADS = 128
 WAVE = 32
 

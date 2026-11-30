@@ -1,6 +1,6 @@
 # 14.3.2 · Decode one NVFP4 weight per thread
 
-Run a simple GPU decoder to produce a dense BF16 B, then feed it to BF16 matmul. The example uses [stage 15’s LDS route](../../../13-matmul/15-edge-load-widths/README.md) through the stage 16 launcher. Keep the same `(17,9)` weights and two scale rows from the [format example](../01-nvfp4-format/README.md).
+Run a simple GPU decoder to produce a dense BF16 B, then multiply BF16 A by the decoded B. The example uses Torch for the BF16 product and keeps the `(17,9)` weights and two scale rows from the [format example](../01-nvfp4-format/README.md).
 
 ## Follow block 2, thread 17
 
@@ -16,12 +16,12 @@ The E4M3 decoder handles exponent-zero bytes with `mantissa * 2^-9`. For example
 
 ```python
 b = dequantize_nvfp4(b_packed, b_scales, b_tensor_scale, k)
-c = matmul_bf16(a, b)
+c = a @ b
 ```
 
 Both launches use the current GPU stream. A has shape `(2,17)`. Row 0 selects K coordinate 16, and row 1 sums coordinates 15 and 16, giving `C[1,1] = 0.5 + 0.75 = 1.25`.
 
-The scalar decoder writes the exact `(K,N)` matrix. This two-launch path is the control for the fused K-tail timings. [Matched timings](../../results/README.md#masking-the-quantized-k-tail)
+The scalar decoder writes the exact `(K,N)` matrix. For the fused K-tail timing control, the benchmark pairs this decoder with the native BF16 matmul. [Matched timings](../../results/README.md#masking-the-quantized-k-tail)
 
 ## Practice
 
@@ -49,4 +49,4 @@ An odd row width flips the parity of each new row's starting index. For example,
 
 [Previous · Read an NVFP4 weight](../01-nvfp4-format/README.md) · [NVFP4 W4A16](../README.md) · [Next · Fuse arithmetic decode](../03-fused-staging/README.md)
 
-The follow-on BF16 multiply uses its LDS route in this walkthrough. Stage 16 compares both B routes, including separate-decode timings that include both GPU launches. [BF16 stage 16](../../../13-matmul/16-right-register-staging/README.md)
+Stage 16 compares the native LDS and register B routes, including separate-decode timings that include both GPU launches. [BF16 stage 16](../../../13-matmul/16-right-register-staging/README.md)

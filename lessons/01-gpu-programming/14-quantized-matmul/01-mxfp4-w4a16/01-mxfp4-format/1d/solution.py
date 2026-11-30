@@ -1,14 +1,58 @@
 """Check the packed byte count, scale count, and output shape of 1D MXFP4."""
 
 import math
-import runpy
-from pathlib import Path
 
+import flydsl.compiler as flyc
+import flydsl.expr as fx
 import torch
+from flydsl._mlir.dialects import llvm
 
-_decode_matrix = runpy.run_path(
-    str(Path(__file__).resolve().parents[2] / "02-scalar-dequant/solution.py")
-)["dequantize_mxfp4"]
+BLOCK_THREADS = 64
+
+
+@flyc.kernel
+def _dequantize_vector(
+    b_packed: fx.Tensor,
+    b_scales: fx.Tensor,
+    out: fx.Tensor,
+    weight_count: fx.Constexpr,
+):
+    # One thread decodes one logical weight.
+    weight = fx.block_idx.x * BLOCK_THREADS + fx.thread_idx.x
+    if weight < weight_count:
+        b_packed_byte = fx.Uint8(b_packed[weight // 2]).to(fx.Int32)
+        nibble = (b_packed_byte >> (4 * (weight % 2))) & 0xF
+
+        # E2M1 uses one sign bit, two exponent bits and one mantissa bit.
+        exponent = (nibble >> 1) & 3
+        half = (nibble & 1).to(fx.Float32) * 0.5
+        normal = (1.0 + half) * fx.exp2(exponent.to(fx.Float32) - 1.0)
+        magnitude = (exponent == 0).select(half, normal)
+        value = ((nibble & 8) != 0).select(-magnitude, magnitude)
+
+        b_scale_byte = fx.Uint8(b_scales[weight // 32]).to(fx.Int32)
+        power = b_scale_byte - 127
+        # ldexp computes value * 2**power as one operation.
+        scaled = fx.Float32(
+            llvm.intr_ldexp(fx.Float32.ir_type, value.ir_value(), power.ir_value())
+        )
+        scaled = (b_scale_byte == 255).select(fx.Float32(float("nan")), scaled)
+        out[weight] = scaled.to(fx.BFloat16)
+
+
+@flyc.jit
+def _launch_dequantize_vector(
+    b_packed: fx.Tensor,
+    b_scales: fx.Tensor,
+    out: fx.Tensor,
+    weight_count: fx.Constexpr,
+    stream: fx.Stream,
+):
+    _dequantize_vector(b_packed, b_scales, out, weight_count).launch(
+        grid=(fx.ceildiv(weight_count, BLOCK_THREADS), 1, 1),
+        block=(BLOCK_THREADS, 1, 1),
+        stream=stream,
+    )
 
 
 def dequantize_vector(b_packed, b_scales, weight_count):
@@ -25,9 +69,34 @@ def dequantize_vector(b_packed, b_scales, weight_count):
     if b_scales.shape != (scale_count,):
         raise ValueError(f"b_scales must have shape ({scale_count},)")
 
-    # A single B column groups every 32 consecutive vector positions.
-    b = _decode_matrix(b_packed, b_scales[:, None], weight_count)
-    return b.view(output_shape)
+    if torch.version.hip is None:
+        raise RuntimeError("This lesson requires ROCm")
+    for tensor in (b_packed, b_scales):
+        if (
+            type(tensor) not in (torch.Tensor, torch.nn.Parameter)
+            or tensor.dtype != torch.uint8
+        ):
+            raise TypeError("Packed weights and scales must be uint8 tensors")
+        if (
+            not tensor.is_cuda
+            or tensor.layout != torch.strided
+            or not tensor.is_contiguous()
+            or tensor.is_neg()
+        ):
+            raise ValueError("Packed weights and scales must be contiguous GPU tensors")
+    if b_packed.device != b_scales.device:
+        raise ValueError("Packed weights and scales must be on the same GPU")
+
+    with torch.cuda.device(b_packed.device):
+        out = torch.empty(output_shape, dtype=torch.bfloat16, device=b_packed.device)
+        _launch_dequantize_vector(
+            b_packed,
+            b_scales,
+            out,
+            weight_count,
+            fx.Stream(torch.cuda.current_stream()),
+        )
+    return out
 
 
 def solve():

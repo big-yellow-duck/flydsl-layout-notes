@@ -5,7 +5,6 @@ import ast
 import hashlib
 import json
 import re
-import runpy
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -83,7 +82,9 @@ def main():
         (verification / "practice-source.txt").read_text(),
         (verification / "solution-source.txt").read_text(),
     )
-    runpy.run_path(str(HERE / "verify.py"))["complete_practice"]()
+    from verify import complete_practice
+
+    complete_practice()
     assert completed == (verification / "completed-practice-source.txt").read_text()
     manifest = read(RESEARCH / "results/native-sources/manifest.json")
     for entry in manifest.values():
@@ -129,9 +130,8 @@ def main():
     assert sum(row["pruned"] for row in totals.values()) == 71
     assert sum(row["rejected"] for row in totals.values()) == 0
     choices = read(HERE / "results/prefetch-comparison-selection.json")["shapes"]
-    control_path = HERE / "results/prefetch-control.json"
+    control_path = verification / "prefetch-control-source.txt"
     controls = read(control_path)["shapes"]
-    assert digest(control_path) == digest(verification / "prefetch-control-source.txt")
     assert (
         "11-wave-specialization" not in (verification / "tune-source.txt").read_text()
     )

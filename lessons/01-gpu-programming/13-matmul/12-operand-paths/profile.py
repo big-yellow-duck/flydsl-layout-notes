@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import runpy
 import subprocess
 import sys
 from dataclasses import asdict, replace
@@ -19,9 +18,10 @@ def main():
     parser.add_argument("--pairs", type=int, default=8)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    native = runpy.run_path(str(HERE / "solution.py"))
+    from solution import CONFIGS_BY_SHAPE
+
     config = replace(
-        native["CONFIGS_BY_SHAPE"][(32, 1024, 8192)],
+        CONFIGS_BY_SHAPE[(32, 1024, 8192)],
         left_in_registers=args.left_path == "registers",
     )
     subprocess.run(

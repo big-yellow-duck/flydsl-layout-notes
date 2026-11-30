@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import re
-import runpy
 import shutil
 import subprocess
 import sys
@@ -56,8 +55,9 @@ def main():
         if match is None:
             raise RuntimeError(f"Missing resource metadata: {field}")
         fields[field] = int(match[1])
-    module = runpy.run_path(str(HERE / "solution.py"))
-    config = module["SELECTED_CONFIG"]
+    from solution import SELECTED_CONFIG
+
+    config = SELECTED_CONFIG
     if fields["group_segment_fixed_size"] != config.lds_bytes:
         raise RuntimeError("LDS allocation does not match the selected configuration")
     if "v_wmma_f32_16x16x16_bf16" not in text:

@@ -1,4 +1,4 @@
-"""Validation, independent reference, and fixtures for the BF16 MoE lessons."""
+"""Validate operands and provide scratch for the route-order MoE."""
 
 import flydsl.expr as fx
 import torch
@@ -99,43 +99,3 @@ def scratch(spec, device, workspace, buffers):
         result.append(tensor)
         buffers[name] = tensor
     return tuple(result)
-
-
-def reference(x, w_gate_up, w_down, topk_ids, topk_weights):
-    """Independent per-expert Torch reference using the actual BF16 inputs."""
-    tokens, hidden = x.shape
-    experts = w_down.shape[0]
-    routes = torch.zeros(
-        (*topk_ids.shape, hidden), dtype=torch.float32, device=x.device
-    )
-    for expert in range(experts):
-        token, slot = torch.where(topk_ids == expert)
-        gate, up = (x[token].float() @ w_gate_up[expert].float()).chunk(2, dim=-1)
-        activated = (torch.nn.functional.silu(gate) * up).bfloat16()
-        routes[token, slot] = (
-            activated.float() @ w_down[expert].float()
-        ) * topk_weights[token, slot, None]
-    return routes.sum(dim=1).bfloat16().view(tokens, hidden)
-
-
-def make_inputs(
-    tokens, hidden, experts, intermediate, top_k, *, routing="balanced", seed=15
-):
-    gen = torch.Generator().manual_seed(seed)
-    x = torch.randn(tokens, hidden, generator=gen).bfloat16()
-    gate_up = (
-        torch.randn(experts, hidden, 2 * intermediate, generator=gen) / hidden**0.5
-    ).bfloat16()
-    down = (
-        torch.randn(experts, intermediate, hidden, generator=gen) / intermediate**0.5
-    ).bfloat16()
-    row = torch.arange(tokens)[:, None]
-    slot = torch.arange(top_k)[None, :]
-    if routing == "balanced":
-        ids = (row * top_k + slot) % experts
-    elif routing == "skewed":
-        ids = (row * (row % 5 == 0) + slot) % experts
-    else:
-        raise ValueError(f"Unknown routing distribution {routing}")
-    weights = torch.softmax(torch.randn(tokens, top_k, generator=gen), dim=1)
-    return x, gate_up, down, ids.int(), weights

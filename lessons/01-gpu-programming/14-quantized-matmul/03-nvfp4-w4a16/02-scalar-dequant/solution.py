@@ -1,9 +1,6 @@
-"""Decode one NVFP4 weight per thread, then reuse stage 15 BF16 matmul."""
+"""Decode one NVFP4 weight per thread, then consume it with BF16 matmul."""
 
-import argparse
 import math
-import runpy
-from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -192,21 +189,12 @@ def _trace_inputs():
     return a, b_packed, b_scales, b_tensor_scale
 
 
-def solve(*, right_in_registers=False):
+def solve():
     a, b_packed, b_scales, b_tensor_scale = _trace_inputs()
     k = a.shape[1]
-    matmul_lesson = (
-        Path(__file__).resolve().parents[3]
-        / "13-matmul/16-right-register-staging/solution.py"
-    )
-    dense_matmul = runpy.run_path(str(matmul_lesson))
 
     b = dequantize_nvfp4(b_packed.cuda(), b_scales.cuda(), b_tensor_scale.cuda(), k)
-    config = dense_matmul["Config"](
-        group_tile_n=16, stage_k=16, waves_per_group_n=1, split_k=1,
-        k_unroll=1, right_in_registers=right_in_registers,
-    )
-    c = dense_matmul["matmul_bf16"](a.cuda(), b, config=config)
+    c = a.cuda() @ b
     expected_b = _reference_b(b_packed, b_scales, b_tensor_scale, k)
     torch.testing.assert_close(b.cpu(), expected_b, rtol=0, atol=0)
     torch.testing.assert_close(
@@ -230,10 +218,7 @@ def solve(*, right_in_registers=False):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--right-in-registers", action="store_true")
-    args = parser.parse_args([] if globals().get("_COURSE_CHECK_ONLY", False) else None)
     try:
-        print("Exercise passed:", solve(right_in_registers=args.right_in_registers))
+        print("Exercise passed:", solve())
     except NotImplementedError as error:
         raise SystemExit(f"Practice not finished: {error}") from None

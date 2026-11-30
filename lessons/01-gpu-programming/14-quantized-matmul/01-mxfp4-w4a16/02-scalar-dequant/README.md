@@ -1,6 +1,6 @@
 # 14.1.2 · Decode one weight per thread and call BF16 matmul
 
-Build W4A16 with two GPU launches. First expand packed B into a contiguous BF16 matrix with a scalar FlyDSL kernel. Then call `matmul_bf16` with BF16 A and the decoded B. The exercise uses the stage 15 LDS route exposed by stage 16. This keeps the familiar mixed-width loads, BF16 WMMA, and FP32 accumulation in the matmul. [MXFP4 format](../01-mxfp4-format/README.md) · [Stage 15 · Mixed-width edge loads](../../../13-matmul/15-edge-load-widths/README.md)
+Build W4A16 in two steps. First expand packed B into a contiguous BF16 matrix with a scalar FlyDSL kernel. Then multiply BF16 A by the decoded B. The exercise uses Torch for the BF16 product and checks both outputs against a CPU reference. [MXFP4 format](../01-mxfp4-format/README.md)
 
 ## Follow one thread
 
@@ -18,12 +18,12 @@ The complete program uses these two calls in `solve()`. The launches share the c
 
 ```python
 b_bf16 = dequantize_mxfp4(b_packed.cuda(), b_scales.cuda(), k)
-c = matmul_bf16(a.cuda(), b_bf16)
+c = a.cuda() @ b_bf16
 ```
 
 The decoder takes the exact K from the caller. The scale shape gives the number of K blocks, and the byte count may include a spare nibble. The matmul infers its dimensions from the two dense matrices.
 
-The scalar launch writes one BF16 value for each logical weight. This two-launch path is the control for the fused K-tail timings. [Matched timings](../../results/README.md#masking-the-quantized-k-tail)
+The scalar launch writes one BF16 value for each logical weight. For the fused K-tail timing control, the benchmark pairs this decoder with the native BF16 matmul. [Matched timings](../../results/README.md#masking-the-quantized-k-tail)
 
 A has shape `(2,33)`. Its first row has a single one at K coordinate 32, so the first row of C copies the three weights at `B[32,:]`. Its second row has ones at K coordinates 31 and 32, so the second output row adds those two B rows across the scale boundary. For column 1, that gives `C[1,1] = −4 + 0.25 = −3.75`.
 
@@ -60,4 +60,4 @@ pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/02
 
 [Previous · Read an MXFP4 weight](../01-mxfp4-format/README.md) · [MXFP4 W4A16](../README.md) · [Next · Fuse decode into staging](../03-fused-staging/README.md)
 
-The follow-on BF16 multiply uses its LDS route in this walkthrough. Stage 16 compares both B routes, including separate-decode timings that include both GPU launches. [BF16 stage 16](../../../13-matmul/16-right-register-staging/README.md)
+Stage 16 compares the native LDS and register B routes, including separate-decode timings that include both GPU launches. [BF16 stage 16](../../../13-matmul/16-right-register-staging/README.md)

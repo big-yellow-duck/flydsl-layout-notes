@@ -110,9 +110,7 @@ def build_worklist(
 
 def tile_capacity(routes, experts, block_m):
     # sum(ceil(M_e/BM)) <= ceil(sum(M_e)/BM) + active_experts - 1.
-    return max(
-        0, min(routes, math.ceil(routes / block_m) + min(experts, routes) - 1)
-    )
+    return max(0, min(routes, math.ceil(routes / block_m) + min(experts, routes) - 1))
 
 
 def workspace_spec(routes, experts, block_m):

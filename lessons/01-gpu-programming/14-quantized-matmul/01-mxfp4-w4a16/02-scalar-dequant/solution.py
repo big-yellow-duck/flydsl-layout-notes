@@ -1,9 +1,6 @@
-"""Decode one MXFP4 weight per thread, then reuse stage 15 BF16 matmul."""
+"""Decode one MXFP4 weight per thread, then consume it with BF16 matmul."""
 
-import argparse
 import math
-import runpy
-from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -152,15 +149,26 @@ def dequantize_mxfp4(
     return b
 
 
-def solve(*, right_in_registers=False):
-    """Check scalar decode and feed its output directly to the BF16 matmul."""
-    lesson = Path(__file__).resolve().parent
-    reference_decode = runpy.run_path(str(lesson.parent / "04-lut-decode/solution.py"))[
-        "torch_dequantize_mxfp4"
-    ]
-    matmul_lesson = lesson.parents[2] / "13-matmul/16-right-register-staging/solution.py"
-    dense_matmul = runpy.run_path(str(matmul_lesson))
+def _reference_b(b_packed, b_scales, shape):
+    """Unpack the row-major nibbles and apply their own K-block scales."""
+    k, n = shape
+    codes = torch.stack((b_packed & 15, b_packed >> 4), dim=1)
+    codes = codes.reshape(-1)[: k * n].reshape(k, n)
+    levels = torch.tensor(
+        [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0],
+        dtype=torch.float32,
+        device=b_packed.device,
+    )
+    magnitudes = levels[(codes & 7).long()]
+    values = torch.where((codes & 8) == 0, magnitudes, -magnitudes)
+    scale = torch.exp2(b_scales.float() - 127)
+    scale = torch.where(b_scales == 255, torch.nan, scale)
+    scale_by_row = scale.repeat_interleave(MX_BLOCK_K, dim=0)[:k]
+    return (values * scale_by_row).to(torch.bfloat16)
 
+
+def solve():
+    """Check scalar decode and feed its output directly to the BF16 matmul."""
     k, n = 33, 3
     # Flat indices 0–98 cycle through the sixteen codes. The unused high
     # nibble of the last byte is deliberately nonzero.
@@ -172,13 +180,8 @@ def solve(*, right_in_registers=False):
     a[1, 31:33] = 1
 
     b_bf16 = dequantize_mxfp4(b_packed.cuda(), b_scales.cuda(), k)
-    config = dense_matmul["Config"](
-        group_tile_n=16, stage_k=16, waves_per_group_n=1, split_k=1,
-        k_unroll=1, right_in_registers=right_in_registers,
-    )
-    c = dense_matmul["matmul_bf16"](a.cuda(), b_bf16, config=config)
-    torch.cuda.synchronize()
-    expected_b = reference_decode(b_packed, b_scales, (k, n))
+    c = a.cuda() @ b_bf16
+    expected_b = _reference_b(b_packed, b_scales, (k, n))
     torch.testing.assert_close(b_bf16.cpu(), expected_b, rtol=0, atol=0)
     torch.testing.assert_close(
         c.cpu(), (a.float() @ expected_b.float()).bfloat16(), rtol=0, atol=0
@@ -192,7 +195,7 @@ def solve(*, right_in_registers=False):
         torch.arange(256, dtype=torch.uint8).repeat_interleave(16).reshape(1, columns)
     )
     actual = dequantize_mxfp4(b_packed.cuda(), b_scales.cuda(), 1).cpu()
-    expected = reference_decode(b_packed, b_scales, (1, columns))
+    expected = _reference_b(b_packed, b_scales, (1, columns))
     torch.testing.assert_close(actual, expected, rtol=0, atol=0, equal_nan=True)
     finite_scale = ~expected.isnan()
     assert torch.equal(
@@ -203,10 +206,7 @@ def solve(*, right_in_registers=False):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--right-in-registers", action="store_true")
-    args = parser.parse_args([] if globals().get("_COURSE_CHECK_ONLY", False) else None)
     try:
-        print("Exercise passed:", solve(right_in_registers=args.right_in_registers))
+        print("Exercise passed:", solve())
     except NotImplementedError as error:
         raise SystemExit(f"Practice not finished: {error}") from None

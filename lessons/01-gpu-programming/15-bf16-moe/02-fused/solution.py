@@ -1,20 +1,18 @@
 """Fuse BF16 MoE activation and routing weights into projection epilogues."""
 
-import runpy
 from functools import partial
-from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
+from moe_fused_decode import project
+from moe_fused_grouped import Config, _validate_config
+from moe_fused_grouped import _pipeline as _grouped_pipeline
+from moe_fused_grouped import _workspace_spec as _grouped_workspace_spec
+from moe_fused_runtime import output_coordinates as _output_coordinates
+from moe_fused_runtime import prepare, scratch
 
-ROOT = Path(__file__).resolve().parents[1]
-COMMON = runpy.run_path(str(ROOT / "common.py"))
-GROUPED = runpy.run_path(str(ROOT / "01-grouped-wmma/solution.py"))
-DECODE = runpy.run_path(str(ROOT / "decode.py"))
-Config = GROUPED["Config"]
 THREADS = 128
-_output_coordinates = COMMON["output_coordinates"]
 
 
 @flyc.kernel
@@ -74,11 +72,10 @@ def _dispatch(shape, dispatch):
 
 
 def _workspace_spec(shape, block_m, *, dispatch="auto", atomic=False):
-    return GROUPED["_workspace_spec"](
+    return _grouped_workspace_spec(
         shape,
         block_m,
         direct=_dispatch(shape, dispatch) != "grouped",
-        fused=True,
         atomic=atomic,
     )
 
@@ -99,13 +96,13 @@ def _run_gemv(
     tokens, hidden, experts, intermediate, top_k = shape
     routes = tokens * top_k
     spec = _workspace_spec(shape, 16, dispatch="gemv", atomic=atomic)
-    activated, contributions = COMMON["scratch"](spec, x.device, workspace, buffers)
+    activated, contributions = scratch(spec, x.device, workspace, buffers)
     ids, weights = topk_ids.view(-1), topk_weights.view(-1)
     with torch.cuda.device(x.device):
         stream = fx.Stream(torch.cuda.current_stream(x.device))
         if atomic:
             contributions.zero_()
-        DECODE["project"](
+        project(
             x,
             w_gate_up,
             ids,
@@ -121,7 +118,7 @@ def _run_gemv(
             k_lanes,
             stream,
         )
-        DECODE["project"](
+        project(
             activated,
             w_down,
             ids,
@@ -162,12 +159,12 @@ def moe_bf16(
         raise ValueError("atomic must be a bool and k_lanes must be None, 2, 4 or 8")
     config = Config() if config is None else config
     down_config = config if down_config is None else down_config
-    GROUPED["_validate_config"](config)
-    GROUPED["_validate_config"](down_config)
+    _validate_config(config)
+    _validate_config(down_config)
     if config.block_m != down_config.block_m:
         raise ValueError("Both projections must share worklist block_m")
     supplied_out = out is not None
-    out, shape, workspace, buffers = COMMON["prepare"](
+    out, shape, workspace, buffers = prepare(
         x, w_gate_up, w_down, topk_ids, topk_weights, out, workspace
     )
     tokens, hidden, experts, _, top_k = shape
@@ -205,20 +202,18 @@ def moe_bf16(
             k_lanes,
         )
     else:
-        GROUPED["_pipeline"](
+        _grouped_pipeline(
             x,
             w_gate_up,
             w_down,
             topk_ids,
             topk_weights,
-            out,
             shape,
             workspace,
             buffers,
             config,
             down_config,
             direct=dispatch == "direct-wmma",
-            fused=True,
             atomic=atomic,
             finish=finish,
         )

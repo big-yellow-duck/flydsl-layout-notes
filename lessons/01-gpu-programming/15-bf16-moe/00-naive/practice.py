@@ -1,15 +1,12 @@
 """Implement BF16 MoE in route order with scalar dot products."""
 
-import runpy
-from pathlib import Path
-
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
+from moe_naive_runtime import output_coordinates as _output_coordinates
+from moe_naive_runtime import prepare, scratch
 
-COMMON = runpy.run_path(str(Path(__file__).resolve().parents[1] / "common.py"))
 THREADS = 128
-_output_coordinates = COMMON["output_coordinates"]
 
 
 def _silu(gate):
@@ -170,14 +167,14 @@ def moe_bf16(x, w_gate_up, w_down, topk_ids, topk_weights, *, out=None, workspac
     if not isinstance(x, torch.Tensor):
         raise TypeError("x must be a tensor")
     supplied_out = out is not None
-    out, shape, workspace, buffers = COMMON["prepare"](
+    out, shape, workspace, buffers = prepare(
         x, w_gate_up, w_down, topk_ids, topk_weights, out, workspace
     )
     tokens, hidden, experts, intermediate, top_k = shape
     if not tokens:
         return out
     routes = tokens * top_k
-    activated, contributions = COMMON["scratch"](
+    activated, contributions = scratch(
         _workspace_spec(shape), x.device, workspace, buffers
     )
     ids, weights = topk_ids.view(-1), topk_weights.view(-1)

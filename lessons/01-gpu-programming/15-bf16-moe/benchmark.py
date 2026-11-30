@@ -2,26 +2,22 @@
 
 import argparse
 import importlib.metadata
+import importlib.util
 import json
 import math
 import random
-import runpy
 import statistics
 import sys
 import time
 from pathlib import Path
 
 import torch
-from common import make_inputs, reference
 
 ROOT = Path(__file__).resolve().parent
-LESSONS = {
-    name: runpy.run_path(str(ROOT / path / "solution.py"))
-    for name, path in (
-        ("naive", "00-naive"),
-        ("grouped", "01-grouped-wmma"),
-        ("fused", "02-fused"),
-    )
+STAGES = {
+    "naive": "00-naive",
+    "grouped": "01-grouped-wmma",
+    "fused": "02-fused",
 }
 DEFAULT_CASES = [
     (1, 512, 32, 384, 2, "balanced"),
@@ -30,6 +26,25 @@ DEFAULT_CASES = [
     (256, 512, 32, 384, 2, "balanced"),
     (256, 512, 32, 384, 2, "skewed"),
 ]
+
+
+def load_solution(name, stage):
+    path = ROOT / stage / "solution.py"
+    spec = importlib.util.spec_from_file_location(f"_bf16_moe_{name}", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot import the MoE solution at {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    # Match a direct launch while the solution imports its sibling modules.
+    sys.path.insert(0, str(path.parent))
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        del sys.modules[spec.name]
+        raise
+    finally:
+        sys.path.pop(0)
+    return module
 
 
 def parse_case(spec):
@@ -75,7 +90,7 @@ def torch_control(cpu_ids, gpu, out):
 
 
 def configs(module, name):
-    config = module["Config"]
+    config = module.Config
     candidates = {
         "wide": (config(16, 64, 32), config(16, 64, 32)),
         "prefetch": (config(16, 64, 32, True), config(16, 64, 32, True)),
@@ -88,10 +103,10 @@ def configs(module, name):
     return candidates[name]
 
 
-def callbacks(shape, gpu, cpu_ids, out, tune, vllm):
-    naive = LESSONS["naive"]
-    grouped = LESSONS["grouped"]
-    fused = LESSONS["fused"]
+def callbacks(lessons, shape, gpu, cpu_ids, out, tune, vllm):
+    naive = lessons["naive"]
+    grouped = lessons["grouped"]
+    fused = lessons["fused"]
     result = {"torch-expert": (torch_control(cpu_ids, gpu, out), False)}
 
     def add(name, module, *, options=None):
@@ -99,23 +114,23 @@ def callbacks(shape, gpu, cpu_ids, out, tune, vllm):
         config = options.get("config")
         bm = config.block_m if config else 16
         if module is fused:
-            spec = module["_workspace_spec"](
+            spec = module._workspace_spec(
                 shape,
                 bm,
                 dispatch=options.get("dispatch", "auto"),
                 atomic=options.get("atomic", False),
             )
         elif module is grouped:
-            spec = module["_workspace_spec"](shape, bm)
+            spec = module._workspace_spec(shape, bm)
         else:
-            spec = module["_workspace_spec"](shape)
+            spec = module._workspace_spec(shape)
         workspace = {
             key: torch.empty(dims, dtype=dtype, device=out.device)
             for key, dims, dtype in spec
         }
 
         def launch():
-            module["moe_bf16"](*gpu, out=out, workspace=workspace, **options)
+            module.moe_bf16(*gpu, out=out, workspace=workspace, **options)
 
         result[name] = (launch, True)
 
@@ -233,9 +248,10 @@ def route_stats(ids, experts, block_m):
     }
 
 
-def run_case(case, args):
+def run_case(lessons, case, args):
     shape, routing = case[:-1], case[-1]
-    inputs = make_inputs(*shape, routing=routing, seed=args.seed)
+    naive = lessons["naive"]
+    inputs = naive.make_inputs(*shape, routing=routing, seed=args.seed)
     experts = torch.randperm(
         shape[2], generator=torch.Generator().manual_seed(args.seed)
     )
@@ -245,10 +261,10 @@ def run_case(case, args):
     changed = gpu[3].clone()
     changed[::2] = -1
     changed[1::2] = torch.arange(shape[-1], dtype=changed.dtype, device=changed.device)
-    changed_expected = reference(*inputs[:3], changed.cpu(), inputs[4]).cuda()
-    expected = reference(*inputs).cuda()
+    changed_expected = naive.reference(*inputs[:3], changed.cpu(), inputs[4]).cuda()
+    expected = naive.reference(*inputs).cuda()
     output = torch.empty_like(gpu[0])
-    launches = callbacks(shape, gpu, inputs[3], output, args.tune, args.vllm)
+    launches = callbacks(lessons, shape, gpu, inputs[3], output, args.tune, args.vllm)
     if args.only:
         launches = {name: launches[name] for name in args.only}
     graphs = prepare_graphs(
@@ -317,6 +333,7 @@ def main():
     args = parser.parse_args()
     if min(args.nodes, args.rounds, args.iterations) < 1:
         parser.error("nodes, rounds, and iterations must be positive")
+    lessons = {name: load_solution(name, stage) for name, stage in STAGES.items()}
     torch.set_num_threads(4)
     torch.cuda.init()
     details = {
@@ -329,7 +346,7 @@ def main():
         "graph_invocations_per_capture": args.nodes,
         "iterations": args.iterations,
         "rounds": args.rounds,
-        "cases": [run_case(case, args) for case in (args.cases or DEFAULT_CASES)],
+        "cases": [run_case(lessons, case, args) for case in (args.cases or DEFAULT_CASES)],
     }
     print(json.dumps(details, indent=2))
 
