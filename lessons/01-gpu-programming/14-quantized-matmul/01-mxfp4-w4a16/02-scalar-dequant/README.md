@@ -1,57 +1,41 @@
-# 14.1.2 · Decode one weight per thread and call BF16 matmul
+# 14.1.2 · Run unfused MXFP4 dequantization and BF16 linear
 
-Build W4A16 in two steps. First expand packed B into a contiguous BF16 matrix with a scalar FlyDSL kernel. Then multiply BF16 A by the decoded B. The exercise uses Torch for the BF16 product and checks both outputs against a CPU reference. [MXFP4 format](../01-mxfp4-format/README.md)
+Expand packed MXFP4 weights into a dense BF16 matrix, then pass that matrix to a separate linear operation. Keep the checkpoint-style `W[N, K]` orientation from the 2D layout exercise, with one output channel per row. [2D layout walkthrough](../01-mxfp4-format/README.md#give-each-lane-one-packed-byte)
 
-## Follow one thread
+![The decoder reads packed bytes and scales, writes a dense BF16 W with shape (2, 33), and passes W to a separate BF16 linear operation.](../../../../../assets/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/02-scalar-dequant/scalar-decode.svg)
 
-Keep the `(33,3)` B and scale rows from the format lesson. The exercise cycles the raw codes `0x0` through `0xf` in flat order. Each block has 64 threads, and each thread owns one weight at `flat_index = block_id * 64 + thread_id`. Two blocks cover the 99 weights. Threads with `flat_index >= 99` skip both input reads and the output store.
+## Follow the dense weight buffer
 
-![Block 1, thread 33 decodes B[32,1] from the high nibble of packed byte 48 and scale byte 126 at scales[1,1]. It writes BF16 0.25.](../../../../../assets/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/02-scalar-dequant/scalar-decode.svg)
+The FlyDSL decoder from the 2D exercise gives each lane one packed byte, one scale, and two BF16 output slots. Each 32-thread block covers up to 64 weights from a single output channel. For `N = 2` and `K = 33`, the decoder reads a `(2, 17)` packed tensor and a `(2, 2)` scale tensor. It writes a contiguous `(2, 33)` BF16 matrix to global memory. The packed weights and scales take 38 bytes combined, and the expanded weights take 132 bytes.
 
-Follow block 1, thread 33. It gets flat index `97` and dense coordinate `(97 // 3, 97 % 3) = (32,1)`. Index `97` is odd, so shift packed byte `48` right by four bits. That byte holds `0x10`, with the code for `B[32,0]` in its low nibble and `B[32,1]` in its high nibble.
-
-The kernel works from the E2M1 fields directly. If the exponent is zero, the magnitude is half the mantissa bit. Otherwise it is `(1 + mantissa / 2) × 2^(exponent − 1)`. Apply the sign, then read the byte at `b_scales[row // 32, column]`. Widen it from unsigned 8 bits to signed 32 bits so that subtracting 127 can produce a negative exponent. `ldexp(value, b_scale_byte - 127)` multiplies the decoded value by that power of two. The code `0x1` gives `0.5`, the scale byte `126` gives a factor of `0.5`, and the kernel stores `0.25` at `B[32,1]`. If the scale byte is `255`, the kernel stores NaN.
-
-## Pass dense B to BF16 matmul
-
-The complete program uses these two calls in `solve()`. The launches share the current GPU stream, so the matmul reads B after the decode finishes.
+The second operation, `torch.nn.functional.linear`, takes activations `A[M, K]` and weights `W[N, K]` and returns `C[M, N]`. It computes the dot product of each activation row with each weight row. The two calls share the current GPU stream, so linear reads the dense weights after the decoder writes them.
 
 ```python
-b_bf16 = dequantize_mxfp4(b_packed.cuda(), b_scales.cuda(), k)
-c = a.cuda() @ b_bf16
+w_bf16 = dequantize_mxfp4(b_packed.cuda(), b_scales.cuda(), k)
+c = F.linear(a_gpu, w_bf16)
 ```
 
-The decoder takes the exact K from the caller. The scale shape gives the number of K blocks, and the byte count may include a spare nibble. The matmul infers its dimensions from the two dense matrices.
+The first activation row has a one at K coordinate 32, so the first output row is `W[:, 32] = [2.0, 0.5]`. The second activation row has ones at coordinates 31 and 32, so its output adds those two weights from each channel across the scale boundary.
 
-The scalar launch writes one BF16 value for each logical weight. For the fused K-tail timing control, the benchmark pairs this decoder with the native BF16 matmul. [Matched timings](../../results/README.md#masking-the-quantized-k-tail)
-
-A has shape `(2,33)`. Its first row has a single one at K coordinate 32, so the first row of C copies the three weights at `B[32,:]`. Its second row has ones at K coordinates 31 and 32, so the second output row adds those two B rows across the scale boundary. For column 1, that gives `C[1,1] = −4 + 0.25 = −3.75`.
-
-The decoder writes the full BF16 B to global memory, where the BF16 matmul reads it back. The next sub-lesson moves decode into the B staging step and keeps the expanded weights in each workgroup's LDS tile.
-
-The teaching shape uses 64 threads per block. For the seven benchmark shapes, the launcher selects the measured 32-thread block size. To reproduce the tuned two-launch timings, pass the corresponding `selected.separate.config` fields to stage 15's `Config` and supply it to `matmul_bf16`. [Sweep results](../results/README.md#scalar-fused-arithmetic-and-fused-lut-sweep)
+The next lesson decodes weights as part of matmul staging, so there is no full BF16 weight buffer to write and read between launches. Its native benchmark uses flat `(K, N)` packing for both the fused kernels and the separate-decode control. [Fused staging](../03-fused-staging/README.md) · [Flat-packed benchmark control](../benchmark_flat_decode.py)
 
 ## Practice
 
-Fill the three expressions in [practice.py](practice.py).
+In [practice.py](practice.py), compute `c` by passing `a_gpu` and `w_bf16` to `F.linear`. The supplied decoder already writes the weight rows in the shape that linear accepts. The checker compares all 66 decoded weights and all four linear outputs with an independent CPU reference. It also checks all 4,096 FP4 code and scale pairs, including signed zero and NaN scales.
 
-1. `nibble` shifts the selected packed byte by zero or four bits and keeps the low four bits. Use `flat_index` to choose the shift.
-2. `b_scale_row` selects the 32-row block containing `row`.
-3. `power` removes the exponent bias from `b_scale_byte`.
-
-The expected checkpoint is **`B[32, 1] = 0.25`** and **`C = [[0.0, 0.25, 0.25], [-6.0, -3.75, -2.75]]`**. The checker compares all 99 decoded weights and all six outputs with a CPU reference. It also checks all 4,096 code and scale pairs, including signed zero and NaN scales. [Worked solution](solution.py)
+The expected checkpoint is **`W[:, 32] = [2.0, 0.5]`** and **`C = [[2.0, 0.5], [2.75, 3.5]]`**. [Worked solution](solution.py)
 
 ## Revision question
 
-Why does the shift use `flat_index % 2` for `B[1,0]`?
+Which buffer crosses the boundary between the two GPU operations, and how large is it?
 
 <details><summary>Answer</summary>
 
-With three columns, `B[1,0]` has flat index 3. It takes the high nibble of byte 1. Column index 0 would select the low nibble, which belongs to `B[0,2]`.
+The decoder writes all `N × K` BF16 weights and linear reads them. Each BF16 value takes two bytes, so the intermediate is `2 × N × K` bytes, or 132 bytes for this fixture.
 
 </details>
 
-Run from the repository root. The starter reports `Practice not finished` until all three expressions are filled.
+Run from the repository root. The starter reports `Practice not finished` until the linear call is filled in.
 
 ```bash
 pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/02-scalar-dequant/practice.py
@@ -59,5 +43,3 @@ pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/02
 ```
 
 [Previous · Read an MXFP4 weight](../01-mxfp4-format/README.md) · [MXFP4 W4A16](../README.md) · [Next · Fuse decode into staging](../03-fused-staging/README.md)
-
-Stage 16 compares the native LDS and register B routes, including separate-decode timings that include both GPU launches. [BF16 stage 16](../../../13-matmul/16-right-register-staging/README.md)

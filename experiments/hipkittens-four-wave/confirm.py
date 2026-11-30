@@ -3,10 +3,11 @@
 import argparse
 import json
 import random
-import runpy
 import statistics
 from dataclasses import asdict, replace
 from pathlib import Path
+
+import benchmark
 
 HERE = Path(__file__).resolve().parent
 
@@ -63,7 +64,7 @@ def main():
     if args.output.exists():
         parser.error("Use a fresh output directory")
     args.output.mkdir(parents=True)
-    bench = runpy.run_path(str(HERE / "benchmark.py"))
+    bench = vars(benchmark)
     state = bench["measure"].__globals__
     native, common = bench["NATIVE"], bench["COMMON"]
     config_type = native["Config"]

@@ -1,6 +1,6 @@
 # 14.1.3 · Fuse decode into W4A16 matmul
 
-The scalar decoder writes a dense BF16 B to global memory before stage 15 reads it. Decode and scale the weights in B's staging step so the expanded BF16 weights go straight to LDS. A stays in BF16 throughout. [Scalar dequantization and stage 15](../02-scalar-dequant/README.md)
+In the unfused lesson, the decoder writes a dense BF16 weight buffer to global memory and a separate linear operation reads it. Decode and scale the weights in B's staging step so the expanded BF16 weights go straight to LDS. A stays in BF16 throughout. [Unfused dequantization](../02-scalar-dequant/README.md)
 
 In the fused kernel, B stays packed until staging. By default, each lane prefetches B's codes and scales, expands them into a BF16 LDS tile, then feeds BF16 WMMA. [Mixed-width edge loads](../../../13-matmul/15-edge-load-widths/README.md) supplies the A staging paths, edge guards, and split-K schedule. The only dense BF16 B tile in the fused path is local to the wave group.
 
@@ -71,4 +71,4 @@ The flat layout stores two E2M1 nibbles per byte, and the five values in this ex
 
 </details>
 
-[Previous · Decode one weight per thread](../02-scalar-dequant/README.md) · [MXFP4 W4A16](../README.md) · [Next · Decode with a register lookup](../04-lut-decode/README.md)
+[Previous · Run unfused dequantization](../02-scalar-dequant/README.md) · [MXFP4 W4A16](../README.md) · [Next · Decode with a register lookup](../04-lut-decode/README.md)

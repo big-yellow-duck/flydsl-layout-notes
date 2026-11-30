@@ -85,10 +85,9 @@ pixi run python experiments/wave-local-prefetch/inspect_kernel.py \
 pixi run python experiments/wave-local-prefetch/inspect_kernel.py \
   --split-k 4 --output /tmp/stage10-split-k-isa
 pixi run python experiments/wave-local-prefetch/tune.py \
-  --ablate --output /tmp/stage10-skinny-ablation.json
+  --ablate > /tmp/stage10-skinny-ablation.json
 pixi run python experiments/wave-local-prefetch/tune.py \
-  --verify --seeds 2026111301 2026111302 2026111303 \
-  --output /tmp/stage10-skinny-heldout.json
+  --verify --seeds 2026111301 2026111302 2026111303 > /tmp/stage10-skinny-heldout.json
 ```
 
 Pass `--shape 16 1024 8192` or `--shape 32 1024 8192` for the narrow verifications, and `--timing direct-host` for ordinary dispatch. `profile.py` accepts the same shape selector. Its optional `--group` restricts collection to a named counter group. `tune.py --sweep` exposes a bounded 96-combination tile/group/unroll/cache search at the selected split count; reserve unused seeds after any new selection. The exploratory measurements above do not claim a completed run of that new combined CLI search.

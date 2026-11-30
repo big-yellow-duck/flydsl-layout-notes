@@ -1,5 +1,7 @@
 # MXFP4 W4A16 results
 
+
+The [standalone checkpoint-style LUT exercise](../01-mxfp4-format/03-register-lut/README.md#measure-arithmetic-versus-lookup) measures arithmetic and lookup decoding at matched lane ownership. [Raw decode timings](standalone-lut-gfx1151.json)
 ## LUT-only schedule sweep
 
 The follow-up sweep tested 388 candidates against the LUT defaults from the three-path sweep. On Radeon 8060S `gfx1151` with FlyDSL 0.4.1, 363 candidates passed geometry validation and were timed. The search varied output tiles, wave geometry, A staging, K depth, split-K, grouping, unroll, and cache policies. It tested up to eight K splits for long reductions and refined unroll and B cache policy together on the leading geometries. [Raw candidates, configurations, and replay samples](lut-sweep-gfx1151.json)
@@ -41,7 +43,7 @@ The three timing columns use the best verified settings for each path. The last 
 
 The sweep considered 398 configurations and timed the 396 that passed geometry validation and the CPU/replay checks. It varied the separate decoder's workgroup size over 32–512 threads and searched the stage 15 matmul schedule independently. For both fused modes it varied K depth, split-K, A staging, wave grouping, K unroll, traversal, and cache policy around the published geometries. Each candidate replayed with changed packed weights and a poisoned output. A new configuration replaced its incumbent only when it won each of three held-out rounds. Each round uses seven shuffled batches, ten graph replays per batch, and 24 matmuls per replay.
 
-The verified scalar pipeline improved on all seven shapes by 0.9–9.6%. Its decoder selected 32 threads on all seven. Fused arithmetic improved on six shapes by 0.3–19.0%, and fused LUT improved on five by 3.7–12.1%. The fused launchers select their schedule by shape. The LUT-only sweep above records the subsequent step 04 defaults. The scalar launcher selects its tuned block size by `(K,N)`, and the tuned stage 15 configurations for the two-launch path are in `selected.separate.config` in the raw data.
+The verified scalar pipeline improved on all seven shapes by 0.9–9.6%. Its decoder selected 32 threads on all seven. Fused arithmetic improved on six shapes by 0.3–19.0%, and fused LUT improved on five by 3.7–12.1%. The fused launchers select their schedule by shape. The LUT-only sweep above records the subsequent step 04 defaults. The current scalar lesson fixes 32 threads per block and decodes two outputs per lane. The archived timings use the earlier decoder, and the tuned stage 15 configurations for the two-launch path are in `selected.separate.config` in the raw data.
 
 ```bash
 pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/tune.py \

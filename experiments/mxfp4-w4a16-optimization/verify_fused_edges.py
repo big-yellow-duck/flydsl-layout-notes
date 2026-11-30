@@ -1,16 +1,12 @@
 """Check every E2M1 nibble across the normal BF16 range of E8M0 scales."""
 
-import runpy
-from pathlib import Path
-
 import flydsl  # noqa: F401 -- initialize FlyDSL LLVM before PyTorch
+import fused_matmul
 import torch
-
-FUSED = Path(__file__).resolve().with_name("fused_matmul.py")
 
 
 def main():
-    module = runpy.run_path(str(FUSED))
+    module = vars(fused_matmul)
     m, n, k = 16, 256, 32
     a = torch.eye(m, k, dtype=torch.bfloat16, device="cuda")
     codes = (torch.arange(k, device="cuda") % 16).to(torch.uint8)[:, None]

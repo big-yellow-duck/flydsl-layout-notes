@@ -2,12 +2,9 @@
 
 import argparse
 import ctypes
-import json
 import math
-import runpy
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -1077,12 +1074,14 @@ def check_boundaries(config):
         split_ids = tile_ids // tiles_per_split
         tags = (split_ids + 1) * 2 ** (tile_ids % tiles_per_split)
         a = tags.to(torch.bfloat16).expand(m, k).contiguous().cuda()
-        b = torch.ones((k, n), dtype=torch.bfloat16, device="cuda")
+        # E2M1 code 2 is one, with E8M0 scale 127.
+        b_packed = torch.full((k * n // 2,), 0x22, dtype=torch.uint8, device="cuda")
+        b_scales = torch.full((math.ceil(k / 32), n), 127, dtype=torch.uint8, device="cuda")
         storage = torch.full((m * n + 16,), -99, dtype=torch.bfloat16, device="cuda")
         c = storage[:-16].view(m, n)
         c.fill_(float("nan"))
 
-        matmul_bf16(a, b, out=c, config=config)
+        matmul_mxfp4_fused(a, b_packed, b_scales, out=c, config=config)
         torch.cuda.synchronize()
         partials = [
             config.block_k * (part + 1) * (2**tiles_per_split - 1)
@@ -1138,11 +1137,15 @@ def solve(config=None, shape=SHAPES[1], seed=13):
     for pattern in ("trace", "random"):
         if pattern == "trace":
             a_cpu = ((torch.arange(m * k).reshape(m, k) % 5) - 2).to(torch.bfloat16)
-            b_cpu = ((torch.arange(k * n).reshape(k, n) % 7) - 3).to(torch.bfloat16)
+            codes = (torch.arange(k * n, dtype=torch.int32) % 16).view(k, n)
         else:
             a_cpu = torch.randn(m, k, generator=generator).to(torch.bfloat16)
-            b_cpu = torch.randn(k, n, generator=generator).to(torch.bfloat16)
-        a, b = a_cpu.cuda(), b_cpu.cuda()
+            codes = torch.randint(16, (k, n), generator=generator)
+        levels = torch.tensor([0, 0.5, 1, 1.5, 2, 3, 4, 6], dtype=torch.float32)
+        b_cpu = torch.where(codes < 8, levels[codes & 7], -levels[codes & 7])
+        b_packed = (codes[:, ::2] | (codes[:, 1::2] << 4)).to(torch.uint8).flatten().cuda()
+        b_scales = torch.full((math.ceil(k / 32), n), 127, dtype=torch.uint8, device="cuda")
+        a = a_cpu.cuda()
         storage = torch.full((m * n + 16,), -99, dtype=torch.bfloat16, device="cuda")
         c = storage[:-16].view(m, n)
         expected = (a_cpu.float() @ b_cpu.float()).to(torch.bfloat16)
@@ -1150,7 +1153,7 @@ def solve(config=None, shape=SHAPES[1], seed=13):
             # Change inputs and poison output between reuses of the SAME workspace.
             a.copy_(a_cpu * sign)
             c.fill_(float("nan"))
-            matmul_bf16(a, b, out=c, config=config)
+            matmul_mxfp4_fused(a, b_packed, b_scales, out=c, config=config)
             torch.cuda.synchronize()
             torch.testing.assert_close(
                 c.cpu(),
@@ -1192,10 +1195,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shape", type=int, nargs=3, default=SHAPES[1])
     parser.add_argument("--split-k", type=int, choices=(1, 2, 4), default=None)
-    parser.add_argument("--check-only", action="store_true")
-    parser.add_argument(
-        "--timing", choices=("graph-host", "direct-host"), default="graph-host"
-    )
+    parser.add_argument("--check-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     shape = tuple(args.shape)
     if shape not in CONFIGS_BY_SHAPE:
@@ -1207,49 +1207,6 @@ def main():
         config = replace(config, split_k=args.split_k)
     try:
         print("Exercise passed:", solve(config, shape), flush=True)
-        if not args.check_only:
-            benchmark = runpy.run_path(str(Path(__file__).with_name("tune.py")))
-            report = benchmark["compare"](
-                config, shape, args.timing, matmul=matmul_bf16
-            )
-            print(
-                json.dumps(
-                    {
-                        "timing": args.timing,
-                        "shape_MNK": shape,
-                        "graph_metadata": report["graph_metadata"],
-                        "scope": "warm inputs, preallocated output, cached workspace; graph workspace initialization included",
-                    }
-                )
-            )
-            labels = {
-                "operand_paths": config.name,
-                "prefetch": "tuned_prefetch",
-                "matched_prefetch": "same_geometry_prefetch",
-                "torch": "torch.matmul",
-            }
-            for name, elapsed in report["median_ms"].items():
-                print(
-                    json.dumps(
-                        {
-                            "name": labels[name],
-                            "ms": elapsed,
-                            "effective_TFLOP_s": 2
-                            * shape[0]
-                            * shape[1]
-                            * shape[2]
-                            / (elapsed * 1e9),
-                        }
-                    )
-                )
-            print(
-                json.dumps(
-                    {
-                        "paired_native_prefetch_ratio": report["ratio_to_prefetch"],
-                        "paired_native_torch_ratio": report["paired_ratio"],
-                    }
-                )
-            )
     except NotImplementedError as error:
         raise SystemExit(f"Practice not finished: {error}") from None
 

@@ -87,6 +87,8 @@ Regenerate the affected figures and inspect rendered images. Check small-screen 
 
 ## Derive the practice scaffold
 
+Keep each lesson's practice and solution independently runnable. Do not use `runpy` in either file or import or execute one exercise from the other. Define the kernel, launcher, fixture, and checker that each script needs in that script.
+
 Start from the verified solution. Replace only the expressions that teach this lesson with numbered `None` TODOs and `NotImplementedError` guards, following a nearby exercise. Keep the same inputs, launch, stores, and host checker in both files. The README must use the same variable names and TODO order.
 
 Keep the new starter unfinished and its solution runnable. Do not reset or overwrite completed exercises elsewhere. The CLI should report `Practice not finished: ...` for an incomplete starter and `Exercise passed: ...` with a readable checkpoint for a completed program.

@@ -239,12 +239,16 @@ def public_api_checks():
             inputs = module["trace_inputs"]()
             args = tuple(tensor.cuda() for tensor in inputs)
             reference = module["reference"](*inputs)
-        elif operation == "dequantize_mxfp4":
-            # K=1, N=3. The unused high nibble of the second byte is nonzero.
-            packed = torch.tensor([0x31, 0xF9], dtype=torch.uint8, device="cuda")
-            scales = torch.tensor([[128, 127, 126]], dtype=torch.uint8, device="cuda")
+        elif operation in ("dequantize_mxfp4", "dequantize_lut"):
+            # K=1, N=3. Each packed byte has one valid low nibble.
+            packed = torch.tensor(
+                [[0xF1], [0xF3], [0xF9]], dtype=torch.uint8, device="cuda"
+            )
+            scales = torch.tensor(
+                [[128], [127], [126]], dtype=torch.uint8, device="cuda"
+            )
             args = (packed, scales, 1)
-            reference = torch.tensor([[1.0, 1.5, -0.25]], dtype=torch.bfloat16)
+            reference = torch.tensor([[1.0], [1.5], [-0.25]], dtype=torch.bfloat16)
         elif operation == "matmul_mxfp4_w4a16":
             shape = (32, 1024, 8192)
             m, n, k = shape

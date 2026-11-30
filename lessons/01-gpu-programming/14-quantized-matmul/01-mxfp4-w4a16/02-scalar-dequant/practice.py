@@ -1,99 +1,147 @@
-"""Decode one MXFP4 weight per thread, then consume it with BF16 matmul."""
+"""Expand checkpoint-style MXFP4 weights before a separate BF16 linear call."""
 
 import math
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
+import torch.nn.functional as F  # noqa: F401 -- used in TODO 1
 from flydsl._mlir.dialects import llvm
 
-MX_BLOCK_K = 32
-BLOCK_THREADS = 64
-# Tuned decoder launch sizes on gfx1151, indexed by (K, N).
-BLOCK_THREADS_BY_SHAPE = {
-    (8192, 1024): 32,
-    (8192, 4096): 32,
-    (46, 77): 32,
-    (8214, 1046): 32,
-    (8193, 1025): 32,
-    (1022, 1046): 32,
-}
+BLOCK_THREADS = 32
+WEIGHTS_PER_BYTE = 2
+WEIGHTS_PER_SCALE = 32
+PACKED_ELEMENTS_PER_SCALE = WEIGHTS_PER_SCALE // WEIGHTS_PER_BYTE
+BLOCK_WEIGHTS = BLOCK_THREADS * WEIGHTS_PER_BYTE
+BLOCK_SCALES = BLOCK_WEIGHTS // WEIGHTS_PER_SCALE
 
 
 @flyc.kernel
 def _dequantize_mxfp4(
     b_packed: fx.Tensor,
     b_scales: fx.Tensor,
-    b: fx.Tensor,
+    out: fx.Tensor,
     k: fx.Constexpr,
     n: fx.Constexpr,
-    block_threads: fx.Constexpr,
 ):
-    # One thread owns one logical element of dense B.
-    flat_index = fx.block_idx.x * block_threads + fx.thread_idx.x
-    if flat_index < k * n:
-        row = flat_index // n
-        column = flat_index % n
+    # Packed bytes and scale groups both advance along K within one channel.
+    packed_width = fx.ceildiv(k, WEIGHTS_PER_BYTE).value
+    scale_groups = fx.ceildiv(k, WEIGHTS_PER_SCALE).value
+    b_packed_global_view = fx.make_view(
+        fx.get_iter(b_packed), fx.make_layout((n, packed_width), (packed_width, 1))
+    )
+    b_scales_global_view = fx.make_view(
+        fx.get_iter(b_scales), fx.make_layout((n, scale_groups), (scale_groups, 1))
+    )
+    out_global_view = fx.make_view(fx.get_iter(out), fx.make_layout((n, k), (k, 1)))
 
-        # The byte index and shift use the flat index, even across row boundaries.
-        b_packed_byte = fx.Uint8(b_packed[flat_index // 2]).to(fx.Int32)
-        # TODO 1. Fill in nibble.
-        nibble = None
-        nibble = (b_packed_byte >> (4 * (flat_index % 2))) & 0xF
-        if nibble is None:
-            raise NotImplementedError("Fill in nibble.")
+    blocks_k = fx.ceildiv(k, BLOCK_WEIGHTS).value
+    block_layout = fx.make_layout((n, blocks_k), (blocks_k, 1))
+    flat_block_idx = fx.block_idx.x
+    block_coords = fx.idx2crd(flat_block_idx, block_layout)
+    block_row = fx.get_scalar(block_coords[0])
+    block_col = fx.get_scalar(block_coords[1])
 
-        # E2M1 uses one sign bit, two exponent bits and one mantissa bit.
-        exponent = (nibble >> 1) & 3
-        half = (nibble & 1).to(fx.Float32) * 0.5
-        normal = (1.0 + half) * fx.exp2(exponent.to(fx.Float32) - 1.0)
-        magnitude = (exponent == 0).select(half, normal)
-        value = ((nibble & 8) != 0).select(-magnitude, magnitude)
+    packed_tiles = fx.flat_divide(b_packed_global_view, (1, BLOCK_THREADS))
+    scale_tiles = fx.flat_divide(b_scales_global_view, (1, BLOCK_SCALES))
+    output_tiles = fx.flat_divide(out_global_view, (1, BLOCK_WEIGHTS))
+    packed_block = fx.slice(packed_tiles, (None, None, block_row, block_col))
+    scale_block = fx.slice(scale_tiles, (None, None, block_row, block_col))
+    output_block = fx.slice(output_tiles, (None, None, block_row, block_col))
 
-        # One E8M0 scale per column and per 32 rows of B.
-        b_scale_row = row // MX_BLOCK_K
-        b_scale_byte = fx.Uint8(b_scales[b_scale_row, column]).to(fx.Int32)
-        # TODO 3. Fill in power.
-        power = None
-        power = b_scale_byte - 127
-        if power is None:
-            raise NotImplementedError("Fill in power.")
-        # ldexp computes value * 2**power as one operation.
-        scaled = fx.Float32(
-            llvm.intr_ldexp(fx.Float32.ir_type, value.ir_value(), power.ir_value())
-        )
-        scaled = (b_scale_byte == 255).select(fx.Float32(float("nan")), scaled)
-        b[row, column] = scaled.to(fx.BFloat16)
+    byte_atom = fx.make_copy_atom(fx.UniversalCopy8b(), fx.Uint8)
+    load_value_layout = fx.make_layout((1, 1), (1, 1))
+
+    # The packed copy covers one row of 32 bytes, with one slot per lane.
+    packed_thread_layout = fx.make_layout((1, BLOCK_THREADS), (1, 1))
+    packed_copy_tile, packed_copy_tv = fx.make_layout_tv(
+        packed_thread_layout, load_value_layout
+    )
+    packed_copy_plan = fx.make_tiled_copy(byte_atom, packed_copy_tv, packed_copy_tile)
+
+    # The scale copy covers one row of two scales, with one slot per group.
+    scale_thread_layout = fx.make_layout((1, BLOCK_SCALES), (1, 1))
+    scale_copy_tile, scale_copy_tv = fx.make_layout_tv(
+        scale_thread_layout, load_value_layout
+    )
+    scale_copy_plan = fx.make_tiled_copy(byte_atom, scale_copy_tv, scale_copy_tile)
+
+    # Reuse the packed thread layout and give each lane two adjacent outputs.
+    weight_atom = fx.make_copy_atom(fx.UniversalCopy16b(), fx.BFloat16)
+    output_value_layout = fx.make_layout((1, WEIGHTS_PER_BYTE), (1, 1))
+    output_copy_tile, output_copy_tv = fx.make_layout_tv(
+        packed_thread_layout, output_value_layout
+    )
+    output_copy_plan = fx.make_tiled_copy(weight_atom, output_copy_tv, output_copy_tile)
+
+    lane = fx.thread_idx.x
+    scale_slot = lane // PACKED_ELEMENTS_PER_SCALE
+    thread_packed_copy = packed_copy_plan.get_slice(lane)
+    thread_scale_copy = scale_copy_plan.get_slice(scale_slot)
+
+    thread_output_copy = output_copy_plan.get_slice(lane)
+    packed_source = thread_packed_copy.partition_S(packed_block)
+    scale_source = thread_scale_copy.partition_S(scale_block)
+    output_destination = thread_output_copy.partition_D(output_block)
+
+    # A valid low-nibble weight implies that both source bytes exist.
+    first_weight = block_col * BLOCK_WEIGHTS + lane * WEIGHTS_PER_BYTE
+    if first_weight < k:
+        packed_register = fx.make_fragment_like(packed_source)
+        scale_register = fx.make_fragment_like(scale_source)
+        output_register = fx.make_fragment_like(output_destination)
+        store_valid = fx.make_fragment_like(output_destination, dtype=fx.Boolean)
+        fx.copy(byte_atom, packed_source, packed_register)
+        fx.copy(byte_atom, scale_source, scale_register)
+
+        packed_byte = fx.Uint8(packed_register[0]).to(fx.Int32)
+        scale_byte = fx.Uint8(scale_register[0]).to(fx.Int32)
+        scale_exponent = scale_byte - 127
+        for nibble in fx.range_constexpr(WEIGHTS_PER_BYTE):
+            code = (packed_byte >> (4 * nibble)) & 0xF
+            exponent = (code >> 1) & 3
+            half = (code & 1).to(fx.Float32) * 0.5
+            normal = (1.0 + half) * fx.exp2(exponent.to(fx.Float32) - 1.0)
+            magnitude = (exponent == 0).select(half, normal)
+            value = ((code & 8) != 0).select(-magnitude, magnitude)
+            scaled = fx.Float32(
+                llvm.intr_ldexp(
+                    fx.Float32.ir_type, value.ir_value(), scale_exponent.ir_value()
+                )
+            )
+            scaled = (scale_byte == 255).select(fx.Float32(float("nan")), scaled)
+            output_register[nibble] = scaled.to(fx.BFloat16)
+            # For an odd K, only the low nibble of the last byte is valid.
+            store_valid[nibble] = first_weight + nibble < k
+
+        fx.copy(weight_atom, output_register, output_destination, pred=store_valid)
 
 
 @flyc.jit
 def _launch_dequantize_mxfp4(
     b_packed: fx.Tensor,
     b_scales: fx.Tensor,
-    b: fx.Tensor,
+    out: fx.Tensor,
     k: fx.Constexpr,
     n: fx.Constexpr,
-    block_threads: fx.Constexpr,
     stream: fx.Stream,
 ):
-    _dequantize_mxfp4(b_packed, b_scales, b, k, n, block_threads).launch(
-        grid=(fx.ceildiv(k * n, block_threads), 1, 1),
-        block=(block_threads, 1, 1),
+    _dequantize_mxfp4(b_packed, b_scales, out, k, n).launch(
+        grid=(n * fx.ceildiv(k, BLOCK_WEIGHTS), 1, 1),
+        block=(BLOCK_THREADS, 1, 1),
         stream=stream,
     )
 
 
-def dequantize_mxfp4(
-    packed_weights, scales, k, *, out=None, block_threads=BLOCK_THREADS
-):
-    """Expand flat uint8 nibbles and (ceil(K/32), N) scales into BF16 B."""
+def dequantize_mxfp4(packed_weights, scales, k, *, out=None):
+    """Expand row-packed MXFP4 and its (N, ceil(K/32)) scales into BF16 W[N, K]."""
     b_packed = packed_weights
     b_scales = scales
     b = out
     if type(k) is not int or k <= 0:
         raise ValueError("k must be a positive integer")
     for name, tensor, ndim, dtype in (
-        ("packed_weights", b_packed, 1, torch.uint8),
+        ("packed_weights", b_packed, 2, torch.uint8),
         ("scales", b_scales, 2, torch.uint8),
         ("out", b, 2, torch.bfloat16),
     ):
@@ -114,22 +162,20 @@ def dequantize_mxfp4(
             raise ValueError(f"{name} must be a contiguous {ndim}-D ROCm GPU tensor")
         if tensor.device != b_packed.device:
             raise ValueError(f"{name} must be on the packed_weights device")
-    n = b_scales.shape[1]
-    if block_threads is None:
-        block_threads = BLOCK_THREADS_BY_SHAPE.get((k, n), BLOCK_THREADS)
-    if type(block_threads) is not int or block_threads not in (32, 64, 128, 256, 512):
-        raise ValueError("block_threads must be 32, 64, 128, 256, or 512")
-    if n <= 0 or b_scales.shape[0] != math.ceil(k / MX_BLOCK_K):
-        raise ValueError("scales must have shape (ceil(K/32), N) with positive N")
-    if b_packed.numel() != math.ceil(k * n / 2):
-        raise ValueError("packed_weights must contain ceil(K*N/2) bytes")
+    n = b_packed.shape[0]
+    if n <= 0 or b_packed.shape[1] != math.ceil(k / WEIGHTS_PER_BYTE):
+        raise ValueError(
+            "packed_weights must have shape (N, ceil(K/2)) with positive N"
+        )
+    if b_scales.shape != (n, math.ceil(k / WEIGHTS_PER_SCALE)):
+        raise ValueError("scales must have shape (N, ceil(K/32))")
     if torch.version.hip is None:
         raise RuntimeError("This lesson requires ROCm")
 
     supplied_out = b is not None
     if supplied_out:
-        if b.shape != (k, n):
-            raise ValueError("out must have shape (K, N)")
+        if b.shape != (n, k):
+            raise ValueError("out must have shape (N, K)")
         if torch.is_grad_enabled() and b.requires_grad:
             raise RuntimeError("dequantize_mxfp4 does not support autograd")
         start = b.data_ptr()
@@ -140,20 +186,13 @@ def dequantize_mxfp4(
 
     with torch.cuda.device(b_packed.device):
         if b is None:
-            b = torch.empty(
-                (k, n), dtype=torch.bfloat16, device=b_packed.device
-            )
-        print('b_packed shape:')
-        print(b.shape)
-        print('b_scale shape:')
-        print(b_scales.shape)
+            b = torch.empty((n, k), dtype=torch.bfloat16, device=b_packed.device)
         _launch_dequantize_mxfp4(
             b_packed,
             b_scales,
             b,
             k,
             n,
-            block_threads,
             fx.Stream(torch.cuda.current_stream()),
         )
         if supplied_out:
@@ -161,11 +200,9 @@ def dequantize_mxfp4(
     return b
 
 
-def _reference_b(b_packed, b_scales, shape):
-    """Unpack the row-major nibbles and apply their own K-block scales."""
-    k, n = shape
-    codes = torch.stack((b_packed & 15, b_packed >> 4), dim=1)
-    codes = codes.reshape(-1)[: k * n].reshape(k, n)
+def _reference_weights(b_packed, b_scales, k):
+    """Unpack each channel and apply its scales along K."""
+    codes = torch.stack((b_packed & 15, b_packed >> 4), dim=-1).flatten(1)[:, :k]
     levels = torch.tensor(
         [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0],
         dtype=torch.float32,
@@ -175,46 +212,45 @@ def _reference_b(b_packed, b_scales, shape):
     values = torch.where((codes & 8) == 0, magnitudes, -magnitudes)
     scale = torch.exp2(b_scales.float() - 127)
     scale = torch.where(b_scales == 255, torch.nan, scale)
-    scale_by_row = scale.repeat_interleave(MX_BLOCK_K, dim=0)[:k]
-    return (values * scale_by_row).to(torch.bfloat16)
+    scale_by_weight = scale.repeat_interleave(WEIGHTS_PER_SCALE, dim=1)[:, :k]
+    return (values * scale_by_weight).to(torch.bfloat16)
 
 
 def solve():
-    """Check scalar decode and feed its output directly to the BF16 matmul."""
-    k, n = 33, 3
-    # Flat indices 0–98 cycle through the sixteen codes. The unused high
-    # nibble of the last byte is deliberately nonzero.
-    codes = torch.arange(k * n + 1, dtype=torch.uint8) % 16
-    b_packed = codes[0::2] | (codes[1::2] << 4)
-    b_scales = torch.tensor([[128, 127, 126], [129, 126, 125]], dtype=torch.uint8)
+    """Check the expanded weights and the BF16 linear output."""
+    k = 33
+    # One row per output channel. The high nibble of each final byte is unused.
+    b_packed = torch.tensor([[0x32] * 17, [0x54] * 17], dtype=torch.uint8)
+    b_scales = torch.tensor([[126, 128], [127, 125]], dtype=torch.uint8)
     a = torch.zeros((2, k), dtype=torch.bfloat16)
     a[0, 32] = 1
     a[1, 31:33] = 1
 
-    b_bf16 = dequantize_mxfp4(b_packed.cuda(), b_scales.cuda(), k)
-    c = a.cuda() @ b_bf16
-    expected_b = _reference_b(b_packed, b_scales, (k, n))
-    torch.testing.assert_close(b_bf16.cpu(), expected_b, rtol=0, atol=0)
+    w_bf16 = dequantize_mxfp4(b_packed.cuda(), b_scales.cuda(), k)
+    a_gpu = a.cuda()  # noqa: F841 -- used in TODO 1
+    # TODO 1. Feed the dense channel-first weights to BF16 linear.
+    c = None
+    if c is None:
+        raise NotImplementedError("Compute c with F.linear.")
+    expected_weights = _reference_weights(b_packed, b_scales, k)
+    torch.testing.assert_close(w_bf16.cpu(), expected_weights, rtol=0, atol=0)
     torch.testing.assert_close(
-        c.cpu(), (a.float() @ expected_b.float()).bfloat16(), rtol=0, atol=0
+        c.cpu(), (a.float() @ expected_weights.float().T).bfloat16(), rtol=0, atol=0
     )
 
-    # One column per (code, scale) pair, covering signed zero and extreme scales.
-    columns = 16 * 256
-    codes = torch.arange(16, dtype=torch.uint8).repeat(256)
-    b_packed = codes[0::2] | (codes[1::2] << 4)
-    b_scales = (
-        torch.arange(256, dtype=torch.uint8).repeat_interleave(16).reshape(1, columns)
-    )
+    # One channel per (code, scale) pair, including signed zero and NaN scales.
+    codes = torch.arange(16, dtype=torch.uint8).repeat(256).reshape(-1, 1)
+    b_packed = codes | 0xF0
+    b_scales = torch.arange(256, dtype=torch.uint8).repeat_interleave(16).reshape(-1, 1)
     actual = dequantize_mxfp4(b_packed.cuda(), b_scales.cuda(), 1).cpu()
-    expected = _reference_b(b_packed, b_scales, (1, columns))
+    expected = _reference_weights(b_packed, b_scales, 1)
     torch.testing.assert_close(actual, expected, rtol=0, atol=0, equal_nan=True)
     finite_scale = ~expected.isnan()
     assert torch.equal(
         actual.view(torch.int16)[finite_scale], expected.view(torch.int16)[finite_scale]
     ), "Decoded BF16 bits differ from the reference"
 
-    return f"B[32, 1] = {b_bf16[32, 1].item()}, C = {c.tolist()}"
+    return f"W[:, 32] = {w_bf16[:, 32].tolist()}, C = {c.tolist()}"
 
 
 if __name__ == "__main__":

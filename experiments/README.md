@@ -11,7 +11,7 @@ These experiments preserve the profiling, parameter searches, unsuccessful varia
 
 [Lesson 12 explains why prefetch remains the course strategy](../lessons/01-gpu-programming/13-matmul/12-operand-paths/README.md#why-the-course-keeps-prefetch). Wave specialization gave limited gains across the declared workloads; the retained A operand path is stronger for M=32. These measurements apply to gfx1151 and the tested shapes.
 
-[course-restructure.json](course-restructure.json) records the original native source hashes and archive locations. Raw result records and source snapshots retain their original producer paths, dates, and hashes. Native archived solutions and practices are preserved; host utility paths and Markdown links follow the archive locations.
+[course-restructure.json](course-restructure.json) records the original native source hashes and archive locations. Raw result records and source snapshots retain their original producer paths, dates, and hashes. The runnable experiment kernels retain their native implementations. Their entry points check correctness, and the tuning scripts print a JSON report to stdout with progress on stderr.
 
 From the repository root, reproduce archived default correctness and figures with:
 

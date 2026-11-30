@@ -6,22 +6,19 @@ import hashlib
 import json
 import random
 import runpy
+import sys
 from dataclasses import asdict, replace
 from itertools import product
 from pathlib import Path
 
+import solution
+
 HERE = Path(__file__).resolve().parent
-HELPERS = HERE.parents[1] / "lessons/01-gpu-programming/13-matmul/09-split-k/tune.py"
-MODULE = runpy.run_path(str(HERE / "solution.py"))
+HELPERS = HERE.parent / "skinny_benchmark.py"
+MODULE = vars(solution)
 COMMON = runpy.run_path(str(HELPERS))
 CONTEXT = COMMON["compare"].__globals__
-CONTEXT.update(
-    HERE=HERE,
-    MODULE=MODULE,
-    Config=MODULE["Config"],
-    BUILD=MODULE["build"],
-    SHAPE=(16, 4096, 8192),
-)
+COMMON["configure"](HERE, MODULE, MODULE["build"], (16, 4096, 8192))
 
 
 def compare(config, shape, timing="graph-host", launch_factory=None):
@@ -60,7 +57,7 @@ def sweep(shape, timing, split_k):
             finally:
                 gc.enable()
             rows.append({"config": asdict(config), **measured})
-            print("TRAIN", config.name, measured["paired_ratio"], flush=True)
+            print("TRAIN", config.name, measured["paired_ratio"], flush=True, file=sys.stderr)
         except (ValueError, RuntimeError, AssertionError) as error:
             rejected.append({"config": asdict(config), "error": str(error)})
     return {
@@ -130,7 +127,7 @@ def ablate(timing):
                     **measured,
                 }
             )
-            print("ABLATE", label, repetition, measured["paired_ratio"], flush=True)
+            print("ABLATE", label, repetition, measured["paired_ratio"], flush=True, file=sys.stderr)
     return {
         "kind": "training_ablation",
         "training_seed": 13,
@@ -163,15 +160,12 @@ def main():
     parser.add_argument(
         "--seeds", type=int, nargs="+", default=(2026111201, 2026111202, 2026111203)
     )
-    parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     shape = tuple(args.shape)
     if args.ablate and shape != (16, 4096, 8192):
         parser.error("The ablation fixes the wide skinny workload")
     if shape not in MODULE["SHAPES"]:
         parser.error("Choose a supported skinny shape")
-    if args.output.exists():
-        parser.error("Use a fresh output path")
     CONTEXT["SHAPE"] = shape
     changes = {
         name: getattr(args, name)
@@ -190,11 +184,10 @@ def main():
     report["benchmark_helpers_sha256"] = hashlib.sha256(
         HELPERS.read_bytes()
     ).hexdigest()
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2) + "\n")
-    print("SAVED", args.output, flush=True)
     if args.verify:
-        print("STATUS", report["performance_status"], flush=True)
+        print("STATUS", report["performance_status"], flush=True, file=sys.stderr)
+
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

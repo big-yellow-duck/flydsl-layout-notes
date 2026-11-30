@@ -41,37 +41,41 @@ def block_scales():
     d.save(f"{BASE}/01-mxfp4-format/block-scales")
 
 
-def scalar_decode():
-    d = Diagram(403, "One thread decodes B[32, 1]")
+def unfused_decode():
+    d = Diagram(440, "The unfused path materializes dense weights")
     describe(
         d,
-        "Block 1, thread 33 owns weight index 97. The high nibble of packed "
-        "byte 48 gives code 0x1. Scale byte 126 at (1,1) multiplies the code's "
-        "value 0.5 by 0.5. The thread writes 0.25 to B at (32,1).",
+        "The FlyDSL decoder reads two rows of 17 packed bytes and two "
+        "rows of two scale bytes. It writes a contiguous (2, 33) BF16 "
+        "weight matrix. A separate linear operation reads that matrix and "
+        "activations of shape (2, 33) to produce a (2, 2) result.",
     )
-    d.text(32, 70, "Block 1, thread 33 owns flat index 1 × 64 + 33 = 97.", 23)
     d.card(
         32,
-        123,
-        425,
-        "Read packed byte 48",
-        "0x10 gives high nibble 0x1 (value 0.5)",
+        92,
+        893,
+        "Decode the packed weights on the GPU",
+        "Packed W (2, 17) and E8M0 scales (2, 2) total 38 bytes.",
         GOLD,
     )
-    d.card(
-        499, 123, 426, "Read scales[1, 1]", "126 gives scale 2^(126 − 127) = 0.5", GOLD
-    )
-    down_arrow(d, 244, 213, 236)
-    down_arrow(d, 712, 213, 236)
+    down_arrow(d, 478, 182, 207)
     d.card(
         32,
-        240,
+        212,
         893,
-        "Write B[32, 1] = 0.5 × 0.5 = 0.25",
-        "The decoded value is stored in BF16.",
+        "Write dense BF16 W (2, 33) to global memory",
+        "The complete intermediate occupies 132 bytes.",
         TEAL,
     )
-    d.text(32, 357, "Stage 15 reads the decoded (33, 3) matrix as its B operand.", 21)
+    down_arrow(d, 478, 302, 327)
+    d.card(
+        32,
+        332,
+        893,
+        "Run a separate BF16 linear operation",
+        "Read W (2, 33) and activations A (2, 33) to produce C (2, 2).",
+        BLUE,
+    )
     d.save(f"{BASE}/02-scalar-dequant/scalar-decode")
 
 
@@ -157,8 +161,44 @@ def register_lookup():
     d.save(f"{BASE}/04-lut-decode/register-lookup")
 
 
+def lut_word_ownership():
+    d = Diagram(416, "A 32-lane block decodes one channel")
+    describe(
+        d,
+        "Each scale covers four lanes and 32 weights. Across eight scale slots, "
+        "one block reads 128 bytes and writes 256 BF16 weights. Lane 4 begins "
+        "at packed byte 16 and uses the second scale.",
+    )
+    d.text(
+        32, 74, "Each lane owns four packed bytes and eight adjacent BF16 outputs.", 22
+    )
+    rows = (
+        ("Scale slot", [str(group) for group in range(8)], GOLD),
+        ("Lanes", [f"{4 * group}–{4 * group + 3}" for group in range(8)], BLUE),
+        (
+            "K in the tile",
+            [f"{32 * group}–{32 * group + 31}" for group in range(8)],
+            TEAL,
+        ),
+    )
+    for row, (label, values, color) in enumerate(rows):
+        y = 132 + row * 55
+        d.text(32, y + 9, label, 20)
+        for group, value in enumerate(values):
+            d.cell(176 + group * 94, y, value, color, 89)
+    d.text(32, 323, "Lane 4 starts at packed byte 16 and writes K slots 32–39.", 21)
+    d.text(
+        32,
+        364,
+        "Its scale slot is 1. All offsets are relative to the selected tile.",
+        21,
+    )
+    d.save(f"{BASE}/01-mxfp4-format/03-register-lut/word-ownership")
+
+
 if __name__ == "__main__":
     block_scales()
-    scalar_decode()
+    unfused_decode()
     draw()
     register_lookup()
+    lut_word_ownership()

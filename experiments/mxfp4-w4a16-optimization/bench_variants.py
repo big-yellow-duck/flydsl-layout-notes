@@ -8,6 +8,7 @@ import statistics
 from pathlib import Path
 
 import flydsl  # noqa: F401 -- initialize FlyDSL LLVM before PyTorch
+import fused_matmul
 import torch
 from variants import launch_direct_unpack
 
@@ -50,9 +51,7 @@ def _measure(callback, *, batches, replays, graph_gemms, seed):
 
 def run(shape, *, batches=7, replays=20, graph_gemms=8):
     module = runpy.run_path(str(LESSON / "04-lut-decode/solution.py"))
-    fused = runpy.run_path(
-        str(Path(__file__).resolve().with_name("fused_matmul.py"))
-    )
+    fused = vars(fused_matmul)
     operand_paths = runpy.run_path(
         str(LESSON.parents[1] / "13-matmul/12-operand-paths/solution.py")
     )
@@ -180,7 +179,6 @@ def run(shape, *, batches=7, replays=20, graph_gemms=8):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shape", type=int, nargs=3, action="append")
-    parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--batches", type=int, default=7)
     parser.add_argument("--replays", type=int, default=20)
     args = parser.parse_args()
@@ -190,8 +188,6 @@ def main():
         for shape in shapes
     ]
     result = {"torch": torch.__version__, "hip": torch.version.hip, "shapes": reports}
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
 
 

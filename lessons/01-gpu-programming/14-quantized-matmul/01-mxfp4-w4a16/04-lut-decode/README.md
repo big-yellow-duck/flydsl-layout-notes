@@ -2,6 +2,8 @@
 
 Keep the fused staging pipeline and look up the magnitudes of eight packed weights in registers. This version scales those magnitudes with `ldexp` before publishing a BF16 tile to LDS. On gfx1151 and gfx1152, AMD's `perm_b32` instruction can select four bytes from two source registers in one operation. [Fused staging](../03-fused-staging/README.md) · [AMD RDNA 3.5 ISA](https://www.amd.com/content/dam/amd/en/documents/radeon-tech-docs/instruction-set-architectures/rdna35_instruction_set_architecture.pdf) · [FlyDSL packed lookup example](https://github.com/ROCm/FlyDSL/pull/1374/files)
 
+The [standalone 2D LUT exercise](../01-mxfp4-format/03-register-lut/README.md) applies this lookup to checkpoint-style weights before introducing WMMA staging.
+
 ## Pack the table into two registers
 
 The eight E2M1 magnitudes include half integers, so store **twice** each magnitude as a byte.

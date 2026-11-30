@@ -4,6 +4,7 @@ import argparse
 import inspect
 import json
 import runpy
+import sys
 import tempfile
 from functools import partial
 from pathlib import Path
@@ -307,13 +308,11 @@ def main():
     parser.add_argument("--batches", type=int, default=11)
     parser.add_argument("--replays", type=int, default=40)
     parser.add_argument("--graph-gemms", type=int, default=16)
-    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
 
     with tempfile.TemporaryDirectory() as scratch:
         modules = {name: build_variant(name, Path(scratch)) for name in DECODERS}
         checks = verify(modules)
-        print(json.dumps(checks, indent=2), flush=True)
         valid = {
             name: module
             for name, module in modules.items()
@@ -336,12 +335,10 @@ def main():
                 shape,
                 {name: round(ms * 1000, 3) for name, ms in row["median_ms"].items()},
                 flush=True,
+                file=sys.stderr,
             )
             timings.append(row)
-    if args.output:
-        args.output.write_text(
-            json.dumps({"checks": checks, "timings": timings}, indent=2) + "\n"
-        )
+    print(json.dumps({"checks": checks, "timings": timings}, indent=2))
 
 
 if __name__ == "__main__":

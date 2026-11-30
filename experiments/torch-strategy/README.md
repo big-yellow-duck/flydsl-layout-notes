@@ -88,17 +88,15 @@ Replay an archived pilot or the final search with explicit stored configuration 
 pixi run python experiments/torch-strategy/probe.py \
   --module experiments/torch-strategy/results/native-sources/transpose_b-source.txt \
   --shape 32 1024 8192 \
-  --configs experiments/torch-strategy/results/20261106/transpose-pilot-configs-32x1024x8192.json \
-  --output /tmp/transpose-replay.json
+  --configs experiments/torch-strategy/results/20261106/transpose-pilot-configs-32x1024x8192.json > /tmp/transpose-replay.json
 pixi run python experiments/torch-strategy/probe.py \
   --shape 32 1024 8192 \
-  --configs experiments/torch-strategy/results/20261106/operand-refine-configs-32x1024x8192.json \
-  --output /tmp/operand-refine-replay.json
+  --configs experiments/torch-strategy/results/20261106/operand-refine-configs-32x1024x8192.json > /tmp/operand-refine-replay.json
 pixi run python experiments/torch-strategy/confirm.py \
   --search experiments/torch-strategy/results/20261106 \
   --output /tmp/operand-confirmation
 ```
 
-`probe.py` uses seed 13 and records all configurations, samples, shuffled orders, reference configurations and native source/factory hashes. Its `specialized` result key means the candidate under test; `wave_specialized` is the dedicated-wave control. Reusing a seed repeats that experiment rather than creating new held-out evidence.
+`probe.py` uses the archived [operand-paths implementation](../../lessons/01-gpu-programming/13-matmul/12-operand-paths/results/20261107-course-path/solution-source.txt) by default. It records the seed-13 configurations, samples, shuffled orders, reference configurations and native source/factory hashes. Its `specialized` result key means the candidate under test; `wave_specialized` is the dedicated-wave control. Reusing a seed repeats that experiment rather than creating new held-out evidence.
 
 The current [lesson-12 benchmark](../../lessons/01-gpu-programming/13-matmul/12-operand-paths/results/README.md) compares operand paths directly with prefetch. Its native kernel and locked configurations remain unchanged; wave specialization is excluded from its active harness. The original confirmation helper is archived as [confirm-source.txt](../../lessons/01-gpu-programming/13-matmul/12-operand-paths/results/confirmation/confirm-source.txt); the current `confirm.py` ranks finalists against prefetch.

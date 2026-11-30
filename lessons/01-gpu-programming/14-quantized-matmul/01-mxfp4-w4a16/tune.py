@@ -358,22 +358,30 @@ def tune_shape(
 
 def tune_lessons(shape, *, tuning_batches=3, tuning_replays=5):
     """Search each teaching path, then time the winners in the same replay batches."""
-    dequantize = runpy.run_path(
-        str(Path(__file__).with_name("02-scalar-dequant") / "solution.py")
-    )["dequantize_mxfp4"]
+    flat_decoder = runpy.run_path(
+        str(Path(__file__).with_name("benchmark_flat_decode.py"))
+    )
+    dequantize = flat_decoder["dequantize_mxfp4"]
     dense_lesson = _dense_baseline()
     matmul = dense_lesson["matmul_bf16"]
     m, n, k = shape
-    dense_default = lesson.Config(**asdict(dense_lesson["default_config"](shape)))
+    dense_defaults = asdict(dense_lesson["default_config"](shape))
+    dense_default = lesson.Config(**dense_defaults)
     arithmetic_default = lesson.Config(
         **asdict(arithmetic_lesson.default_config(shape))
     )
-    # A candidate is (path, matmul config, scalar block size).
+    # A candidate is (path, matmul config). The decoder uses a fixed block size.
     bases = {
-        "separate": ("separate", dense_default, 64),
-        "arithmetic": ("arithmetic", arithmetic_default, None),
-        "lut": ("lut", lesson.default_config(shape), None),
+        "separate": ("separate", dense_default),
+        "arithmetic": ("arithmetic", arithmetic_default),
+        "lut": ("lut", lesson.default_config(shape)),
     }
+
+    def config_fields(path, cfg):
+        fields = asdict(cfg)
+        if path == "separate":
+            return {key: fields[key] for key in dense_defaults}
+        return fields
 
     def timer(data):
         a, b_packed, b_scales, dense, storage, expected = data
@@ -384,15 +392,13 @@ def tune_lessons(shape, *, tuning_batches=3, tuning_replays=5):
             b_packed.bitwise_xor_(0x88)
 
         def graph(candidate, gemms):
-            path, cfg, threads = candidate
+            path, cfg = candidate
             if path == "separate":
-                cfg = dense_lesson["Config"](**asdict(cfg))
+                cfg = dense_lesson["Config"](**config_fields(path, cfg))
 
             def launch():
                 if path == "separate":
-                    dequantize(
-                        b_packed, b_scales, k, out=decoded, block_threads=threads
-                    )
+                    dequantize(b_packed, b_scales, k, out=decoded)
                     matmul(a, decoded, out=c, config=cfg)
                 else:
                     module = lesson if path == "lut" else arithmetic_lesson
@@ -403,8 +409,14 @@ def tune_lessons(shape, *, tuning_batches=3, tuning_replays=5):
         return graph
 
     def describe(candidate):
-        path, cfg, threads = candidate
-        return {"path": path, "config": asdict(cfg), "block_threads": threads}
+        path, cfg = candidate
+        return {
+            "path": path,
+            "config": config_fields(path, cfg),
+            "block_threads": flat_decoder["BLOCK_THREADS"]
+            if path == "separate"
+            else None,
+        }
 
     search_graph = timer(inputs(shape, 17))
     trials = {}
@@ -429,7 +441,7 @@ def tune_lessons(shape, *, tuning_batches=3, tuning_replays=5):
     search_winners = {}
     finalists = {}
     for path, base in bases.items():
-        _, original, threads = base
+        _, original = base
         peer = lesson.default_config(shape) if path == "separate" else dense_default
         geometry = [original, peer]
         # Try adjacent depths, wave grouping, and A routes at the incumbent geometry.
@@ -441,13 +453,7 @@ def tune_lessons(shape, *, tuning_batches=3, tuning_replays=5):
             geometry.extend(replace(original, **{field: value}) for value in values)
         if original.compute_threads == 32 and original.wave_groups_m == 1:
             geometry.append(replace(original, wave_groups_n=2))
-        if path == "separate":
-            threads = min(
-                (32, 64, 128, 256, 512),
-                key=lambda size: evaluate((path, original, size)),
-            )
-        best = min(((path, cfg, threads) for cfg in geometry), key=evaluate)
-        _, best_cfg, _ = best
+        _, best_cfg = min(((path, cfg) for cfg in geometry), key=evaluate)
         for field, values in (
             ("k_unroll", (1, 2, 4, 8)),
             ("traversal_group_m", (1, 2, 4)),
@@ -455,14 +461,7 @@ def tune_lessons(shape, *, tuning_batches=3, tuning_replays=5):
             ("right_cache_modifier", (0, 1, 2)),
         ):
             for value in values:
-                evaluate((path, replace(best_cfg, **{field: value}), threads))
-        if path == "separate":
-            best = min(
-                (candidate for candidate in trials if candidate[0] == path),
-                key=evaluate,
-            )
-            for size in (32, 64, 128, 256, 512):
-                evaluate((path, best[1], size))
+                evaluate((path, replace(best_cfg, **{field: value})))
         ranked = sorted(
             (
                 candidate
@@ -499,12 +498,11 @@ def tune_lessons(shape, *, tuning_batches=3, tuning_replays=5):
         if contenders[path] != base:
             contenders[path + "_baseline"] = base
     # Compare the decode implementations at the LUT winner's exact geometry.
-    matched = ("arithmetic", search_winners["lut"][1], None)
+    matched = ("arithmetic", search_winners["lut"][1])
     contenders["arithmetic_at_lut_config"] = matched
     contenders["arithmetic_at_lut_baseline_config"] = (
         "arithmetic",
         bases["lut"][1],
-        None,
     )
     rounds = []
     for seed in VERIFY_SEEDS:

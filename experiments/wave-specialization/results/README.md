@@ -123,20 +123,17 @@ Run from the repository root and choose a fresh output path:
 # Verify the locked M=32 choice against Torch and both prefetch controls.
 pixi run python experiments/wave-specialization/tune.py \
   --verify --shape 32 1024 8192 --timing graph-host \
-  --seeds 2026112001 2026112002 2026112003 \
-  --output /tmp/wave-specialization-graph.json
+  --seeds 2026112001 2026112002 2026112003 > /tmp/wave-specialization-graph.json
 
 # Check ordinary dispatch with the same locked choices.
 pixi run python experiments/wave-specialization/tune.py \
-  --verify --shape 32 1024 8192 --timing direct-host \
-  --output /tmp/wave-specialization-direct.json
+  --verify --shape 32 1024 8192 --timing direct-host > /tmp/wave-specialization-direct.json
 
 # Search the current default protocol, then its local refinement.
 pixi run python experiments/wave-specialization/tune.py \
-  --sweep --shape 32 1024 8192 --output /tmp/wave-coarse.json
+  --sweep --shape 32 1024 8192 > /tmp/wave-coarse.json
 pixi run python experiments/wave-specialization/tune.py \
-  --sweep --shape 32 1024 8192 --refine /tmp/wave-coarse.json \
-  --output /tmp/wave-refine.json
+  --sweep --shape 32 1024 8192 --refine /tmp/wave-coarse.json > /tmp/wave-refine.json
 
 pixi run python experiments/wave-specialization/inspect_kernel.py \
   --shape 32 1024 8192 --output /tmp/wave-inspection

@@ -10,15 +10,18 @@ import inspect
 import json
 import runpy
 import statistics
+import sys
 from dataclasses import asdict, replace
 from itertools import product
 from pathlib import Path
+
+import kernel
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 COURSE = ROOT / "lessons/01-gpu-programming/13-matmul"
 MODULE_PATH = HERE / "kernel.py"
-NATIVE = runpy.run_path(str(MODULE_PATH))
+NATIVE = vars(kernel)
 HARNESS = runpy.run_path(str(ROOT / "experiments/wave-specialization/tune.py"))
 PREFETCH = HARNESS["PREFETCH"]
 WAVE_SPECIALIZED = HARNESS["MODULE"]
@@ -192,7 +195,7 @@ def telemetry():
     }
 
 
-def sweep(shape, configs, output, batches=3, repeats=3):
+def sweep(shape, configs, batches=3, repeats=3):
     configure(shape)
     data, trace = COMMON["inputs"](13), COMMON["inputs"](0, True)
     references = controls(shape)
@@ -235,14 +238,14 @@ def sweep(shape, configs, output, batches=3, repeats=3):
                     round(result["ratio_to_prefetch"], 4),
                     round(result["ratio_to_bulk"], 4),
                     flush=True,
+                    file=sys.stderr,
                 )
             except (RuntimeError, AssertionError) as error:
                 report["rejected"].append(
                     {"config": asdict(config), "error": str(error)}
                 )
-                print("REJECTED", config.name, str(error)[:240], flush=True)
-        report["ranking"].sort(key=lambda row: row["ratio_to_prefetch"])
-        output.write_text(json.dumps(report, indent=2) + "\n")
+                print("REJECTED", config.name, str(error)[:240], flush=True, file=sys.stderr)
+    report["ranking"].sort(key=lambda row: row["ratio_to_prefetch"])
     return report
 
 
@@ -272,6 +275,7 @@ def verify(config, shape, seeds, timing):
                 round(result["ratio_to_prefetch"], 4),
                 round(result["ratio_to_bulk"], 4),
                 flush=True,
+                file=sys.stderr,
             )
     names = [name for name in rows[0]["median_ms"] if name != "candidate"]
     worst = {name: max(row["ratio_to_" + name] for row in rows) for name in names}
@@ -322,7 +326,6 @@ def main():
     )
     parser.add_argument("--batches", type=int, default=3)
     parser.add_argument("--repeats", type=int, default=3)
-    parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.module:
         MODULE_PATH = args.module.resolve()
@@ -331,9 +334,6 @@ def main():
     shape = tuple(args.shape)
     if shape not in NATIVE["SHAPES"]:
         parser.error("Choose a declared skinny shape")
-    if args.output.exists():
-        parser.error("Choose a fresh output path")
-    args.output.parent.mkdir(parents=True, exist_ok=True)
     if args.bulk_config:
         TUNED_BULK = replace(
             Config(**json.loads(args.bulk_config)),
@@ -359,7 +359,7 @@ def main():
             )
         else:
             configs = coarse_configs(shape)
-        result = sweep(shape, configs, args.output, args.batches, args.repeats)
+        result = sweep(shape, configs, args.batches, args.repeats)
     else:
         config = (
             Config(**json.loads(args.config))
@@ -367,8 +367,8 @@ def main():
             else NATIVE["CONFIGS_BY_SHAPE"][shape]
         )
         result = verify(config, shape, args.seeds, args.timing)
-        args.output.write_text(json.dumps(result, indent=2) + "\n")
-    print("SAVED", args.output, result.get("performance_status", {}), flush=True)
+
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

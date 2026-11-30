@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 import flydsl  # noqa: F401 -- initialize FlyDSL LLVM before PyTorch
+import fused_matmul
 import torch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -144,9 +145,7 @@ def worker(args):
     config = config_from_archive(module["Config"], config_values)
     callbacks, output, expected = _callbacks(module, shape, config, data)
     if args.component == "fused":
-        fused_module = runpy.run_path(
-            str(Path(__file__).resolve().with_name("fused_matmul.py"))
-        )
+        fused_module = vars(fused_matmul)
         fused_config = fused_module["Config"].from_dict(config.__dict__)
 
         def callback():

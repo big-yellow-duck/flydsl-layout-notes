@@ -5,28 +5,28 @@ import hashlib
 import inspect
 import json
 import runpy
+import sys
 from dataclasses import asdict, replace
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-COURSE = ROOT / "lessons/01-gpu-programming/13-matmul"
+DEFAULT_MODULE = (
+    ROOT / "lessons/01-gpu-programming/13-matmul/12-operand-paths"
+    / "results/20261107-course-path/solution-source.txt"
+)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--module", type=Path, default=COURSE / "12-operand-paths/solution.py"
+        "--module", type=Path, default=DEFAULT_MODULE
     )
     parser.add_argument("--shape", type=int, nargs=3, required=True)
     parser.add_argument("--configs", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--batches", type=int, default=5)
     parser.add_argument("--repeats", type=int, default=8)
     args = parser.parse_args()
-    if args.output.exists():
-        parser.error("Use a fresh output path")
-    args.output.parent.mkdir(parents=True, exist_ok=True)
     native = runpy.run_path(str(args.module))
     harness = runpy.run_path(str(ROOT / "experiments/wave-specialization/tune.py"))
     common, prefetch, current = (
@@ -119,14 +119,15 @@ def main():
                     },
                     "vs-current",
                     round(result["ratio_to_wave_specialized"], 4),
+                    file=sys.stderr,
                     flush=True,
                 )
             except (RuntimeError, AssertionError) as error:
                 report["rejected"].append(
                     {"config": asdict(config), "error": str(error)}
                 )
-                print("REJECTED", config.name, str(error)[:240], flush=True)
-        args.output.write_text(json.dumps(report, indent=2) + "\n")
+                print("REJECTED", config.name, str(error)[:240], file=sys.stderr, flush=True)
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

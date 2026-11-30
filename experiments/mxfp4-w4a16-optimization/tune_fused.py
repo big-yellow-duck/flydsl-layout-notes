@@ -5,16 +5,17 @@ import json
 import random
 import runpy
 import statistics
+import sys
 from dataclasses import asdict, replace
 from pathlib import Path
 
 import flydsl  # noqa: F401 -- initialize FlyDSL LLVM before PyTorch
+import fused_matmul
 import torch
 
 ROOT = Path(__file__).resolve().parents[2]
 LESSON = ROOT / "lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16"
 RESULTS = LESSON / "results/gfx1152-20261117-register-unpack/tuning.json"
-FUSED = Path(__file__).resolve().with_name("fused_matmul.py")
 
 
 def _measure(callback, *, batches, replays, graph_gemms, seed):
@@ -68,7 +69,7 @@ def _configs(module, shape, base):
 
 def tune_shape(shape, *, batches, replays, graph_gemms):
     lesson = runpy.run_path(str(LESSON / "04-lut-decode/solution.py"))
-    fused = runpy.run_path(str(FUSED))
+    fused = vars(fused_matmul)
     m, n, k = shape
     generator = torch.Generator().manual_seed(13)
     a_cpu = torch.randn((m, k), generator=generator).to(torch.bfloat16)
@@ -113,7 +114,7 @@ def tune_shape(shape, *, batches, replays, graph_gemms):
                 "correctness": "passed",
             }
         )
-        print(shape, config.name, f"{median:.6f} ms", flush=True)
+        print(shape, config.name, f"{median:.6f} ms", flush=True, file=sys.stderr)
     selected = min(measurements, key=lambda row: row["median_ms"])
     return {
         "shape_MNK": shape,
@@ -128,7 +129,6 @@ def tune_shape(shape, *, batches, replays, graph_gemms):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shape", type=int, nargs=3, action="append")
-    parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--batches", type=int, default=3)
     parser.add_argument("--replays", type=int, default=5)
     parser.add_argument("--graph-gemms", type=int, default=4)
@@ -152,8 +152,6 @@ def main():
             for shape in shapes
         ],
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
 
 

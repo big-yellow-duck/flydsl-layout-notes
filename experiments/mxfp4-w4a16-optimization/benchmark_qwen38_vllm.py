@@ -6,6 +6,7 @@ import json
 import os
 import runpy
 import statistics
+import sys
 from dataclasses import asdict, replace
 from functools import partial
 from importlib.metadata import version
@@ -168,6 +169,7 @@ def quark_linear(manifest, projection, packed, scales):
         type(method).__name__,
         type(layer.scheme).__name__,
         type(kernel).__name__,
+        file=sys.stderr,
         flush=True,
     )
     return (
@@ -330,7 +332,7 @@ def flydsl_trials(lesson, measure, shape, tensors, reference, qdq, search, trans
             return
         row = trials[config] = {"config": asdict(config)}
         if len(trials) % 4 == 0:
-            print(f"  {shape}: {len(trials) - 1} candidates screened", flush=True)
+            print(f"  {shape}: {len(trials) - 1} candidates screened", file=sys.stderr, flush=True)
         try:
             lesson["validate_config"](config, shape)
             graph = capture(
@@ -376,7 +378,7 @@ def flydsl_trials(lesson, measure, shape, tensors, reference, qdq, search, trans
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--weights", required=True, type=Path)
-    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--checkpoint", "--out", type=Path, help="Save or resume a partial report")
     parser.add_argument("--rows", nargs="+", type=int, default=TOKEN_ROWS)
     parser.add_argument("--projection", choices=PROJECTIONS, action="append")
     parser.add_argument(
@@ -405,8 +407,8 @@ def main():
         "vllm_revision": os.environ.get("BENCHMARK_VLLM_REVISION"),
         "cases": [],
     }
-    if args.out.exists():
-        previous = json.loads(args.out.read_text())
+    if args.checkpoint and args.checkpoint.exists():
+        previous = json.loads(args.checkpoint.read_text())
         if any(
             previous.get(key) != value
             for key, value in report.items()
@@ -436,7 +438,7 @@ def main():
 
         for m in remaining:
             shape = m, n, k
-            print(f"Starting {projection} {shape}", flush=True)
+            print(f"Starting {projection} {shape}", file=sys.stderr, flush=True)
             trials = []
             if shape in previous_configs:
                 configs = {"tuned": lesson["Config"](**previous_configs[shape])}
@@ -531,11 +533,14 @@ def main():
                     "samples_ms": measurements,
                 }
             )
-            args.out.parent.mkdir(parents=True, exist_ok=True)
-            temporary = args.out.with_suffix(".tmp")
-            temporary.write_text(json.dumps(report, indent=2) + "\n")
-            temporary.replace(args.out)
-            print(projection, shape, selected, len(trials), medians, flush=True)
+            if args.checkpoint:
+                args.checkpoint.parent.mkdir(parents=True, exist_ok=True)
+                temporary = args.checkpoint.with_suffix(".tmp")
+                temporary.write_text(json.dumps(report, indent=2) + "\n")
+                temporary.replace(args.checkpoint)
+            print(projection, shape, selected, len(trials), medians, file=sys.stderr, flush=True)
+
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

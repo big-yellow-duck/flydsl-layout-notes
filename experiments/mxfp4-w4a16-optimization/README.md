@@ -53,10 +53,10 @@ experiment=experiments/mxfp4-w4a16-optimization
 python "$experiment/fetch_qwen38_quark_linears.py" /tmp/qwen38-quark-weights
 BENCHMARK_VLLM_REVISION=5b5b371e3217550c79da02b8dd8bd3f1e3859324 \
   python "$experiment/benchmark_qwen38_vllm.py" --weights /tmp/qwen38-quark-weights \
-  --out /tmp/qwen38-quark-paired.json --search staged
+  --search staged > /tmp/qwen38-quark-paired.json
 ```
 
-Pass `--configs-from` with a completed report to replay its selected schedules.
+Pass `--configs-from` with a completed report to replay its selected schedules. For a long run, pass `--checkpoint` with a separate file to save and resume completed shapes.
 
 ## Findings
 

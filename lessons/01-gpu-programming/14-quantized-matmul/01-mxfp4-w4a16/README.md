@@ -4,8 +4,8 @@ Start with [stage 15's BF16 matmul](../../13-matmul/15-edge-load-widths/README.m
 
 | Sub-lesson | What to trace |
 | --- | --- |
-| [01 · Read an MXFP4 weight](01-mxfp4-format/README.md) | Build intuition for low precision. Find the levels four bits can represent, see how a shared scale changes their range, and pack two codes per byte. |
-| [02 · Decode one weight per thread](02-scalar-dequant/README.md) | Write a simple GPU decoder, then pass its dense BF16 output to the matmul. |
+| [01 · Read an MXFP4 weight](01-mxfp4-format/README.md) | Build intuition for low precision. Pack and decode E2M1 weights, then compare arithmetic and a [register LUT](01-mxfp4-format/03-register-lut/README.md) on checkpoint-style rows. |
+| [02 · Run unfused dequantization](02-scalar-dequant/README.md) | Decode checkpoint-style weights into a dense BF16 buffer, then pass it to a separate linear operation. |
 | [03 · Fuse decode into staging](03-fused-staging/README.md) | Decode and scale weights in the mixed-width pipeline, then publish the BF16 B tile to LDS for WMMA. |
 | [04 · Decode with a register lookup](04-lut-decode/README.md) | Replace per-weight magnitude arithmetic with two byte lookups per eight weights. Compare the three implementations on the GPU. |
 

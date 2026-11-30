@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 QUANTIZED = HERE.parents[1] / "14-quantized-matmul"
 KERNELS = {
     "bf16": HERE / "solution.py",
-    "mxfp4-scalar": QUANTIZED / "01-mxfp4-w4a16/02-scalar-dequant/solution.py",
+    "mxfp4-scalar": QUANTIZED / "01-mxfp4-w4a16/benchmark_flat_decode.py",
     "mxfp4-arithmetic": QUANTIZED / "01-mxfp4-w4a16/03-fused-staging/solution.py",
     "mxfp4-lut": QUANTIZED / "01-mxfp4-w4a16/04-lut-decode/solution.py",
     "mxfp8": QUANTIZED / "02-mxfp8-blockscale/solution.py",

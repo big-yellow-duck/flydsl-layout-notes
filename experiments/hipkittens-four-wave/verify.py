@@ -4,11 +4,12 @@ import argparse
 import hashlib
 import inspect
 import json
-import runpy
 import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+
+import kernel
 
 HERE = Path(__file__).resolve().parent
 
@@ -25,7 +26,7 @@ def main():
         parser.error("Use a fresh output directory")
     args.output.mkdir(parents=True)
     selected = json.loads((args.confirmation / "selection.json").read_text())
-    native = runpy.run_path(str(HERE / "kernel.py"))
+    native = vars(kernel)
     factory_hash = hashlib.sha256(
         inspect.getsource(native["build"].__wrapped__).encode()
     ).hexdigest()
@@ -43,15 +44,22 @@ def main():
             (HERE / name).read_text()
         )
 
-    def execute(label, command):
+    def execute(label, command, report=None):
         print("START", label, flush=True)
         with (args.output / (label + ".log")).open("w") as log:
             result = subprocess.run(
-                command, stdout=log, stderr=subprocess.STDOUT, check=False
+                command,
+                stdout=subprocess.PIPE if report else log,
+                stderr=log if report else subprocess.STDOUT,
+                check=False,
+                text=True,
             )
         print("DONE", label, result.returncode, flush=True)
         if result.returncode:
             raise RuntimeError(f"{label} failed; see its log")
+        if report:
+            json.loads(result.stdout)
+            report.write_text(result.stdout)
 
     for key, choice in selected["shapes"].items():
         shape = tuple(map(int, key.split("x")))
@@ -73,9 +81,8 @@ def main():
                     timing,
                     "--seeds",
                     *map(str, args.seeds),
-                    "--output",
-                    str(args.output / f"{key}-{timing}.json"),
                 ],
+                report=args.output / f"{key}-{timing}.json",
             )
         execute(
             "inspect-" + key,

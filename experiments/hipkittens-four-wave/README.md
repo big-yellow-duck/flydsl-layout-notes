@@ -80,15 +80,13 @@ Run from the repository root, choosing fresh output paths:
 ```bash
 pixi run python experiments/hipkittens-four-wave/kernel.py --check-only
 pixi run python experiments/hipkittens-four-wave/benchmark.py \
-  --sweep --shape 32 1024 8192 --output /tmp/hk-four-wave-coarse.json
+  --sweep --shape 32 1024 8192 > /tmp/hk-four-wave-coarse.json
 pixi run python experiments/hipkittens-four-wave/benchmark.py \
-  --sweep --shape 32 1024 8192 --refine /tmp/hk-four-wave-coarse.json \
-  --output /tmp/hk-four-wave-refine.json
+  --sweep --shape 32 1024 8192 --refine /tmp/hk-four-wave-coarse.json > /tmp/hk-four-wave-refine.json
 pixi run python experiments/hipkittens-four-wave/benchmark.py \
-  --verify --shape 32 1024 8192 --output /tmp/hk-four-wave-graph.json
+  --verify --shape 32 1024 8192 > /tmp/hk-four-wave-graph.json
 pixi run python experiments/hipkittens-four-wave/benchmark.py \
-  --verify --shape 32 1024 8192 --timing direct-host \
-  --output /tmp/hk-four-wave-direct.json
+  --verify --shape 32 1024 8192 --timing direct-host > /tmp/hk-four-wave-direct.json
 ```
 
 `--configs` takes an explicit JSON list, including the retained `front-configs-*.json` lists. `--config` and `--bulk-config` take explicit locked JSON objects. Without overrides, verification uses the locked configurations in this directory. [verify.py](verify.py) reproduces all held-out comparisons, native inspections, nine-case checks, and the ordinary CLI:

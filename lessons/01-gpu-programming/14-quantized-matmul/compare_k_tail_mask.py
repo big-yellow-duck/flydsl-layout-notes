@@ -9,6 +9,7 @@ import subprocess
 from dataclasses import asdict
 from functools import partial
 from importlib.metadata import version
+from inspect import signature
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -42,11 +43,27 @@ def load_stages(format_name, revision, work_dir):
     stage_paths = STAGES if format_name == "nvfp4" else STAGES[:-1]
     for stage in stage_paths:
         source = HERE / FORMATS[format_name] / stage / "solution.py"
+        before_path = source
+        if format_name == "mxfp4" and stage == STAGES[0]:
+            source = source.parent.parent / "benchmark_flat_decode.py"
+            # Revisions before the teaching split keep the control in the lesson.
+            if subprocess.check_output(
+                [
+                    "git",
+                    "ls-tree",
+                    "--name-only",
+                    revision,
+                    "--",
+                    str(source.relative_to(ROOT)),
+                ],
+                cwd=ROOT,
+            ):
+                before_path = source
         previous = work_dir / source.relative_to(HERE)
-        previous.parent.mkdir(parents=True)
+        previous.parent.mkdir(parents=True, exist_ok=True)
         previous.write_bytes(
             subprocess.check_output(
-                ["git", "show", f"{revision}:{source.relative_to(ROOT)}"], cwd=ROOT
+                ["git", "show", f"{revision}:{before_path.relative_to(ROOT)}"], cwd=ROOT
             )
         )
         stages[stage] = {
@@ -105,15 +122,21 @@ def capture_round(format_name, stage, modules, dense_matmul, data, shape, seed):
             .get((k, n), modules["after"]["BLOCK_THREADS"])
         )
 
-        def launch(decode):
-            decode(packed, scales, *tensor_scale, k, out=decoded, block_threads=threads)
+        def launch(decode, decode_options):
+            decode(packed, scales, *tensor_scale, k, out=decoded, **decode_options)
             dense_matmul["matmul_bf16"](a, decoded, config=config, out=output)
 
         settings = {"decode_threads": threads, "matmul": asdict(config)}
-        callbacks = {
-            name: partial(launch, module[f"dequantize_{format_name}"])
-            for name, module in modules.items()
-        }
+        callbacks = {}
+        for name, module in modules.items():
+            decode = module[f"dequantize_{format_name}"]
+            # Older revisions expose a block size, so match it to the current launch.
+            decode_options = (
+                {"block_threads": threads}
+                if "block_threads" in signature(decode).parameters
+                else {}
+            )
+            callbacks[name] = partial(launch, decode, decode_options)
     else:
         settings = asdict(modules["after"]["default_config"](shape))
         callbacks = {

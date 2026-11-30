@@ -8,15 +8,14 @@ import json
 import random
 import runpy
 import statistics
+import sys
 import time
 from dataclasses import asdict, replace
 from itertools import product
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-HELPER_PATH = (
-    HERE.parents[1] / "lessons/01-gpu-programming/13-matmul/09-split-k/tune.py"
-)
+HELPER_PATH = HERE.parent / "skinny_benchmark.py"
 BASELINE_PATH = HERE.parent / "wave-local-prefetch/solution.py"
 MODULE_PATH = HERE / "solution.py"
 MODULE = runpy.run_path(str(MODULE_PATH))
@@ -31,12 +30,8 @@ def check_workspace(launch):
     module["check_workspace"](launch)
 
 
-CONTEXT.update(
-    HERE=HERE,
-    MODULE={**MODULE, "check_workspace": check_workspace},
-    Config=MODULE["Config"],
-    BUILD=MODULE["build"],
-    SHAPE=(16, 4096, 8192),
+COMMON["configure"](
+    HERE, {**MODULE, "check_workspace": check_workspace}, MODULE["build"], (16, 4096, 8192)
 )
 
 
@@ -220,7 +215,7 @@ def refine_configs(shape, rows):
     return sorted(configs, key=lambda config: config.name)
 
 
-def sweep(shape, configs, output, batches=3, repeats=3):
+def sweep(shape, configs, batches=3, repeats=3):
     while (HERE / ".pause-search").exists():
         time.sleep(0.2)
     data, trace = COMMON["inputs"](13), COMMON["inputs"](0, True)
@@ -242,11 +237,6 @@ def sweep(shape, configs, output, batches=3, repeats=3):
         "selection": "lowest paired ratio to the locked stage-10 prefetch baseline on seed 13",
     }
 
-    # Checkpoint every candidate so long native searches retain completed measurements.
-    def save():
-        report["ranking"].sort(key=lambda row: row["ratio_to_prefetch"])
-        output.write_text(json.dumps(report, indent=2) + "\n")
-
     for index, config in enumerate(configs):
         while (HERE / ".pause-search").exists():
             time.sleep(0.2)
@@ -254,7 +244,6 @@ def sweep(shape, configs, output, batches=3, repeats=3):
             MODULE["validate_config"](config, shape)
         except ValueError as error:
             report["pruned"].append({"config": asdict(config), "error": str(error)})
-            save()
             continue
         try:
             launch = MODULE["launch_for"](config, shape)
@@ -274,11 +263,12 @@ def sweep(shape, configs, output, batches=3, repeats=3):
                 round(measured["ratio_to_prefetch"], 4),
                 round(measured["ratio_to_torch"], 4),
                 flush=True,
+                file=sys.stderr,
             )
         except (RuntimeError, AssertionError) as error:
             report["rejected"].append({"config": asdict(config), "error": str(error)})
-            print("REJECTED", config.name, str(error)[:300], flush=True)
-        save()
+            print("REJECTED", config.name, str(error)[:300], flush=True, file=sys.stderr)
+    report["ranking"].sort(key=lambda row: row["ratio_to_prefetch"])
     return report
 
 
@@ -311,6 +301,7 @@ def verify(config, shape, seeds, timing):
                 round(row["ratio_to_prefetch"], 4),
                 round(row["ratio_to_torch"], 4),
                 flush=True,
+                file=sys.stderr,
             )
     reference_names = [name for name in launches if name != "specialized"]
     worst = {
@@ -373,7 +364,6 @@ def main():
     )
     parser.add_argument("--batches", type=int, default=3)
     parser.add_argument("--repeats", type=int, default=3)
-    parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.module:
         MODULE_PATH = args.module.resolve()
@@ -386,8 +376,6 @@ def main():
     shape = tuple(args.shape)
     if shape not in MODULE["SHAPES"]:
         parser.error("Choose a supported skinny shape")
-    if args.output.exists():
-        parser.error("Use a fresh output path")
     CONTEXT["SHAPE"] = shape
     if args.prefetch_config:
         TUNED_PREFETCH = PREFETCH["Config"](**json.loads(args.prefetch_config))
@@ -398,7 +386,6 @@ def main():
         TUNED_PREFETCH = PREFETCH["Config"](
             **selected["prefetch_control"][key]["config"]
         )
-    args.output.parent.mkdir(parents=True, exist_ok=True)
     if args.sweep:
         if args.configs:
             configs = [
@@ -416,7 +403,7 @@ def main():
             ]
         else:
             configs = coarse_configs(shape)
-        report = sweep(shape, configs, args.output, args.batches, args.repeats)
+        report = sweep(shape, configs, args.batches, args.repeats)
     else:
         config = (
             MODULE["Config"](**json.loads(args.config))
@@ -425,8 +412,8 @@ def main():
         )
         MODULE["validate_config"](config, shape)
         report = verify(config, shape, args.seeds, args.timing)
-        args.output.write_text(json.dumps(report, indent=2) + "\n")
-    print("SAVED", args.output, "VALID", len(report.get("ranking", [])), flush=True)
+
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":
