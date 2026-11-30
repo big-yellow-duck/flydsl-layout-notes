@@ -91,9 +91,9 @@ From the repository root, use a fresh output path:
 
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/13-edge-safety/solution.py
-pixi run python lessons/01-gpu-programming/13-matmul/13-edge-safety/tune.py --shape 7 1032 8200 --seeds 404 505 606 --output /tmp/edge-7-graph.json
-pixi run python lessons/01-gpu-programming/13-matmul/13-edge-safety/tune.py --shape 17 1032 8200 --timing direct-host --seeds 404 505 606 --output /tmp/edge-17-direct.json
-pixi run python lessons/01-gpu-programming/13-matmul/13-edge-safety/tune.py --shape 31 1025 8193 --sweep --output /tmp/edge-odd-search.json
+pixi run python lessons/01-gpu-programming/13-matmul/13-edge-safety/tune.py --shape 7 1032 8200 --seeds 404 505 606 > /tmp/edge-7-graph.json
+pixi run python lessons/01-gpu-programming/13-matmul/13-edge-safety/tune.py --shape 17 1032 8200 --timing direct-host --seeds 404 505 606 > /tmp/edge-17-direct.json
+pixi run python lessons/01-gpu-programming/13-matmul/13-edge-safety/tune.py --shape 31 1025 8193 --sweep > /tmp/edge-odd-search.json
 ```
 
 Use `--sweep` to repeat training; default runs verify the lesson's selected configuration. An explicit `--config` JSON object can reproduce the original geometry-training configurations; use the frozen study driver for the later width/predicate variants. Subsequent timing variation does not change correctness.

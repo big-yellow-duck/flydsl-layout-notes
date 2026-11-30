@@ -1,15 +1,11 @@
 """Decode MXFP4 from the logical coordinate each lane owns."""
 
 import math
-import runpy
-from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
 from flydsl._mlir.dialects import llvm
-
-_check_decode = runpy.run_path(str(Path(__file__).with_name("solution.py")))["solve"]
 
 BLOCK_THREADS = 32
 
@@ -24,6 +20,8 @@ def _dequantize_layout(
 ):
     # One block owns 32 weights from one output channel. The tile modes
     # are (nibble within byte, byte within block).
+    b_packed_global_view = fx.make_view(fx.get_iter(b_packed), fx.make_layout((k,n), (k,1)))
+    b_scales_global_view = fx.make_view(fx.get_iter(b_scales), fx.make_layout())
     block = fx.block_idx.x
     channel = fx.block_idx.y
     lane = fx.thread_idx.x
@@ -109,8 +107,9 @@ def _launch_dequantize_layout(
     k: fx.Constexpr,
     stream: fx.Stream,
 ):
+    # launch a 1d grid then arange using layouts
     _dequantize_layout(b_packed, b_scales, out, n, k).launch(
-        grid=(fx.ceildiv(k, BLOCK_THREADS), n, 1),
+        grid=(fx.ceildiv(n * k, BLOCK_THREADS), 1, 1),
         block=(BLOCK_THREADS, 1, 1),
         stream=stream,
     )
@@ -132,7 +131,10 @@ def dequantize_layout(b_packed, b_scales, k):
     if b_packed.ndim != 2 or b_packed.shape[0] == 0:
         raise ValueError("b_packed must be 2D with at least one output channel")
     n = b_packed.shape[0]
-    if b_packed.shape != (n, math.ceil(k / 2)) or b_scales.shape != (n, math.ceil(k / 32)):
+    if b_packed.shape != (n, math.ceil(k / 2)) or b_scales.shape != (
+        n,
+        math.ceil(k / 32),
+    ):
         raise ValueError("Packed weights and scales must match the logical shape")
 
     with torch.cuda.device(b_packed.device):
@@ -144,7 +146,20 @@ def dequantize_layout(b_packed, b_scales, k):
 
 
 def solve():
-    return _check_decode(dequantize_layout)
+    """Check two output channels with distinct codes and scales at the K tail."""
+    b_packed = torch.tensor(
+        [[0x32] * 17, [0x54] * 17], dtype=torch.uint8, device="cuda"
+    )
+    b_scales = torch.tensor(
+        [[126, 128], [127, 125]], dtype=torch.uint8, device="cuda"
+    )
+    actual = dequantize_layout(b_packed, b_scales, k=33)
+    expected = torch.tensor(
+        [[0.5, 0.75] * 16 + [2.0], [2.0, 3.0] * 16 + [0.5]],
+        dtype=torch.bfloat16,
+    )
+    torch.testing.assert_close(actual.cpu(), expected, rtol=0, atol=0)
+    return "Decoded shape (2, 33). The final column is [2.0, 0.5]."
 
 
 if __name__ == "__main__":

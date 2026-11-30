@@ -5,6 +5,7 @@ import hashlib
 import inspect
 import json
 import runpy
+import sys
 from importlib.metadata import version
 from pathlib import Path
 
@@ -74,7 +75,6 @@ def main():
     parser.add_argument(
         "--small-n", action="store_true", help="Include the Stage 16 small-N shapes"
     )
-    parser.add_argument("--output", type=Path)
     parser.add_argument(
         "--independent",
         action="store_true",
@@ -112,7 +112,7 @@ def main():
     for shape in shapes:
         primary = None
         for name, lesson in stages.items():
-            print("Tuning", name, shape, flush=True)
+            print("Tuning", name, shape, file=sys.stderr, flush=True)
             seeds = ()
             if not args.independent:
                 if primary is not None:
@@ -136,13 +136,10 @@ def main():
                 shape,
                 row["selected_config_name"],
                 row["verified_median_ms"],
+                file=sys.stderr,
                 flush=True,
             )
-            if args.output:
-                args.output.parent.mkdir(parents=True, exist_ok=True)
-                temporary = args.output.with_suffix(".tmp")
-                temporary.write_text(json.dumps(report, indent=2) + "\n")
-                temporary.replace(args.output)
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

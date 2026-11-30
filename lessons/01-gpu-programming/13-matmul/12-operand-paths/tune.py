@@ -8,6 +8,7 @@ import json
 import random
 import runpy
 import statistics
+import sys
 from dataclasses import asdict
 from functools import partial
 from pathlib import Path
@@ -199,7 +200,14 @@ def verify(config, shape, seeds, timing):
             result["rounds"].append(
                 {"seed": seed, "repetition": repetition, **measured}
             )
-            print("VERIFY", seed, repetition, measured["median_ms"], flush=True)
+            print(
+                "VERIFY",
+                seed,
+                repetition,
+                measured["median_ms"],
+                file=sys.stderr,
+                flush=True,
+            )
     result["median_ms"] = {
         name: statistics.median(row["median_ms"][name] for row in result["rounds"])
         for name in launches
@@ -237,10 +245,7 @@ def main():
         "--seeds", type=int, nargs="+", default=(2026112801, 2026112802, 2026112803)
     )
     parser.add_argument("--verify", action="store_true")
-    parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    if args.output.exists():
-        parser.error("Use a fresh output path")
     shape = tuple(args.shape)
     config = (
         MODULE["Config"](**json.loads(args.config))
@@ -253,8 +258,7 @@ def main():
         if args.verify
         else compare(config, shape, args.timing)
     )
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps(report, indent=2), flush=True)
 
 
 if __name__ == "__main__":

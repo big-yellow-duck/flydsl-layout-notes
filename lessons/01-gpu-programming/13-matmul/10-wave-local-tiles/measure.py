@@ -167,16 +167,11 @@ def main(module, here, stage):
         "--timing", choices=("graph-host", "direct-host"), default="graph-host"
     )
     parser.add_argument("--seed", type=int, default=13)
-    parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    if args.output.exists():
-        parser.error("Use a fresh output path")
     shape = tuple(args.shape)
     config = module["CONFIGS_BY_SHAPE"][shape]
     report = compare(module, config, shape, stage, args.timing, seed=args.seed)
     report["source_sha256"] = hashlib.sha256(
         (here / "solution.py").read_bytes()
     ).hexdigest()
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps(report["median_ms"]))
+    print(json.dumps(report, indent=2), flush=True)

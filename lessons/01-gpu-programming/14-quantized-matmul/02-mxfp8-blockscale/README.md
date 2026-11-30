@@ -36,9 +36,9 @@ Fill two expressions in [practice.py](practice.py).
 The first four outputs are **`[-1.1796875, 4.53125, 9.625, 5.09375]`** and `C[16,76]` rounds to `2.40625`. The checker decodes the byte tensors on the CPU with PyTorch's E4M3FN type and verifies every output and the split-K sentinels. `--edge-checks` adds all seven suffix widths, short rows, poisoned padding, and NaN cases. [Worked solution](solution.py)
 
 ```bash
-pixi run python lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/practice.py --check-only
-pixi run python lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/solution.py --check-only --edge-checks
-pixi run python lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/tune.py --output /tmp/mxfp8-tuning.json
+pixi run python lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/practice.py
+pixi run python lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/solution.py --edge-checks
+pixi run python lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/tune.py > /tmp/mxfp8-tuning.json
 ```
 
 ## Compare GPU time

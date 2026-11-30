@@ -117,15 +117,15 @@ Fill two expressions in [practice.py](practice.py):
 The scalar ID, offset calculation, coordinate extraction, views, copies, compute, and checker are supplied. Compare with the [worked solution](solution.py).
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/07c-grouped-traversal/practice.py --check-only
-pixi run python lessons/01-gpu-programming/13-matmul/07c-grouped-traversal/solution.py --check-only
+pixi run python lessons/01-gpu-programming/13-matmul/07c-grouped-traversal/practice.py
+pixi run python lessons/01-gpu-programming/13-matmul/07c-grouped-traversal/solution.py
 ```
 
 The unfinished starter reports `Practice not finished:`. A completed exercise reports `first_four: [3,-6,-1,-3]` and `pid_0_1_2_31_32_255: [[0,0],[1,0],[0,1],[1,15],[2,0],[15,15]]`.
 
 The checker specializes the **same kernel** with `mapping_only=True` to record every block's tile coordinate without matrix accesses. An independent ordered enumeration checks 16×16, 4×3, and 1×1 tile grids and uniqueness. Ordinary matmul launches specialize the flag to false, with no mapping-record stores.
 
-The full 1024³ product is checked with trace and seeded random inputs against CPU FP32 arithmetic on the actual BF16 inputs, rounded to BF16. Trace tolerances are `rtol=0, atol=0.001`; random tolerances are `rtol=0.016, atol=0.03125`. NaN initialization catches missing stores; sixteen sentinels catch stray writes. One-, two-, and three-K-stage checks produce 64, 192, and 448 exactly. Omit `--check-only` to time against GPU PyTorch with the common harness.
+The full 1024³ product is checked with trace and seeded random inputs against CPU FP32 arithmetic on the actual BF16 inputs, rounded to BF16. Trace tolerances are `rtol=0, atol=0.001`; random tolerances are `rtol=0.016, atol=0.03125`. NaN initialization catches missing stores; sixteen sentinels catch stray writes. One-, two-, and three-K-stage checks produce 64, 192, and 448 exactly. Run `pixi run matmul-bench --stage 07c-grouped-traversal` to compare the solution with GPU PyTorch.
 
 **Check yourself:** Is `output_tile_offset=16` an offset of sixteen BF16 values?
 

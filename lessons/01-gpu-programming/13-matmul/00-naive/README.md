@@ -230,13 +230,13 @@ The [next lesson](../01-coalesced-access/README.md) keeps this native tiling and
 
 ## Compare this kernel with GPU PyTorch
 
-Running this lesson's solution, or a completed practice, prints a timing table after the correctness checkpoint. The two rows compare **this file's kernel** with **GPU `torch.matmul`**, reporting milliseconds and effective TFLOP/s. A completed practice benchmarks your implementation, not the worked solution. Both implementations use the same 1024×1024 BF16 GPU inputs and preallocated BF16 GPU output; CPU reference arithmetic and allocations stay outside timing.
+The lesson files print a correctness checkpoint. The benchmark compares the selected kernel with GPU `torch.matmul` and reports milliseconds and effective TFLOP/s. Add `--practice` to the benchmark command to time your completed exercise. Both implementations use the same 1024×1024 BF16 GPU inputs and preallocated BF16 GPU output. CPU reference arithmetic and allocations stay outside timing.
 
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/00-naive/solution.py
-# Select the timing method explicitly or skip performance measurement:
-pixi run python lessons/01-gpu-programming/13-matmul/00-naive/solution.py --timing host
-pixi run python lessons/01-gpu-programming/13-matmul/00-naive/practice.py --check-only
+# Run the timing comparison separately:
+pixi run matmul-bench --stage 00-naive --timing host
+pixi run python lessons/01-gpu-programming/13-matmul/00-naive/practice.py
 ```
 
 The default `--timing auto` tries GPU events first. If either row has an unavailable event duration, **both rows** are retimed with synchronized host batches, and the fallback is printed. Host timing still runs GPU computation but includes dispatch and synchronization overhead. `--timing gpu-event` disables fallback and reports unavailable values if events return zero. Each implementation gets three warm-ups and five batches of 20 launches; `--repeats` changes launches per batch. TFLOP/s is `2 * 1024**3 / (milliseconds * 1e9)`. Higher throughput means less time for this fixed operation count; it does not imply a universal speedup.

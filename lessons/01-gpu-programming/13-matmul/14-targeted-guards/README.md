@@ -45,9 +45,9 @@ Fill the two expressions in [practice.py](practice.py).
 The tiny trace is **`[-4,-7,4,1]`**, the first four C values in row 0. The checker compares full outputs to CPU FP32 arithmetic rounded to BF16. It covers both A paths, all four buffer vector widths, split-K values 1/2/4, grouped tiles, input and output guards, and workspace reuse. Four extra cases place NaN and Inf in neighboring A rows to verify that the K tail keeps them out of earlier results.
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/14-targeted-guards/practice.py --check-only
+pixi run python lessons/01-gpu-programming/13-matmul/14-targeted-guards/practice.py
 pixi run python lessons/01-gpu-programming/13-matmul/14-targeted-guards/solution.py
-pixi run python lessons/01-gpu-programming/13-matmul/14-targeted-guards/tune.py --output /tmp/targeted-guards.json
+pixi run python lessons/01-gpu-programming/13-matmul/14-targeted-guards/tune.py > /tmp/targeted-guards.json
 ```
 
 ## Measure against lesson 13 and Torch
@@ -94,8 +94,8 @@ Every selection uses split-K 1, K unroll 2, and one wave group per block. The ta
 Stage 14 beats Torch on all five shapes in graph replay, with median time reductions of 6.7–31.0%. The smallest margin is the scalar-copy `1025³` case. Ordinary Python calls consistently favor stage 14 only at `2048³`. [Fresh verification runs and source fingerprints](results/square-verification.json)
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/14-targeted-guards/tune.py --suite square --sweep --timing both --output /tmp/targeted-square-search.json
-pixi run python lessons/01-gpu-programming/13-matmul/14-targeted-guards/tune.py --suite square --timing both --seeds 2727 2828 2929 --output /tmp/targeted-square-verify.json
+pixi run python lessons/01-gpu-programming/13-matmul/14-targeted-guards/tune.py --suite square --sweep --timing both > /tmp/targeted-square-search.json
+pixi run python lessons/01-gpu-programming/13-matmul/14-targeted-guards/tune.py --suite square --timing both --seeds 2727 2828 2929 > /tmp/targeted-square-verify.json
 pixi run python lessons/01-gpu-programming/13-matmul/14-targeted-guards/solution.py --shape 1024 1024 1024
 ```
 

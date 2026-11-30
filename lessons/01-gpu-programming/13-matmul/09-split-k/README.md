@@ -123,7 +123,7 @@ The completed [practice](practice.py) also supports `--counter-scope cta`; its d
 For the 16×64 tile with 64 threads and four splits, this reduces counters per output tile from 64 to 1 and atomic increments from 256 to 4. Partial layout and FP32 traffic stay fixed at 16 KiB of writes plus 16 KiB of reads per output tile. The fragment size is inferred from `c_accum.shape` in both modes.
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/practice.py --counter-scope cta --check-only
+pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/practice.py --counter-scope cta
 pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/benchmark_counters.py --output /tmp/split-k-counters.json
 ```
 
@@ -167,16 +167,16 @@ Reproduce selection and verification with fresh output paths:
 
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/tune.py \
-  --sweep --shape 16 1024 8192 --output /tmp/skinny-training.json
+  --sweep --shape 16 1024 8192 > /tmp/skinny-training.json
 pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/tune.py \
   --verify --shape 16 1024 8192 --config 16,64,64,1,2,4 \
-  --seeds 2026110901 2026110902 2026110903 --output /tmp/skinny-heldout.json
+  --seeds 2026110901 2026110902 2026110903 > /tmp/skinny-heldout.json
 pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/tune.py \
   --verify --shape 32 1024 8192 --config 32,64,64,1,2,4 \
-  --seeds 2026110901 2026110902 2026110903 --output /tmp/skinny32-heldout.json
+  --seeds 2026110901 2026110902 2026110903 > /tmp/skinny32-heldout.json
 pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/tune.py \
   --verify --shape 16 4096 8192 --config 16,32,16,1,1,1 \
-  --seeds 2026110901 2026110902 2026110903 --output /tmp/skinny-wide-heldout.json
+  --seeds 2026110901 2026110902 2026110903 > /tmp/skinny-wide-heldout.json
 pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/inspect_kernel.py \
   --output /tmp/skinny-instructions
 ```
@@ -204,13 +204,13 @@ For the default trace input, the first four outputs are `[7,4,1,-2]`. This is th
 From the repository root:
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/practice.py --check-only
+pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/practice.py
 pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/solution.py
-pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/solution.py --split-k 2 --check-only
+pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/solution.py --split-k 2
 pixi run gpu-check
 ```
 
-An unfinished starter reports `Practice not finished:`. A complete program reports `Exercise passed:`; the solution and completed practice also compare their own kernel with GPU PyTorch unless `--check-only` is passed. The course checker exercises all three split counts on all three shapes.
+An unfinished starter reports `Practice not finished:`. A complete program reports `Exercise passed:`. Use `tune.py` for the comparison with GPU PyTorch. The course checker exercises all three split counts on all three shapes.
 
 ## Revision question
 

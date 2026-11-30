@@ -1,9 +1,9 @@
 """Search on training inputs, then verify a locked configuration on held-out inputs.
 
 Run: pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/tune.py \
-    --sweep --timing direct-host --output /tmp/flydsl-split-k-search.json
+    --sweep --timing direct-host > /tmp/flydsl-split-k-search.json
 Run: pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/tune.py \
-    --verify --timing direct-host --output /tmp/flydsl-split-k-verification.json
+    --verify --timing direct-host > /tmp/flydsl-split-k-verification.json
 """
 
 import argparse
@@ -15,6 +15,7 @@ import platform
 import runpy
 import socket
 import statistics
+import sys
 import time
 from collections import Counter
 from dataclasses import asdict
@@ -354,6 +355,7 @@ def sweep(timing, exhaustive=False):
         "valid of",
         space["raw_candidate_count"],
         "combinations",
+        file=sys.stderr,
         flush=True,
     )
     rows, rejected = [], []
@@ -368,10 +370,16 @@ def sweep(timing, exhaustive=False):
             check_launch_workspace(launch, training_data)
             row = {"config": asdict(config), "name": config.name, **result}
             rows.append(row)
-            print("TRAIN", config.name, round(result["paired_ratio"], 4), flush=True)
+            print(
+                "TRAIN",
+                config.name,
+                round(result["paired_ratio"], 4),
+                file=sys.stderr,
+                flush=True,
+            )
         except (RuntimeError, AssertionError) as error:
             rejected.append({"config": asdict(config), "error": str(error)})
-            print("REJECTED", config.name, str(error), flush=True)
+            print("REJECTED", config.name, str(error), file=sys.stderr, flush=True)
     rows.sort(key=lambda row: row["paired_ratio"])
     return {
         "kind": "training_search",
@@ -387,7 +395,7 @@ def sweep(timing, exhaustive=False):
 
 
 def verify(config, seeds, timing):
-    print("LOCKED", config.name, flush=True)
+    print("LOCKED", config.name, file=sys.stderr, flush=True)
     correctness = MODULE["solve"](config, SHAPE)
     launch = partial(MODULE["matmul_bf16"], config=config)
     rounds = []
@@ -412,7 +420,12 @@ def verify(config, seeds, timing):
             check_launch_workspace(launch, data)
             rounds.append(row)
             print(
-                "HELDOUT", seed, repetition, round(row["paired_ratio"], 4), flush=True
+                "HELDOUT",
+                seed,
+                repetition,
+                round(row["paired_ratio"], 4),
+                file=sys.stderr,
+                flush=True,
             )
     worst = max(row["paired_ratio"] for row in rounds)
     return {
@@ -469,7 +482,6 @@ def main():
     parser.add_argument(
         "--seeds", type=int, nargs="+", default=(2026110701, 2026110702, 2026110703)
     )
-    parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--exhaustive",
         action="store_true",
@@ -478,8 +490,6 @@ def main():
     args = parser.parse_args()
     if args.exhaustive and not args.sweep:
         parser.error("--exhaustive requires --sweep")
-    if args.output.exists():
-        parser.error("Use a fresh output path to preserve previous measurements")
     SHAPE = tuple(args.shape)
     if SHAPE not in MODULE["SHAPES"]:
         parser.error("Choose a supported skinny shape")
@@ -497,11 +507,9 @@ def main():
         if args.sweep
         else verify(config, args.seeds, args.timing)
     )
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2) + "\n")
-    print("SAVED", args.output, flush=True)
     if args.verify:
-        print("STATUS", report["performance_status"], flush=True)
+        print("STATUS", report["performance_status"], file=sys.stderr, flush=True)
+    print(json.dumps(report, indent=2), flush=True)
 
 
 if __name__ == "__main__":

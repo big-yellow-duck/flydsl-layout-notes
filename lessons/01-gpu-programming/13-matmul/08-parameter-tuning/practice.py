@@ -1,11 +1,8 @@
 """Tune native BF16 WMMA block tiles without changing global input layouts."""
 
 import argparse
-import json
-import runpy
 from dataclasses import dataclass
-from functools import lru_cache, partial
-from pathlib import Path
+from functools import lru_cache
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -547,36 +544,15 @@ def main():
         default=(1024, 1024, 1024),
         metavar=("M", "N", "K"),
     )
-    parser.add_argument("--check-only", action="store_true")
-    parser.add_argument(
-        "--timing", choices=("auto", "host", "gpu-event"), default="auto"
-    )
-    parser.add_argument("--repeats", type=int, default=20)
+    parser.add_argument("--check-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     shape = tuple(args.shape)
     if shape not in CONFIGS_BY_SHAPE:
         parser.error(
             "No locked config for this shape; use tune.py --shape M N K --sweep first"
         )
-    if args.repeats < 1:
-        parser.error("repeats must be positive")
     try:
         print("Exercise passed:", solve(shape=shape), flush=True)
-        if args.check_only:
-            return
-        benchmark = runpy.run_path(
-            str(Path(__file__).resolve().parents[4] / "examples/matmul_benchmark.py")
-        )
-        config = CONFIGS_BY_SHAPE[shape]
-        metadata, rows = benchmark["comparison"](
-            {config.name: partial(matmul_bf16, config=config)},
-            args.timing,
-            args.repeats,
-            shape=shape,
-        )
-        print(json.dumps(metadata))
-        for row in rows:
-            print(json.dumps(row))
     except NotImplementedError as error:
         raise SystemExit(f"Practice not finished: {error}") from None
 

@@ -1,7 +1,6 @@
 """BF16 matmul: 03-shared-memory. See README.md for the exercise."""
 
-import runpy
-from pathlib import Path
+import argparse
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -220,12 +219,11 @@ def solve():
 
 
 if __name__ == "__main__":
-    benchmark = runpy.run_path(
-        str(Path(__file__).resolve().parents[4] / "examples/matmul_benchmark.py")
-    )
-    benchmark["lesson_main"](
-        matmul_bf16,
-        solve,
-        Path(__file__).parent.name,
-        check_only=globals().get("_COURSE_CHECK_ONLY", False),
-    )
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-only", action="store_true", help=argparse.SUPPRESS)
+    parser.parse_args([] if globals().get("_COURSE_CHECK_ONLY", False) else None)
+    torch.set_num_threads(1)
+    try:
+        print("Exercise passed:", solve(), flush=True)
+    except NotImplementedError as error:
+        raise SystemExit(f"Practice not finished: {error}") from None

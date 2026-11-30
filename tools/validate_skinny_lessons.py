@@ -1,7 +1,6 @@
 """Reproduce correctness, practice, controlled timing and ISA checks for 10–10c."""
 
 import argparse
-import ast
 import json
 import runpy
 import subprocess
@@ -9,6 +8,8 @@ import sys
 import tempfile
 from dataclasses import replace
 from pathlib import Path
+
+from check_lesson_style import complete_practice
 
 ROOT = Path(__file__).resolve().parents[1]
 COURSE = ROOT / "lessons/01-gpu-programming/13-matmul"
@@ -22,22 +23,9 @@ FOLDERS = (
 
 
 def completed_practice(folder):
-    source = (folder / "practice.py").read_text()
-    for item in json.loads((folder / "practice-expressions.json").read_text()):
-        if item["unfinished"] in source:
-            assert source.count(item["unfinished"]) == 1, folder
-            source = source.replace(item["unfinished"], item["completed"], 1)
-        else:
-            # Learners may already have completed some or all expressions.
-            assert source.count(item["completed"]) == 1, folder
-
-    def normalized(text):
-        tree = ast.parse(text)
-        tree.body = tree.body[1:]
-        return ast.dump(tree, include_attributes=False)
-
-    assert normalized(source) == normalized((folder / "solution.py").read_text())
-    return source
+    return complete_practice(
+        (folder / "practice.py").read_text(), (folder / "solution.py").read_text()
+    )
 
 
 def main():
@@ -55,30 +43,34 @@ def main():
     ):
         (args.output / (helper.stem + "-source.txt")).write_text(helper.read_text())
 
-    def execute(label, command, unfinished=False):
+    def execute(label, command, unfinished=False, report=None):
         print("START", label, flush=True)
-        with (args.output / f"{label}.log").open("w") as log:
+        log_path = args.output / f"{label}.log"
+        with log_path.open("w") as log:
             result = subprocess.run(
-                command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=False
+                command,
+                cwd=ROOT,
+                stdout=subprocess.PIPE if report else log,
+                stderr=log if report else subprocess.STDOUT,
+                check=False,
+                text=True,
             )
-        text = (args.output / f"{label}.log").read_text()
+        text = log_path.read_text()
         if unfinished:
             assert (
                 result.returncode != 0 and "Practice not finished: Fill in" in text
             ) or (result.returncode == 0 and "Exercise passed:" in text)
         elif result.returncode:
-            raise RuntimeError(f"Failed {label}: {args.output / (label + '.log')}")
+            raise RuntimeError(f"Failed {label}: {log_path}")
+        if report:
+            json.loads(result.stdout)
+            report.write_text(result.stdout)
         checks[label] = "passed"
         print("DONE", label, flush=True)
 
     for name in FOLDERS:
         folder = COURSE / name
-        for file in (
-            "solution.py",
-            "practice.py",
-            "tune.py",
-            "practice-expressions.json",
-        ):
+        for file in ("solution.py", "practice.py", "tune.py"):
             (args.output / f"{name}-{file}.txt").write_text((folder / file).read_text())
         source = completed_practice(folder)
         (args.output / f"{name}-completed-practice.txt").write_text(source)
@@ -104,12 +96,8 @@ def main():
             execute(name + "-completed-cli", [sys.executable, temp.name])
         execute(
             name + "-benchmark",
-            [
-                sys.executable,
-                str(folder / "tune.py"),
-                "--output",
-                str(args.output / f"{name}-comparison.json"),
-            ],
+            [sys.executable, str(folder / "tune.py")],
+            report=args.output / f"{name}-comparison.json",
         )
         # Verify every wide control at prologue, steady-state and drain boundaries.
         module = runpy.run_path(str(folder / "solution.py"))
@@ -168,7 +156,6 @@ def main():
         json.dumps(
             {
                 "checks": checks,
-                "practice_AST_equivalent": True,
                 "selected_shape_split_cases_per_lesson": 9,
                 "explicit_block_then_group_operand_and_output_views": True,
                 "active_solution_count": len(

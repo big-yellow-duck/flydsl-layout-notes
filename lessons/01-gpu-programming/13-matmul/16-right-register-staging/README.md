@@ -21,7 +21,7 @@ With several wave tiles across N, `wave_n` selects the first tile column and `co
 Fill `b_column` in `load_b_registers` in [practice.py](practice.py). Start at `b_first_column` and advance by `MMA_N * WAVES_N` for each `column_slot`. The trace has **`C[0,1] = 6.0`**. The checker compares the entire output with Torch, changes A between launches, and checks poisoned backing storage and output guards. [Worked solution](solution.py)
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/16-right-register-staging/practice.py --check-only
+pixi run python lessons/01-gpu-programming/13-matmul/16-right-register-staging/practice.py
 pixi run python lessons/01-gpu-programming/13-matmul/16-right-register-staging/solution.py --edge-checks
 ```
 
@@ -32,7 +32,7 @@ Run the BF16 sweep from the repository root to tune both B routes and time `torc
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/16-right-register-staging/tune.py \
   --kernel bf16 --shape 16 1 4096 --shape 16 2 4096 --shape 16 4 4096 \
-  --shape 16 7 4097 --shape 128 16 4096 --output /tmp/right-register-bf16-torch.json
+  --shape 16 7 4097 --shape 128 16 4096 > /tmp/right-register-bf16-torch.json
 ```
 
 The search varies K-stage depth, split-K, K unroll, A staging, and M tile and wave layout. It verifies the three fastest candidates from each route alongside the matched pair and PyTorch in three shuffled timing rounds. Every graph passes a full CPU FP32 reference check rounded to BF16 and replays with changed B. GPU event time is divided by the number of matmuls in the batch.
@@ -61,7 +61,7 @@ The broader NVFP4 sweep found B-register wins for LUT and scale reuse at `2×9×
 
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/16-right-register-staging/tune.py \
-  --output /tmp/right-register-staging.json
+  > /tmp/right-register-staging.json
 ```
 
 ## Revision question

@@ -103,7 +103,7 @@ TODO 1 selects `a_thread_view` from its four-mode tiled view. TODO 2 forms `upda
 
 Complete the two numbered expressions in `practice.py`. Keep the supplied launch, initialization, stores, and checker. The unfinished starter reports `Practice not finished: ...` and exits with status 1.
 
-The optional [practice-4x4.py](practice-4x4.py) assigns a 4×4 output window to each thread. Fill its `a_thread_view` expression to select the thread's four A rows from the tiled input view. Run it from the repository root with `pixi run python lessons/01-gpu-programming/13-matmul/02-register-tiling/practice-4x4.py --check-only`; it reports `Practice not finished:` until the view is filled, then checks both input patterns and the first-four checkpoint.
+The optional [practice-4x4.py](practice-4x4.py) assigns a 4×4 output window to each thread. Fill its `a_thread_view` expression to select the thread's four A rows from the tiled input view. Run it from the repository root with `pixi run python lessons/01-gpu-programming/13-matmul/02-register-tiling/practice-4x4.py`; it reports `Practice not finished:` until the view is filled, then checks both input patterns and the first-four checkpoint.
 
 Every exercise runs **M = N = K = 1024**: row-major BF16 inputs, FP32 accumulation, and BF16 output. The checker evaluates all 1,048,576 outputs for two input patterns. The trace pattern uses `A[r,k] = ((r*1024+k) % 5)-2` and `B[k,c] = ((k*1024+c) % 7)-3`; the first four values of output row 0 are `[3, -6, -1, -3]`. A second pattern uses seeded random values quantized to BF16 before either implementation sees them. An independent CPU FP32 matrix product, rounded to BF16, supplies the untimed reference. Trace checks use `rtol=0, atol=0.001` to accommodate the small WMMA residue near zero; random checks use `rtol=0.016, atol=0.03125` for BF16 rounding and accumulation differences. These are exercise tolerances, not a numerical guarantee for arbitrary inputs.
 
@@ -111,13 +111,13 @@ Sixteen output sentinels must remain unchanged. Output data starts as NaN, so in
 
 ## Compare this kernel with GPU PyTorch
 
-Running this lesson's solution, or a completed practice, prints a timing table after the correctness checkpoint. The two rows compare **this file's kernel** with **GPU `torch.matmul`**, reporting milliseconds and effective TFLOP/s. A completed practice benchmarks your implementation, not the worked solution. Both implementations use the same 1024×1024 BF16 GPU inputs and preallocated BF16 GPU output; CPU reference arithmetic and allocations stay outside timing.
+The lesson files print a correctness checkpoint. The benchmark compares the selected kernel with GPU `torch.matmul` and reports milliseconds and effective TFLOP/s. Add `--practice` to the benchmark command to time your completed exercise. Both implementations use the same 1024×1024 BF16 GPU inputs and preallocated BF16 GPU output. CPU reference arithmetic and allocations stay outside timing.
 
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/02-register-tiling/solution.py
-# Select the timing method explicitly or skip performance measurement:
-pixi run python lessons/01-gpu-programming/13-matmul/02-register-tiling/solution.py --timing host
-pixi run python lessons/01-gpu-programming/13-matmul/02-register-tiling/practice.py --check-only
+# Run the timing comparison separately:
+pixi run matmul-bench --stage 02-register-tiling --timing host
+pixi run python lessons/01-gpu-programming/13-matmul/02-register-tiling/practice.py
 ```
 
 The default `--timing auto` tries GPU events first. If either row has an unavailable event duration, **both rows** are retimed with synchronized host batches, and the fallback is printed. Host timing still runs GPU computation but includes dispatch and synchronization overhead. `--timing gpu-event` disables fallback and reports unavailable values if events return zero. Each implementation gets three warm-ups and five batches of 20 launches; `--repeats` changes launches per batch. TFLOP/s is `2 * 1024**3 / (milliseconds * 1e9)`. Higher throughput means less time for this fixed operation count; it does not imply a universal speedup.

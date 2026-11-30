@@ -2,12 +2,9 @@
 
 import argparse
 import ctypes
-import json
 import math
-import runpy
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -1154,10 +1151,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shape", type=int, nargs=3, default=SHAPES[1])
     parser.add_argument("--split-k", type=int, choices=(1, 2, 4), default=None)
-    parser.add_argument("--check-only", action="store_true")
-    parser.add_argument(
-        "--timing", choices=("graph-host", "direct-host"), default="graph-host"
-    )
+    parser.add_argument("--check-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     shape = tuple(args.shape)
     if shape not in CONFIGS_BY_SHAPE:
@@ -1169,54 +1163,6 @@ def main():
         config = replace(config, split_k=args.split_k)
     try:
         print("Exercise passed:", solve(config, shape), flush=True)
-        if not args.check_only:
-            benchmark = runpy.run_path(str(Path(__file__).with_name("tune.py")))
-            report = benchmark["compare"](
-                config, shape, args.timing, matmul=matmul_bf16
-            )
-            print(
-                json.dumps(
-                    {
-                        "timing": args.timing,
-                        "shape_MNK": shape,
-                        "graph_metadata": report["graph_metadata"],
-                        "scope": "warm inputs, preallocated output, cached workspace; graph workspace initialization included",
-                    }
-                )
-            )
-            labels = {
-                "operand_paths": config.name,
-                "prefetch": "tuned_prefetch",
-                "matched_prefetch": "same_geometry_prefetch",
-                "torch": "torch.matmul",
-            }
-            for name, elapsed in report["median_ms"].items():
-                print(
-                    json.dumps(
-                        {
-                            "name": labels[name],
-                            "ms": elapsed,
-                            "effective_TFLOP_s": 2
-                            * shape[0]
-                            * shape[1]
-                            * shape[2]
-                            / (elapsed * 1e9),
-                        }
-                    )
-                )
-            ratios = {
-                label: report[field]
-                for label, field in (
-                    ("paired_native_prefetch_ratio", "ratio_to_prefetch"),
-                    (
-                        "paired_native_same_geometry_prefetch_ratio",
-                        "ratio_to_matched_prefetch",
-                    ),
-                    ("paired_native_torch_ratio", "paired_ratio"),
-                )
-                if field in report
-            }
-            print(json.dumps(ratios))
     except NotImplementedError as error:
         raise SystemExit(f"Practice not finished: {error}") from None
 

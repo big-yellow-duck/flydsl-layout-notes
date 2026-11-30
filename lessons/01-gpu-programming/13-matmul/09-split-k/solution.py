@@ -2,11 +2,8 @@
 
 import argparse
 import ctypes
-import json
-import runpy
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -714,10 +711,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shape", type=int, nargs=3, default=SHAPES[0])
     parser.add_argument("--split-k", type=int, choices=(1, 2, 4), default=None)
-    parser.add_argument("--check-only", action="store_true")
-    parser.add_argument(
-        "--timing", choices=("graph-host", "direct-host"), default="graph-host"
-    )
+    parser.add_argument("--check-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     shape = tuple(args.shape)
     if shape not in CONFIGS_BY_SHAPE:
@@ -729,37 +723,6 @@ def main():
         config = replace(config, split_k=args.split_k)
     try:
         print("Exercise passed:", solve(config, shape), flush=True)
-        if not args.check_only:
-            benchmark = runpy.run_path(str(Path(__file__).with_name("tune.py")))
-            report = benchmark["compare"](
-                config, shape, args.timing, matmul=matmul_bf16
-            )
-            print(
-                json.dumps(
-                    {
-                        "timing": args.timing,
-                        "shape_MNK": shape,
-                        "graph_metadata": report["graph_metadata"],
-                        "scope": "warm inputs, preallocated output, cached workspace; graph workspace initialization included",
-                    }
-                )
-            )
-            for name, key in ((config.name, "kernel_ms"), ("torch.matmul", "torch_ms")):
-                elapsed = report[key]
-                print(
-                    json.dumps(
-                        {
-                            "name": name,
-                            "ms": elapsed,
-                            "effective_TFLOP_s": 2
-                            * shape[0]
-                            * shape[1]
-                            * shape[2]
-                            / (elapsed * 1e9),
-                        }
-                    )
-                )
-            print(json.dumps({"paired_native_torch_ratio": report["paired_ratio"]}))
     except NotImplementedError as error:
         raise SystemExit(f"Practice not finished: {error}") from None
 

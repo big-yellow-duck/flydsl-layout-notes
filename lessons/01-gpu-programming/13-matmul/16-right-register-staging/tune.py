@@ -5,11 +5,13 @@ import hashlib
 import json
 import runpy
 import statistics
+import sys
 from dataclasses import asdict
 from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 
+import solution
 import torch
 
 HERE = Path(__file__).resolve().parent
@@ -241,7 +243,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shape", nargs=3, type=int, action="append")
     parser.add_argument("--kernel", action="append", choices=KERNELS)
-    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     shapes = tuple(map(tuple, args.shape)) if args.shape else SHAPES
     if any(min(shape) <= 0 for shape in shapes):
@@ -252,8 +253,9 @@ def main():
     dependencies = set(kernels) | {"bf16", "mxfp4-lut", "nvfp4-reuse"}
     modules = {
         name: runpy.run_path(str(path)) for name, path in KERNELS.items()
-        if name in dependencies
+        if name in dependencies and name != "bf16"
     }
+    modules["bf16"] = vars(solution)
     shared = runpy.run_path(str(QUANTIZED / "benchmark.py"))
     report = {
         "device": torch.cuda.get_device_name(0),
@@ -279,10 +281,8 @@ def main():
             result = compare(name, modules, shared, shape)
             report["cases"].append(result)
             us = {label: round(ms * 1000, 3) for label, ms in result["verified_median_ms"].items()}
-            print(name, shape, us, result["finalists"], flush=True)
-            if args.output:
-                args.output.parent.mkdir(parents=True, exist_ok=True)
-                args.output.write_text(json.dumps(report, indent=2) + "\n")
+            print(name, shape, us, result["finalists"], file=sys.stderr, flush=True)
+    print(json.dumps(report, indent=2), flush=True)
 
 
 if __name__ == "__main__":

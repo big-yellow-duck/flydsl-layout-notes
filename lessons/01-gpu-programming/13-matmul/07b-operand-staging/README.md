@@ -123,21 +123,21 @@ The remaining source/destination partitions, transfer atoms, padded LDS, compute
 Run from the repository root:
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/07b-operand-staging/practice.py --check-only
-pixi run python lessons/01-gpu-programming/13-matmul/07b-operand-staging/solution.py --check-only
+pixi run python lessons/01-gpu-programming/13-matmul/07b-operand-staging/practice.py
+pixi run python lessons/01-gpu-programming/13-matmul/07b-operand-staging/solution.py
 ```
 
 The unfinished practice reports `Practice not finished:`. A completed practice and solution report `Exercise passed:` with `shapes_MNK: [(1024,1024,1024)]`, two input patterns, and `first_four: [3,-6,-1,-3]`. Every output is compared against CPU FP32 matmul on the actual quantized BF16 inputs, rounded to BF16. Trace tolerances are `rtol=0, atol=0.001`; seeded random tolerances are `rtol=0.016, atol=0.03125`. NaN initialization detects missing stores, and sixteen output sentinels detect stray writes.
 
 One-, two-, and three-stage boundary checks produce exact sums 64, 192, and 448. Inputs contain complete aligned tiles; no partial-tile or K=0 path is implemented. Buffer wrapping does not add a general tail-handling policy.
 
-Omit `--check-only` for this kernel's GPU PyTorch comparison. Timing excludes allocation and CPU references; the common harness labels synchronized host timing when GPU-event timing is unavailable. Compare performance only with matching input shape and timing method.
+Run `pixi run matmul-bench --stage 07b-operand-staging` to compare the solution with GPU PyTorch. Timing excludes allocation and CPU references. The common harness labels synchronized host timing when GPU-event timing is unavailable. Compare performance only with matching input shape and timing method.
 
 To inspect generated global transfers:
 
 ```bash
 FLYDSL_DUMP_IR=1 FLYDSL_DUMP_DIR=/tmp/flydsl-buffer-access \
-  pixi run python lessons/01-gpu-programming/13-matmul/07b-operand-staging/solution.py --check-only
+  pixi run python lessons/01-gpu-programming/13-matmul/07b-operand-staging/solution.py
 rg 'buffer_load|buffer_store|ds_store|v_wmma' /tmp/flydsl-buffer-access -g '*.s'
 ```
 

@@ -68,14 +68,14 @@ No. One complete 128-bit transfer contains eight BF16 values. The partition desc
 Run from the repository root:
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/10b-cache-policy/practice.py --check-only
+pixi run python lessons/01-gpu-programming/13-matmul/10b-cache-policy/practice.py
 pixi run python lessons/01-gpu-programming/13-matmul/10b-cache-policy/solution.py
-pixi run python lessons/01-gpu-programming/13-matmul/10b-cache-policy/tune.py --output /tmp/stage-10b-comparison.json
+pixi run python lessons/01-gpu-programming/13-matmul/10b-cache-policy/tune.py > /tmp/stage-10b-comparison.json
 pixi run python lessons/01-gpu-programming/13-matmul/10b-cache-policy/inspect_kernel.py --output /tmp/stage-10b-isa
 pixi run gpu-check
 ```
 
-The unfinished starter reports `Practice not finished:`; the [worked solution](solution.py) reports `Exercise passed:` before its controlled timing table. Add `--shape 32 1024 8192` to select a narrow workload. Benchmarks use validated 32-node graph replay and synchronized host timing; `--timing direct-host` measures ordinary dispatch separately. Use fresh output paths for instruction captures.
+The unfinished starter reports `Practice not finished:`; the [worked solution](solution.py) reports `Exercise passed:`. Run `tune.py` for the controlled comparison. Add `--shape 32 1024 8192` to select a narrow workload. Benchmarks use validated 32-node graph replay and synchronized host timing; `--timing direct-host` measures ordinary dispatch separately. Use fresh output paths for instruction captures.
 
 See the [2D wave-group sweep](../10-wave-local-tiles/results/20261116-2d-wave-groups/README.md) and the [focused sequence's historical validation and controlled measurements](../10c-k-unrolling/results/README.md). These are gfx1151 observations with FlyDSL 0.4.1, not a guaranteed speedup on every shape or GPU.
 

@@ -1,7 +1,6 @@
-"""Compare native scalar-width and vector-width copy atoms; timings are observations."""
+"""Check native scalar-width and vector-width copy atoms."""
 
 import argparse
-import statistics
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -102,59 +101,16 @@ def copy_tiles(source, *, out=None, width=128, stream=None):
     return out
 
 
-def measure(source, out, width, count):
-    # Compile and warm up before starting any event measurements.
-    for _ in range(3):
-        copy_tiles(source, out=out, width=width)
-    torch.cuda.synchronize()
-    samples = []
-    for _ in range(5):
-        start, end = (
-            torch.cuda.Event(enable_timing=True),
-            torch.cuda.Event(enable_timing=True),
-        )
-        start.record()
-        for _ in range(20):
-            copy_tiles(source, out=out, width=width)
-        end.record()
-        end.synchronize()
-        samples.append(start.elapsed_time(end) / 20)
-    # Some GPU/driver combinations report zero even for completed work.
-    # Keep correctness checks useful without inventing a bandwidth result.
-    milliseconds = statistics.median(samples)
-    return milliseconds if milliseconds > 0 else None
-
-
 def solve(widths=(32, 128)):
     count = 2**20  # Divisible by 256; 16-byte aligned PyTorch base and block offsets.
     source = torch.arange(count, dtype=torch.float32, device="cuda")
     out = torch.empty_like(source)
-    results = []
     for width in widths:
         out.fill_(-1)
         copy_tiles(source, out=out, width=width)
         torch.cuda.synchronize()
         torch.testing.assert_close(out, source)
-        milliseconds = measure(source, out, width, count)
-        # Effective read+write traffic, not a measurement of DRAM transactions.
-        bandwidth = (
-            2 * count * source.element_size() / (milliseconds * 1e6)
-            if milliseconds is not None
-            else None
-        )
-        results.append(
-            {
-                "atom_bits": width,
-                "ms": round(milliseconds, 4) if milliseconds is not None else None,
-                "effective_GB_s": round(bandwidth, 2)
-                if bandwidth is not None
-                else None,
-                "timing_status": "ok"
-                if milliseconds is not None
-                else "GPU event timing unavailable",
-            }
-        )
-    return results
+    return {"atom_bits": list(widths), "count": count}
 
 
 if __name__ == "__main__":

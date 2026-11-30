@@ -42,13 +42,13 @@ pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/04
 The sweep times scalar decode plus stage 15, the fused arithmetic kernel from step 03, and the fused LUT kernel from this lesson using the same packed inputs. On gfx1151, LUT decode reduced latency by 11.4–67.8% across the seven workloads at matched geometry. It tunes each path independently and also compares the fused decoders with the same tile, waves, and split count to isolate the LUT. Every timed graph is checked against a CPU reference and rerun after changing the packed weights. [Measurements and search scope](../results/README.md)
 
 ```bash
-pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/tune.py --lesson-sweep --output /tmp/mxfp4-lesson-sweep.json
+pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/tune.py --lesson-sweep > /tmp/mxfp4-lesson-sweep.json
 ```
 
 Use the LUT-only sweep to search a wider range of output tiles, wave geometries, and split-K schedules against the current step 04 defaults. [LUT-only results](../results/README.md#lut-only-schedule-sweep)
 
 ```bash
-pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/tune.py --lut-sweep --output /tmp/mxfp4-lut-sweep.json
+pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/tune.py --lut-sweep > /tmp/mxfp4-lut-sweep.json
 ```
 
 ## Revision question

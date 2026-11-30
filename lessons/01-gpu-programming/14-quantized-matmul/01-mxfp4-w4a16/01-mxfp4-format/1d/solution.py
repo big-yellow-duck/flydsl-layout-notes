@@ -30,7 +30,7 @@ def dequantize_vector(b_packed, b_scales, weight_count):
     return b.view(output_shape)
 
 
-def solve(decode=dequantize_vector):
+def solve():
     """Check every output value, including the transition into a partial block."""
     for weight_count, packed_count, scale_bytes in (
         (32, 16, [126]),
@@ -41,7 +41,7 @@ def solve(decode=dequantize_vector):
         # Low code 0x2 decodes to 1.0. High code 0x3 decodes to 1.5.
         b_packed = torch.full((packed_count,), 0x32, dtype=torch.uint8, device="cuda")
         b_scales = torch.tensor(scale_bytes, dtype=torch.uint8, device="cuda")
-        actual = decode(b_packed, b_scales, weight_count)
+        actual = dequantize_vector(b_packed, b_scales, weight_count)
         # Scale 126 halves the values. Scale 128 doubles the values in the tail.
         expected = ([0.5, 0.75] * 16 + [2.0, 3.0] * 12)[:weight_count]
         torch.testing.assert_close(

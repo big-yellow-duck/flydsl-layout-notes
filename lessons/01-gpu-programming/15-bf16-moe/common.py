@@ -118,16 +118,6 @@ def reference(x, w_gate_up, w_down, topk_ids, topk_weights):
     return routes.sum(dim=1).bfloat16().view(tokens, hidden)
 
 
-def trace_inputs():
-    x = torch.tensor([[1], [2], [3]], dtype=torch.bfloat16)
-    # Zero gate for experts 1–3 makes the trace depend only on expert 0.
-    gate_up = torch.tensor([[[1, 2]], [[0, 3]], [[0, 4]], [[0, 5]]], dtype=x.dtype)
-    down = torch.tensor([[[1]], [[2]], [[3]], [[4]]], dtype=x.dtype)
-    ids = torch.tensor([[0, 1], [1, 0], [0, 2]], dtype=torch.int32)
-    weights = torch.tensor([[0.5, 0.5], [0.25, 0.75], [0.25, 0.75]])
-    return x, gate_up, down, ids, weights
-
-
 def make_inputs(
     tokens, hidden, experts, intermediate, top_k, *, routing="balanced", seed=15
 ):
@@ -149,39 +139,3 @@ def make_inputs(
         raise ValueError(f"Unknown routing distribution {routing}")
     weights = torch.softmax(torch.randn(tokens, top_k, generator=gen), dim=1)
     return x, gate_up, down, ids.int(), weights
-
-
-def check(launch):
-    cases = [
-        trace_inputs(),
-        make_inputs(0, 19, 4, 23, 2),
-        make_inputs(1, 19, 4, 23, 1),
-        make_inputs(17, 31, 5, 37, 3, routing="skewed"),
-        make_inputs(41, 28, 4, 34, 2),
-        make_inputs(64, 64, 8, 96, 2),
-        make_inputs(79, 127, 7, 65, 4, routing="skewed"),
-    ]
-    invalid = list(make_inputs(9, 18, 5, 27, 2))
-    invalid[3][0] = torch.tensor([-1, 5], dtype=torch.int32)
-    cases.append(invalid)
-    for inputs in cases:
-        expected = reference(*inputs)
-        gpu = tuple(t.cuda() for t in inputs)
-        output_storage = torch.full(
-            (gpu[0].numel() + 16,), float("nan"), device="cuda", dtype=gpu[0].dtype
-        )
-        out = output_storage[: gpu[0].numel()].view_as(gpu[0])
-        assert launch(*gpu, out=out) is out
-        torch.testing.assert_close(out.cpu(), expected, atol=0.008, rtol=0.018)
-        assert torch.isnan(output_storage[-16:]).all()
-    result = launch(*(t.cuda() for t in cases[0])).cpu().view(-1)
-    return result.tolist()
-
-
-def report(solve):
-    try:
-        checkpoint = solve()
-    except NotImplementedError as error:
-        print(f"Practice not finished: {error}")
-        raise SystemExit(1) from None
-    print(f"Exercise passed: output column = {checkpoint}")

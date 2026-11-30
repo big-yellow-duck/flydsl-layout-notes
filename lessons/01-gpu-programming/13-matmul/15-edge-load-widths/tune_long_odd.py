@@ -3,8 +3,8 @@
 import argparse
 import hashlib
 import json
-import runpy
 import statistics
+import sys
 from dataclasses import asdict, replace
 from functools import partial
 from importlib.metadata import version
@@ -14,12 +14,10 @@ from pathlib import Path
 import torch
 from flydsl.compiler.diagnostics import DSLCompileError
 from flydsl.compiler.external_llvm import ExternalLLVMError
+from tune import BENCHMARK, COMMON, MODULE
 
 HERE = Path(__file__).resolve().parent
-TUNE = runpy.run_path(str(HERE / "tune.py"))
-MODULE = TUNE["MODULE"]
-COMMON = TUNE["COMMON"]
-MEASURE = TUNE["BENCHMARK"]["measure"]
+MEASURE = BENCHMARK["measure"]
 SHAPE = (31, 1025, 8193)
 SEARCH_SEED = 13
 FINALIST_SEED = 29
@@ -105,10 +103,15 @@ def search():
             # Capture may have stopped between negating and restoring A.
             data[0].copy_(original_left)
             row["rejected"] = str(error).strip()[:2000]
-            print(f"Rejected {config.name}\n{row['rejected']}", flush=True)
+            print(
+                f"Rejected {config.name}\n{row['rejected']}",
+                file=sys.stderr,
+                flush=True,
+            )
             return
         print(
             f"{phase} {len(trials):3} {config.name} {row['median_ms']['candidate']:.6f} ms",
+            file=sys.stderr,
             flush=True,
         )
 
@@ -141,10 +144,7 @@ def search():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
-    args = parser.parse_args()
-    if args.output.exists():
-        parser.error("Use a fresh output path")
+    parser.parse_args()
 
     torch.set_num_threads(1)
     COMMON["inputs"].__globals__["SHAPE"] = SHAPE
@@ -162,7 +162,7 @@ def main():
         graph_gemms=16,
     )
     selected = min(finalists, key=lambda cfg: rerank["median_ms"][cfg.name])
-    print(f"Selected {selected.name}", flush=True)
+    print(f"Selected {selected.name}", file=sys.stderr, flush=True)
     correctness = MODULE["solve"](selected, SHAPE)
     verification = []
     for seed in VERIFY_SEEDS:
@@ -183,6 +183,7 @@ def main():
         verification.append(row)
         print(
             f"Verify {seed}: {row['median_ms']} (tuned/Torch {row['tuned_over_torch']:.4f})",
+            file=sys.stderr,
             flush=True,
         )
 
@@ -207,10 +208,7 @@ def main():
             row["tuned_over_torch"] < 1 for row in verification
         ),
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with args.output.open("x") as output:
-        json.dump(report, output, indent=2)
-        output.write("\n")
+    print(json.dumps(report, indent=2), flush=True)
 
 
 if __name__ == "__main__":

@@ -75,7 +75,7 @@ Stages 00–03 use a 64×64 grid of 16×16 output tiles. Stage 04 follows the sh
 
 ## Compare the stages
 
-Each lesson solution and completed practice now prints its own kernel versus GPU `torch.matmul` table after correctness, with milliseconds and TFLOP/s. Practice files time the learner's kernel. Use `--check-only` to skip timing for an individual file; the course-wide checkers already do this for matmul. The shared implementation lives in `examples/matmul_benchmark.py`. CLI reference checks use one CPU thread outside timing to avoid competing for the APU power budget.
+Lesson solutions and completed practice run their correctness checks. Use `pixi run matmul-bench --stage 00-naive` to time a single solution, or add `--practice` to time your completed exercise. Later stages have their own `tune.py` scripts. Each tuner sends a JSON report to stdout and progress messages to stderr, so you can save results with shell redirection.
 
 The benchmark runs all twelve **GPU** kernels and **GPU `torch.matmul`** on identical logical BF16 inputs and a preallocated BF16 GPU output. The full-series benchmark groups kernels by physical B layout and runs a GPU PyTorch baseline for each group. Each JSON row includes `right_layout` and `b_stride`; compare a kernel against the PyTorch row in its matching layout group. It verifies each implementation before timing. CPU arithmetic is only the untimed correctness reference. The PyTorch baseline uses `torch.matmul(a, b, out=c)` with both inputs and `out` on `device="cuda"` through ROCm.
 

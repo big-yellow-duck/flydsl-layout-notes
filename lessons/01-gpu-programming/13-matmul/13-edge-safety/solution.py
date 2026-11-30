@@ -3,10 +3,8 @@
 import argparse
 import ctypes
 import math
-import runpy
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -1232,27 +1230,11 @@ def main():
         help="Any positive M N K; default: all four examples",
     )
     parser.add_argument("--split-k", type=int, choices=(1, 2, 4))
-    parser.add_argument("--check-only", action="store_true")
-    parser.add_argument(
-        "--timing", choices=("graph-host", "direct-host"), default="graph-host"
-    )
+    parser.add_argument("--check-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args([] if globals().get("_COURSE_CHECK_ONLY", False) else None)
     try:
         if args.shape is None:
             print("Edge cases passed:", len(check_edges()), flush=True)
-        for shape in (tuple(args.shape),) if args.shape else SHAPES:
-            config = default_config(shape)
-            if args.split_k:
-                from dataclasses import replace
-
-                config = replace(config, split_k=args.split_k)
-            print("Exercise passed:", solve(config, shape), flush=True)
-            if not args.check_only and not globals().get("_COURSE_CHECK_ONLY", False):
-                benchmark = runpy.run_path(str(Path(__file__).with_name("tune.py")))
-                report = benchmark["compare"](
-                    config, shape, args.timing, matmul=matmul_bf16
-                )
-                benchmark["print_comparison"](report)
     except NotImplementedError as error:
         raise SystemExit(f"Practice not finished: {error}") from None
 

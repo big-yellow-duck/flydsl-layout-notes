@@ -44,7 +44,7 @@ These GPU-event medians compare the installed decoder with the previous decoder 
 
 ```bash
 pixi run python lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/tune.py \
-  --verify-only --output /tmp/mxfp8-lookup.json
+  --verify-only > /tmp/mxfp8-lookup.json
 ```
 
 The illustrated `16×64×32` group tile compiles to 64-, 32-, 16-, and 8-bit buffer load sites, `v_perm_b32` for the subnormal lookup, and BF16 WMMA. It uses 5,376 bytes of LDS and zero private scratch. [Trace ISA summary](trace-isa.json)

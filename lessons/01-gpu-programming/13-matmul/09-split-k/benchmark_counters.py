@@ -10,7 +10,6 @@ import hashlib
 import inspect
 import json
 import platform
-import runpy
 import socket
 import statistics
 from dataclasses import asdict, replace
@@ -19,11 +18,13 @@ from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 
+import practice
 import torch
+import tune
 
 HERE = Path(__file__).resolve().parent
-PRACTICE = runpy.run_path(str(HERE / "practice.py"))
-TIMING = runpy.run_path(str(HERE / "tune.py"))
+PRACTICE = vars(practice)
+TIMING = vars(tune)
 Config = PRACTICE["Config"]
 
 

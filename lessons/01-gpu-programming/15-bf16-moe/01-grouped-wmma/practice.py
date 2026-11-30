@@ -666,10 +666,82 @@ def moe_bf16(
     return out
 
 
+def reference(x, w_gate_up, w_down, topk_ids, topk_weights):
+    """Independent per-expert Torch reference using the actual BF16 inputs."""
+    tokens, hidden = x.shape
+    experts = w_down.shape[0]
+    routes = torch.zeros(
+        (*topk_ids.shape, hidden), dtype=torch.float32, device=x.device
+    )
+    for expert in range(experts):
+        token, slot = torch.where(topk_ids == expert)
+        gate, up = (x[token].float() @ w_gate_up[expert].float()).chunk(2, dim=-1)
+        activated = (torch.nn.functional.silu(gate) * up).bfloat16()
+        routes[token, slot] = (
+            activated.float() @ w_down[expert].float()
+        ) * topk_weights[token, slot, None]
+    return routes.sum(dim=1).bfloat16().view(tokens, hidden)
+
+
+def trace_inputs():
+    x = torch.tensor([[1], [2], [3]], dtype=torch.bfloat16)
+    # Zero gate for experts 1–3 makes the trace depend only on expert 0.
+    gate_up = torch.tensor([[[1, 2]], [[0, 3]], [[0, 4]], [[0, 5]]], dtype=x.dtype)
+    down = torch.tensor([[[1]], [[2]], [[3]], [[4]]], dtype=x.dtype)
+    ids = torch.tensor([[0, 1], [1, 0], [0, 2]], dtype=torch.int32)
+    weights = torch.tensor([[0.5, 0.5], [0.25, 0.75], [0.25, 0.75]])
+    return x, gate_up, down, ids, weights
+
+
+def make_inputs(
+    tokens, hidden, experts, intermediate, top_k, *, routing="balanced", seed=15
+):
+    gen = torch.Generator().manual_seed(seed)
+    x = torch.randn(tokens, hidden, generator=gen).bfloat16()
+    gate_up = (
+        torch.randn(experts, hidden, 2 * intermediate, generator=gen) / hidden**0.5
+    ).bfloat16()
+    down = (
+        torch.randn(experts, intermediate, hidden, generator=gen) / intermediate**0.5
+    ).bfloat16()
+    row = torch.arange(tokens)[:, None]
+    slot = torch.arange(top_k)[None, :]
+    if routing == "balanced":
+        ids = (row * top_k + slot) % experts
+    elif routing == "skewed":
+        ids = (row * (row % 5 == 0) + slot) % experts
+    else:
+        raise ValueError(f"Unknown routing distribution {routing}")
+    weights = torch.softmax(torch.randn(tokens, top_k, generator=gen), dim=1)
+    return x, gate_up, down, ids.int(), weights
+
+
 def solve():
-    checkpoint = COMMON["check"](moe_bf16)
+    cases = [
+        trace_inputs(),
+        make_inputs(0, 19, 4, 23, 2),
+        make_inputs(1, 19, 4, 23, 1),
+        make_inputs(17, 31, 5, 37, 3, routing="skewed"),
+        make_inputs(41, 28, 4, 34, 2),
+        make_inputs(64, 64, 8, 96, 2),
+        make_inputs(79, 127, 7, 65, 4, routing="skewed"),
+    ]
+    invalid = list(make_inputs(9, 18, 5, 27, 2))
+    invalid[3][0] = torch.tensor([-1, 5], dtype=torch.int32)
+    cases.append(invalid)
+    for inputs in cases:
+        expected = reference(*inputs)
+        gpu = tuple(t.cuda() for t in inputs)
+        output_storage = torch.full(
+            (gpu[0].numel() + 16,), float("nan"), device="cuda", dtype=gpu[0].dtype
+        )
+        out = output_storage[: gpu[0].numel()].view_as(gpu[0])
+        assert moe_bf16(*gpu, out=out) is out
+        torch.testing.assert_close(out.cpu(), expected, atol=0.008, rtol=0.018)
+        assert torch.isnan(output_storage[-16:]).all()
+    checkpoint = moe_bf16(*(t.cuda() for t in cases[0])).cpu().view(-1)
     config = Config(16, 32, 32, True, 4)
-    inputs = COMMON["make_inputs"](111, 48, 5, 40, 3, routing="skewed")
+    inputs = make_inputs(111, 48, 5, 40, 3, routing="skewed")
     gpu = tuple(t.cuda() for t in inputs)
     spec = _workspace_spec((111, 48, 5, 40, 3), config.block_m)
     workspace = {
@@ -677,9 +749,7 @@ def solve():
         for name, dims, dtype in spec
     }
     result = moe_bf16(*gpu, config=config, workspace=workspace)
-    torch.testing.assert_close(
-        result.cpu(), COMMON["reference"](*inputs), atol=0.008, rtol=0.018
-    )
+    torch.testing.assert_close(result.cpu(), reference(*inputs), atol=0.008, rtol=0.018)
     counts = torch.bincount(inputs[3].view(-1).long(), minlength=5)
     torch.testing.assert_close(workspace["counts"].cpu(), counts.int())
     tile_count, valid_routes = workspace["tile_count"].tolist()
@@ -691,8 +761,13 @@ def solve():
     for expert, start, rows, _, _ in tiles:
         assert 0 < rows <= config.block_m
         assert (inputs[3].flatten()[sorted_ids[start : start + rows]] == expert).all()
-    return checkpoint
+    return checkpoint.tolist()
 
 
 if __name__ == "__main__":
-    COMMON["report"](solve)
+    try:
+        checkpoint = solve()
+    except NotImplementedError as error:
+        print(f"Practice not finished: {error}")
+        raise SystemExit(1) from None
+    print(f"Exercise passed: output column = {checkpoint}")

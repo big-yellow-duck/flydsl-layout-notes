@@ -20,7 +20,7 @@ The three installed changes use a narrower output tile for `16 × 1024 × 8192` 
 
 ```bash
 pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/tune.py \
-  --lut-sweep --output /tmp/mxfp4-lut-sweep.json
+  --lut-sweep > /tmp/mxfp4-lut-sweep.json
 ```
 
 ## Scalar, fused arithmetic, and fused LUT sweep
@@ -45,7 +45,7 @@ The verified scalar pipeline improved on all seven shapes by 0.9–9.6%. Its dec
 
 ```bash
 pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/tune.py \
-  --lesson-sweep --output /tmp/mxfp4-lesson-sweep.json
+  --lesson-sweep > /tmp/mxfp4-lesson-sweep.json
 ```
 
 ## Register lookup decode
@@ -68,7 +68,7 @@ The illustrated `16×64×32` group tile emits narrow packed and scale loads, wid
 
 ```bash
 pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/tune.py \
-  --verify-only --output /tmp/mxfp4-lookup.json
+  --verify-only > /tmp/mxfp4-lookup.json
 ```
 
 ## Mixed-width fused kernel on gfx1151
@@ -96,7 +96,7 @@ Fused MXFP4 leads Torch emulation on all seven shapes in all three paired rounds
 ```bash
 git show b3274c6:lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/solution.py > /tmp/mxfp4-prior.py
 pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/tune.py \
-  --verify-only --legacy-source /tmp/mxfp4-prior.py --output /tmp/mxfp4-emulation.json
+  --verify-only --legacy-source /tmp/mxfp4-prior.py > /tmp/mxfp4-emulation.json
 ```
 
 ## Historical fused kernel on gfx1152

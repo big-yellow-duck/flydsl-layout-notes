@@ -7,6 +7,7 @@ Run: pixi run python tools/check_lesson_style.py --gpu --practices \
 import argparse
 import ast
 import contextlib
+import inspect
 import json
 import runpy
 import subprocess
@@ -36,15 +37,31 @@ def unfinished(source):
         for _, statements in ast.iter_fields(parent):
             if not isinstance(statements, list):
                 continue
-            for index, node in enumerate(statements[:-1]):
-                if (
-                    isinstance(node, ast.Assign)
-                    and isinstance(node.value, ast.Constant)
-                    and node.value.value is None
-                    and isinstance(statements[index + 1], ast.If)
-                    and "NotImplementedError" in ast.unparse(statements[index + 1])
+            for index, guard in enumerate(statements):
+                if not isinstance(guard, ast.If) or not any(
+                    isinstance(node, ast.Raise)
+                    and isinstance(node.exc, ast.Call)
+                    and isinstance(node.exc.func, ast.Name)
+                    and node.exc.func.id == "NotImplementedError"
+                    for node in guard.body
                 ):
-                    found.append(node)
+                    continue
+                names = {
+                    node.id
+                    for node in ast.walk(guard.test)
+                    if isinstance(node, ast.Name)
+                }
+                for assignment in reversed(statements[:index]):
+                    if not isinstance(assignment, ast.Assign):
+                        break
+                    for target in assignment.targets:
+                        if isinstance(target, ast.Name) and target.id in names:
+                            if (
+                                isinstance(assignment.value, ast.Constant)
+                                and assignment.value.value is None
+                            ):
+                                found.append(assignment)
+                            names.remove(target.id)
     return sorted(found, key=lambda node: node.lineno)
 
 
@@ -94,18 +111,26 @@ def structure():
     paths = sorted(
         path
         for path in LESSONS.rglob("*.py")
-        if path.name in ("solution.py", "practice.py", "practice-4x4.py")
+        if path.name
+        in (
+            "solution.py",
+            "practice.py",
+            "practice-4x4.py",
+            "layout_solution.py",
+            "layout_practice.py",
+        )
         and "results" not in path.parts
     )
     rows = []
     for path in paths:
         tree = ast.parse(path.read_text())
         kernel_nodes = kernels(tree)
-        assert kernel_nodes and all(node in tree.body for node in kernel_nodes), path
+        assert all(node in tree.body for node in kernel_nodes), path
         assert all(node.name.startswith("_") for node in kernel_nodes), path
         functions = {
             node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)
         }
+        assert "solve" in functions, path
         assert (
             not {"run", "build", "launch_for", "make_workspace"} & functions.keys()
         ), path
@@ -153,11 +178,20 @@ def public_api_checks():
         "11-vector-addition": (19, torch.float32),
         "12-inspect-and-tune": (256, torch.float32),
     }
-    for path in sorted(LESSONS.rglob("solution.py")):
+    for path in sorted(LESSONS.rglob("*solution.py")):
         module = runpy.run_path(str(path))
-        kernel = kernels(ast.parse(path.read_text()))[0]
+        kernel_nodes = kernels(ast.parse(path.read_text()))
+        if not kernel_nodes:
+            module["solve"]()
+            print("Check passed:", path.relative_to(LESSONS), flush=True)
+            continue
+        kernel = kernel_nodes[0]
         operation = kernel.name[1:]
         launch = module[operation]
+        if "out" not in inspect.signature(launch).parameters:
+            module["solve"]()
+            print("Check passed:", path.relative_to(LESSONS), flush=True)
+            continue
         kwargs = {}
         if operation == "matmul_bf16":
             config = next(iter(module.get("CONFIGS_BY_SHAPE", {}).values()), None)
@@ -187,9 +221,9 @@ def public_api_checks():
             args = (a, b)
             reference = (a_cpu.float() @ b_cpu.float()).bfloat16()
         elif operation == "moe_bf16":
-            inputs = module["COMMON"]["trace_inputs"]()
+            inputs = module["trace_inputs"]()
             args = tuple(tensor.cuda() for tensor in inputs)
-            reference = module["COMMON"]["reference"](*inputs)
+            reference = module["reference"](*inputs)
         elif operation == "dequantize_mxfp4":
             # K=1, N=3. The unused high nibble of the second byte is nonzero.
             packed = torch.tensor([0x31, 0xF9], dtype=torch.uint8, device="cuda")
@@ -267,16 +301,27 @@ def public_api_checks():
     return rows
 
 
-def practice_checks(output):
+def practice_checks(output, skipped=()):
     rows = []
-    for path in sorted(LESSONS.rglob("practice*.py")):
+    paths = {*LESSONS.rglob("practice*.py"), *LESSONS.rglob("layout_practice.py")}
+    for path in sorted(paths):
         if "results" in path.parts:
+            continue
+        if path in skipped:
+            print(
+                "Skipping in-progress practice:", path.relative_to(LESSONS), flush=True
+            )
             continue
         source = path.read_text()
         holes = unfinished(source)
         runs = [("practice", source, bool(holes))]
         if holes:
-            solution = path.with_name("solution.py").read_text()
+            solution_name = (
+                "layout_solution.py"
+                if path.name == "layout_practice.py"
+                else "solution.py"
+            )
+            solution = path.with_name(solution_name).read_text()
             runs.append(("completed", complete_practice(source, solution), False))
         for kind, text, expects_unfinished in runs:
             relative = path.relative_to(ROOT)
@@ -341,6 +386,13 @@ def main():
         action="store_true",
         help="Check starters and temporary completions",
     )
+    parser.add_argument(
+        "--skip-practice",
+        action="append",
+        type=Path,
+        default=[],
+        help="skip an in-progress practice script (repeatable)",
+    )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     with contextlib.ExitStack() as stack:
@@ -352,7 +404,9 @@ def main():
         if args.gpu:
             report["public_api"] = public_api_checks()
         if args.practices:
-            report["practices"] = practice_checks(output)
+            report["practices"] = practice_checks(
+                output, {path.resolve() for path in args.skip_practice}
+            )
         (output / "validation.json").write_text(json.dumps(report, indent=2) + "\n")
         print("Lesson style checks passed.", flush=True)
 

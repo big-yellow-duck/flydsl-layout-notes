@@ -180,20 +180,20 @@ The checker compares every output with an independent CPU FP32 matrix product of
 Run from the repository root:
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/05-matrix-instructions/practice.py --check-only
-pixi run python lessons/01-gpu-programming/13-matmul/05-matrix-instructions/solution.py --check-only
+pixi run python lessons/01-gpu-programming/13-matmul/05-matrix-instructions/practice.py
+pixi run python lessons/01-gpu-programming/13-matmul/05-matrix-instructions/solution.py
 pixi run gpu-check
 ```
 
 The unfilled practice reports `Practice not finished:`. After completing all three expressions, it prints `Exercise passed:` with the same checkpoint as the solution.
 
-Without `--check-only`, each file compares its GPU kernel with GPU `torch.matmul` on the same 1024³ problem and preallocated output. The default timing mode tries GPU events and retimes both rows with synchronized host batches if event durations are unavailable. Use `--timing host` to request that mode explicitly. CPU references and allocation remain outside timing. See the [benchmark guide](../README.md#compare-the-stages) for measurement limits.
+Run `pixi run matmul-bench --stage 05-matrix-instructions` to compare the solution with GPU `torch.matmul` on the same 1024³ problem and preallocated output. The default timing mode tries GPU events and retimes both rows with synchronized host batches if event durations are unavailable. Use `--timing host` to request that mode explicitly. CPU references and allocation remain outside timing. See the [benchmark guide](../README.md#compare-the-stages) for measurement limits.
 
 To inspect generated instructions:
 
 ```bash
 FLYDSL_DUMP_IR=1 FLYDSL_DUMP_DIR=/tmp/flydsl-native-matmul-wmma \
-  pixi run python lessons/01-gpu-programming/13-matmul/05-matrix-instructions/solution.py --check-only
+  pixi run python lessons/01-gpu-programming/13-matmul/05-matrix-instructions/solution.py
 rg 'v_wmma' /tmp/flydsl-native-matmul-wmma -g '*.s'
 ```
 

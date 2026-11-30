@@ -38,10 +38,10 @@ Reproduce with fresh output paths and unused verification seeds:
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/tune.py \
   --sweep --exhaustive --shape 16 4096 8192 \
-  --timing graph-host --output /tmp/wide-exhaustive-training.json
+  --timing graph-host > /tmp/wide-exhaustive-training.json
 pixi run python lessons/01-gpu-programming/13-matmul/09-split-k/tune.py \
   --verify --shape 16 4096 8192 --config 16,64,16,1,1,1 \
-  --seeds 2026111101 2026111102 2026111103 --output /tmp/wide-exhaustive-heldout.json
+  --seeds 2026111101 2026111102 2026111103 > /tmp/wide-exhaustive-heldout.json
 ```
 
 [Lesson](../../README.md) · [All measurement records](../README.md)

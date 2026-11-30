@@ -89,9 +89,9 @@ Run from the repository root with fresh output paths:
 pixi run python lessons/01-gpu-programming/13-matmul/12-operand-paths/solution.py
 pixi run python lessons/01-gpu-programming/13-matmul/12-operand-paths/solution.py --shape 16 4096 8192 --check-only
 pixi run python lessons/01-gpu-programming/13-matmul/12-operand-paths/tune.py \
-  --verify --shape 32 1024 8192 --output /tmp/operand-graph.json
+  --verify --shape 32 1024 8192 > /tmp/operand-graph.json
 pixi run python lessons/01-gpu-programming/13-matmul/12-operand-paths/tune.py \
-  --verify --shape 32 1024 8192 --timing direct-host --output /tmp/operand-direct.json
+  --verify --shape 32 1024 8192 --timing direct-host > /tmp/operand-direct.json
 pixi run python lessons/01-gpu-programming/13-matmul/12-operand-paths/verify.py \
   --output /tmp/operand-full-verification
 pixi run python lessons/01-gpu-programming/13-matmul/12-operand-paths/profile.py \

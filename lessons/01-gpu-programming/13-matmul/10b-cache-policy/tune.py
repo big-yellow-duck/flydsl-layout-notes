@@ -3,8 +3,10 @@
 import runpy
 from pathlib import Path
 
+import solution
+
 HERE = Path(__file__).resolve().parent
-MODULE = runpy.run_path(str(HERE / "solution.py"))
+MODULE = vars(solution)
 HELPER = runpy.run_path(str(HERE.parent / "10-wave-local-tiles/measure.py"))
 
 

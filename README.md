@@ -115,7 +115,7 @@ pixi run matmul-bench
 pixi run matmul-bench --timing host
 ```
 
-The early matmul solutions and completed practices report timing and TFLOP/s against GPU `torch.matmul`. The twelve-stage benchmark groups implementations by physical B layout, with identical logical inputs and preallocated output. Input packing and CPU correctness checks stay outside timing. Automatic timing falls back to synchronized host batches when GPU events are unavailable. Use `--timing gpu-event` to disable fallback or `--check-only` to skip timing. [Measured 1024³ progression](lessons/01-gpu-programming/13-matmul/README.md#measured-1024-cubed-progression) · [Quantized shape tuning](lessons/01-gpu-programming/14-quantized-matmul/README.md)
+The early matmul solutions and completed practices check correctness. Run `pixi run matmul-bench` for timing and TFLOP/s against GPU `torch.matmul` or add `--stage 00-naive` to time one stage. The benchmark groups implementations by physical B layout, with identical logical inputs and preallocated output. Input packing and CPU correctness checks stay outside timing. Automatic timing falls back to synchronized host batches when GPU events are unavailable. Use `--timing gpu-event` to disable fallback. [Measured 1024³ progression](lessons/01-gpu-programming/13-matmul/README.md#measured-1024-cubed-progression) · [Quantized shape tuning](lessons/01-gpu-programming/14-quantized-matmul/README.md)
 
 Stage 08 also provides a separate configuration for aligned rectangular matmul `(M,N,K)=(1024,4096,2048)`. Use its `--shape 1024 4096 2048` selector; the standard course-wide benchmark remains 1024³. See [parameter tuning](lessons/01-gpu-programming/13-matmul/08-parameter-tuning/README.md).
 

@@ -85,9 +85,9 @@ Run from the repository root with fresh output paths:
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/12-operand-paths/solution.py
 pixi run python lessons/01-gpu-programming/13-matmul/12-operand-paths/tune.py \
-  --verify --shape 32 1024 8192 --output /tmp/operand-vs-prefetch-graph.json
+  --verify --shape 32 1024 8192 > /tmp/operand-vs-prefetch-graph.json
 pixi run python lessons/01-gpu-programming/13-matmul/12-operand-paths/tune.py \
-  --verify --shape 32 1024 8192 --timing direct-host --output /tmp/operand-vs-prefetch-direct.json
+  --verify --shape 32 1024 8192 --timing direct-host > /tmp/operand-vs-prefetch-direct.json
 pixi run python lessons/01-gpu-programming/13-matmul/12-operand-paths/verify.py \
   --seeds 2026112901 2026112902 2026112903 --output /tmp/operand-vs-prefetch-all
 pixi run python lessons/01-gpu-programming/13-matmul/12-operand-paths/audit.py \

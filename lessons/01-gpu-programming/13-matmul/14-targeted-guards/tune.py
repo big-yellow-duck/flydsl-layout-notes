@@ -7,6 +7,7 @@ import math
 import random
 import runpy
 import statistics
+import sys
 from dataclasses import asdict, replace
 from functools import partial
 from importlib.metadata import version
@@ -224,6 +225,7 @@ def tune_square(shape):
         trials[config] = {"config": asdict(config), **result}
         print(
             f"Training {shape} {config.name} {result['median_ms']['targeted']:.6f} ms",
+            file=sys.stderr,
             flush=True,
         )
 
@@ -249,7 +251,7 @@ def tune_square(shape):
                 evaluate(replace(finalist, **{field: value}))
 
     winner = ranked()[0]
-    print(f"Selected {shape} {winner.name}", flush=True)
+    print(f"Selected {shape} {winner.name}", file=sys.stderr, flush=True)
     return winner, {
         "shape_MNK": shape,
         "selected_config": asdict(winner),
@@ -260,7 +262,11 @@ def tune_square(shape):
 
 def print_comparison(report):
     m, n, k = report["shape_MNK"]
-    print(f"Median GPU matmul (M={m}, N={n}, K={k}, {report['timing']})", flush=True)
+    print(
+        f"Median GPU matmul (M={m}, N={n}, K={k}, {report['timing']})",
+        file=sys.stderr,
+        flush=True,
+    )
     for name, label in (
         ("targeted", "FlyDSL targeted"),
         ("predicated", "FlyDSL lesson 13"),
@@ -268,7 +274,11 @@ def print_comparison(report):
     ):
         ms = report["median_ms"][name]
         tflops = report["effective_tflops"][name]
-        print(f"  {label:17} {ms:.6f} ms  {tflops:.4g} effective TFLOP/s", flush=True)
+        print(
+            f"  {label:17} {ms:.6f} ms  {tflops:.4g} effective TFLOP/s",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def main():
@@ -288,7 +298,6 @@ def main():
     parser.add_argument("--seeds", type=int, nargs="+", default=(1919, 2020, 2121))
     parser.add_argument("--batches", type=int, default=7)
     parser.add_argument("--repeats", type=int, default=10)
-    parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.batches < 1 or args.repeats < 1:
         parser.error("--batches and --repeats must be positive")
@@ -298,8 +307,6 @@ def main():
         parser.error("The split-k suite compares fixed tile geometry")
     if args.sweep and TRAINING_SEED in args.seeds:
         parser.error("Use verification seeds other than the training seed 13")
-    if args.output.exists():
-        parser.error("Use a fresh output path")
 
     torch.set_num_threads(1)
     training, rows = [], []
@@ -335,6 +342,7 @@ def main():
                         timing,
                         row["empty_k_stages"],
                         row["median_ms"],
+                        file=sys.stderr,
                         flush=True,
                     )
                 else:
@@ -360,10 +368,7 @@ def main():
         "training": training,
         "verification": rows,
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with args.output.open("x") as output:
-        json.dump(report, output, indent=2)
-        output.write("\n")
+    print(json.dumps(report, indent=2), flush=True)
 
 
 if __name__ == "__main__":

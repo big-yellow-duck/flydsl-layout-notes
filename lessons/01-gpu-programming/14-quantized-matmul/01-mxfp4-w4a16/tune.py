@@ -6,6 +6,7 @@ import inspect
 import json
 import runpy
 import statistics
+import sys
 from dataclasses import asdict, replace
 from functools import lru_cache
 from importlib.metadata import version
@@ -389,7 +390,9 @@ def tune_lessons(shape, *, tuning_batches=3, tuning_replays=5):
 
             def launch():
                 if path == "separate":
-                    dequantize(b_packed, b_scales, k, out=decoded, block_threads=threads)
+                    dequantize(
+                        b_packed, b_scales, k, out=decoded, block_threads=threads
+                    )
                     matmul(a, decoded, out=c, config=cfg)
                 else:
                     module = lesson if path == "lut" else arithmetic_lesson
@@ -474,7 +477,11 @@ def tune_lessons(shape, *, tuning_batches=3, tuning_replays=5):
                 for index, candidate in enumerate(dict.fromkeys([base, *ranked[:4]]))
             }
         )
-        print(f"{shape} {path}: {len(ranked)} valid search candidates", flush=True)
+        print(
+            f"{shape} {path}: {len(ranked)} valid search candidates",
+            file=sys.stderr,
+            flush=True,
+        )
 
     rerank_graph = timer(inputs(shape, 37))
     graphs = {name: rerank_graph(cfg, 16) for name, cfg in finalists.items()}
@@ -535,7 +542,6 @@ def tune_lessons(shape, *, tuning_batches=3, tuning_replays=5):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shape", type=int, nargs=3, action="append")
-    parser.add_argument("--output", type=Path)
     parser.add_argument("--legacy-source", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -583,14 +589,14 @@ def main():
         if min(shape) <= 0:
             parser.error("M, N, and K must be positive")
         if args.lesson_sweep:
-            print(f"Tuning MXFP4 lesson paths for {shape}", flush=True)
+            print(f"Tuning MXFP4 lesson paths for {shape}", file=sys.stderr, flush=True)
             report = tune_lessons(
                 shape,
                 tuning_batches=args.tuning_batches,
                 tuning_replays=args.tuning_replays,
             )
         elif args.verify_only:
-            print(f"Verifying {shape}", flush=True)
+            print(f"Verifying {shape}", file=sys.stderr, flush=True)
             config = lesson.default_config(shape)
             report = {
                 "shape_MNK": shape,
@@ -602,7 +608,7 @@ def main():
                 ),
             }
         else:
-            print(f"Tuning {shape}", flush=True)
+            print(f"Tuning {shape}", file=sys.stderr, flush=True)
             report = tune_shape(
                 shape,
                 legacy=legacy,
@@ -612,16 +618,14 @@ def main():
             )
         result["shapes"].append(report)
         if args.lesson_sweep:
-            print(json.dumps(report["selected"]), flush=True)
+            print(json.dumps(report["selected"]), file=sys.stderr, flush=True)
         else:
-            print(f"{shape} {report['selected_config_name']}", flush=True)
+            print(
+                f"{shape} {report['selected_config_name']}", file=sys.stderr, flush=True
+            )
         for row in report["verification"]:
-            print(json.dumps(row["median_ms"]), flush=True)
-        if args.output:
-            args.output.parent.mkdir(parents=True, exist_ok=True)
-            temporary = args.output.with_suffix(".tmp")
-            temporary.write_text(json.dumps(result, indent=2) + "\n")
-            temporary.replace(args.output)
+            print(json.dumps(row["median_ms"]), file=sys.stderr, flush=True)
+    print(json.dumps(result, indent=2))
 
 
 if __name__ == "__main__":

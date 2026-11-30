@@ -1,15 +1,11 @@
 """Decode MXFP4 from the logical coordinate each lane owns."""
 
 import math
-import runpy
-from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
 from flydsl._mlir.dialects import llvm
-
-_check_decode = runpy.run_path(str(Path(__file__).with_name("solution.py")))["solve"]
 
 BLOCK_THREADS = 32
 
@@ -138,7 +134,20 @@ def dequantize_layout(b_packed, b_scales, k):
 
 
 def solve():
-    return _check_decode(dequantize_layout)
+    """Check two output channels with distinct codes and scales at the K tail."""
+    b_packed = torch.tensor(
+        [[0x32] * 17, [0x54] * 17], dtype=torch.uint8, device="cuda"
+    )
+    b_scales = torch.tensor(
+        [[126, 128], [127, 125]], dtype=torch.uint8, device="cuda"
+    )
+    actual = dequantize_layout(b_packed, b_scales, k=33)
+    expected = torch.tensor(
+        [[0.5, 0.75] * 16 + [2.0], [2.0, 3.0] * 16 + [0.5]],
+        dtype=torch.bfloat16,
+    )
+    torch.testing.assert_close(actual.cpu(), expected, rtol=0, atol=0)
+    return "Decoded shape (2, 33). The final column is [2.0, 0.5]."
 
 
 if __name__ == "__main__":

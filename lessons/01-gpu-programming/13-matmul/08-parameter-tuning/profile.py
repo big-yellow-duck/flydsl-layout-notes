@@ -15,7 +15,6 @@ import hashlib
 import json
 import math
 import os
-import runpy
 import shutil
 import statistics
 import subprocess
@@ -25,6 +24,7 @@ from pathlib import Path
 
 import flydsl  # noqa: F401 -- load the compiler's LLVM before torch
 import torch
+import tune as tuning
 
 HERE = Path(__file__).resolve().parent
 PAIRS = 20
@@ -56,7 +56,7 @@ def set_profiling(library, enabled):
 def worker(output):
     marker = roctx()
     set_profiling(marker, False)
-    tune = runpy.run_path(str(HERE / "tune.py"))
+    tune = vars(tuning)
     data = tune["inputs"](2026110413)
     config = tune["MODULE"]["SELECTED_CONFIG"]
     implementations = {

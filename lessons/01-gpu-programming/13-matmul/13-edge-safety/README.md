@@ -158,10 +158,10 @@ Timing uses warm row-major BF16 GPU inputs, a preallocated BF16 output, and the 
 Run from the repository root:
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/13-edge-safety/practice.py --check-only
+pixi run python lessons/01-gpu-programming/13-matmul/13-edge-safety/practice.py
 pixi run python lessons/01-gpu-programming/13-matmul/13-edge-safety/solution.py
-pixi run python lessons/01-gpu-programming/13-matmul/13-edge-safety/solution.py --shape 19 67 35 --check-only
-pixi run python lessons/01-gpu-programming/13-matmul/13-edge-safety/tune.py --shape 17 1032 8200 --output /tmp/edge-verification.json
+pixi run python lessons/01-gpu-programming/13-matmul/13-edge-safety/solution.py --shape 19 67 35
+pixi run python lessons/01-gpu-programming/13-matmul/13-edge-safety/tune.py --shape 17 1032 8200 > /tmp/edge-verification.json
 pixi run gpu-check
 ```
 

@@ -214,9 +214,9 @@ The [practice.py](practice.py) scaffold has two TODOs in the prefetch path:
 Keep the separate drain outside the loop. The `matmul_bf16()` and `solve()` defaults select prefetch; use `solve("serial")` in a filled practice to check the stage-06 ordering explicitly. Compare with the [worked solution](solution.py).
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/07-interleaved-loads/practice.py --check-only
-pixi run python lessons/01-gpu-programming/13-matmul/07-interleaved-loads/solution.py --check-only
-# Omit --check-only for the usual per-file GPU PyTorch comparison.
+pixi run python lessons/01-gpu-programming/13-matmul/07-interleaved-loads/practice.py
+pixi run python lessons/01-gpu-programming/13-matmul/07-interleaved-loads/solution.py
+pixi run matmul-bench --stage 07-interleaved-loads
 ```
 
 The unfilled practice reports `Practice not finished:`. After completing both expressions, it and the solution report `Exercise passed:` with the fixed main comparison `shapes_MNK: [(1024,1024,1024)]`, two patterns, and `first_four: [3,-6,-1,-3]`. Trace tolerances remain `rtol=0, atol=0.001`; seeded BF16 random checks use `rtol=0.016, atol=0.03125`, against independent CPU FP32 matmul rounded to BF16. Output starts as NaN; 16 trailing sentinels check stray writes.

@@ -66,26 +66,6 @@ pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01
 
 The [2D solution](2d/solution.py) checks all 66 decoded weights. The last column is `[2.0, 0.5]` because each output channel has its own tail scale.
 
-## Map each packed block to its scale
-
-Start with a single output channel. A full block has 16 packed bytes and one scale. With `G = math.ceil(K / 32)` blocks, use the same coordinate `(byte_in_block, block)` for both lookups.
-
-| View | Shape | Strides | Byte offset within the channel |
-| --- | --- | --- | --- |
-| Packed weights | `(16, G)` | `(1, 16)` | `byte_in_block + 16 * block` |
-| Scales | `(16, G)` | `(0, 1)` | `block` |
-
-**The zero stride broadcasts the scale.** Moving from byte 0 to byte 15 changes the packed offset while the scale offset stays fixed. Advancing the block changes the scale offset by one. Both nibbles in each byte use that scale.
-
-For a matrix, prepend the output channel to the coordinate. The packed layout advances by `math.ceil(K / 2)` bytes per channel, and the scale layout advances by `G` bytes per channel. For `K = 33`, the second block has only one stored byte per channel. The layouts describe a full 16-byte tile, so the kernel checks the packed row width before mapping a byte. A decoder also checks the logical weight count before using the final high nibble.
-
-In the [block layout practice](2d/block_layout_practice.py), fill in the scale layout using the shared block shape. The [solution](2d/block_layout_solution.py) checks every stored byte of a 56-weight vector and a `(2, 33)` matrix. For channel 1 of the matrix, the last byte maps to packed offset 33 and scale offset 3.
-
-```bash
-pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/2d/block_layout_practice.py
-pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/2d/block_layout_solution.py
-```
-
 ## Decode an individual weight with an identity layout
 
 Use an identity layout over the **logical** weights, with shape `(K,)` for a vector or `(N, K)` for a matrix. `fx.make_view` pairs it with a zero coordinate to create a coordinate-only view. `fx.flat_divide` groups the coordinates into 32-position tiles along K, and `fx.slice` selects the current tile. Each valid lane reads its own logical coordinate from that tile.
@@ -94,7 +74,19 @@ The practice programs use the same Torch fixtures and expected BF16 outputs as t
 
 In 1D, fill in the packed byte coordinate, nibble shift, and scale coordinate. Each lane selects a one-byte slice from each input and a one-element slice from the output. `fx.make_fragment_like` allocates lane-local fragments, and `fx.copy` loads the two input bytes into those fragments. The lane decodes and scales its value, writes it to its BF16 output fragment, and copies that fragment to its output slice.
 
-In 2D, define the memory movement before decoding, following the [naive matmul copy-plan walkthrough](../../../13-matmul/00-naive/README.md). Each block selects 16 packed bytes, one scale byte, and 32 output slots from one channel. All three tile views use the coordinate `(nibble_in_byte, byte_in_block)`. Fill in the packed and scale strides. The packed view advances once per byte, the scale stays fixed across the tile, and the output advances once per logical weight.
+### Map each packed block to its scale
+
+In the 2D exercise, define memory movement before decoding, following the [naive matmul copy-plan walkthrough](../../../13-matmul/00-naive/README.md). Each GPU block selects one channel and one MXFP4 block. A full block has 16 packed bytes, one scale byte, and 32 output values.
+
+All three tile views use shape `(2, 16)` and coordinate `(nibble_in_byte, byte_in_block)`. Fill in the packed and scale layouts, then use the nibble shift to select the code.
+
+| Tile view | Strides | Offset from the start of the block |
+| --- | --- | --- |
+| Packed weights | `(0, 1)` | `byte_in_block` in bytes |
+| Scales | `(0, 0)` | `0` in bytes |
+| Output | `(1, 2)` | `nibble_in_byte + 2 * byte_in_block` in BF16 elements |
+
+The packed view's zero stride along the first mode gives both nibbles the same source byte. The scale view has zero stride along both modes, so the entire tile uses the scale byte at the start of that view. Selecting a different channel or block changes the source bases.
 
 `fx.make_tiled_copy` uses one thread/value layout for both the 8-bit load plan and the 16-bit store plan. Each lane partitions the two input tiles with `partition_S` and its output tile with `partition_D`. Lanes 0 and 1 load the same packed byte and scale into their own register fragments. The nibble shift selects a different code in each lane. Each lane writes one BF16 register value and copies it back to its own output slot.
 

@@ -81,17 +81,17 @@ Fill two expressions in [practice.py](practice.py):
 The shared staging plan, output atom, LDS mapping, compute, prefetch schedule, and checker are supplied. Compare with the [solution](solution.py).
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/07a-buffer-access/practice.py --check-only
-pixi run python lessons/01-gpu-programming/13-matmul/07a-buffer-access/solution.py --check-only
+pixi run python lessons/01-gpu-programming/13-matmul/07a-buffer-access/practice.py
+pixi run python lessons/01-gpu-programming/13-matmul/07a-buffer-access/solution.py
 ```
 
 Run from the repository root. The unfinished starter reports `Practice not finished:`. The completed program reports two patterns and `first_four: [3,-6,-1,-3]` for the 1024³ problem. Every output is compared with CPU FP32 matmul of the quantized BF16 inputs, rounded to BF16. Trace tolerances are `rtol=0, atol=0.001`; random tolerances are `rtol=0.016, atol=0.03125`. NaN initialization catches missing stores; sixteen sentinels check stray writes. One-, two-, and three-stage boundary checks produce 64, 192, and 448 exactly. Dimensions contain full aligned tiles; no tails or K=0 path are implemented.
 
-Omit `--check-only` for the common GPU PyTorch timing comparison. This lesson makes no speedup claim. To inspect instruction selection:
+Run `pixi run matmul-bench --stage 07a-buffer-access` to compare the solution with GPU PyTorch. This lesson makes no speedup claim. To inspect instruction selection:
 
 ```bash
 FLYDSL_DUMP_IR=1 FLYDSL_DUMP_DIR=/tmp/flydsl-buffer-access \
-  pixi run python lessons/01-gpu-programming/13-matmul/07a-buffer-access/solution.py --check-only
+  pixi run python lessons/01-gpu-programming/13-matmul/07a-buffer-access/solution.py
 rg 'buffer_load|buffer_store|ds_store|v_wmma' /tmp/flydsl-buffer-access -g '*.s'
 ```
 

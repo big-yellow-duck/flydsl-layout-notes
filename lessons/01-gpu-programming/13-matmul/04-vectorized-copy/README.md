@@ -161,9 +161,9 @@ In [practice.py](practice.py), build four `TiledCopy` plans from the supplied at
 The remaining code partitions each source and destination, moves data, computes, and checks the full output. Compare each plan's logical slots with the supplied layouts and the [worked solution](solution.py).
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/04-vectorized-copy/practice.py --check-only
-pixi run python lessons/01-gpu-programming/13-matmul/04-vectorized-copy/solution.py --check-only
-# Omit --check-only to compare this kernel with GPU torch.matmul.
+pixi run python lessons/01-gpu-programming/13-matmul/04-vectorized-copy/practice.py
+pixi run python lessons/01-gpu-programming/13-matmul/04-vectorized-copy/solution.py
+pixi run matmul-bench --stage 04-vectorized-copy
 ```
 
 The unfilled practice reports `Practice not finished:`. After completing all four expressions, it prints `Exercise passed:` with `shapes_MNK: [(1024,1024,1024)]`, two patterns, and `first_four: [3,-6,-1,-3]`. The solution prints the same checkpoint. The checker compares every output against CPU FP32 matmul on the quantized inputs, rounded to BF16. Trace tolerance is `rtol=0, atol=0.001`; seeded random tolerance is `rtol=0.016, atol=0.03125`. Output starts as NaN, and 16 trailing sentinels check stray writes.
@@ -172,7 +172,7 @@ To inspect lowering rather than infer it from the atom's name:
 
 ```bash
 FLYDSL_DUMP_IR=1 FLYDSL_DUMP_DIR=/tmp/flydsl-vector-copy \
-  pixi run python lessons/01-gpu-programming/13-matmul/04-vectorized-copy/solution.py --check-only
+  pixi run python lessons/01-gpu-programming/13-matmul/04-vectorized-copy/solution.py
 rg 'global_load_b128|ds_store_b128|ds_load' /tmp/flydsl-vector-copy -g '*.s'
 ```
 

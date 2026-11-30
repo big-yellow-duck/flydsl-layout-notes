@@ -31,6 +31,7 @@ STAGES = (
     "07c-grouped-traversal",
     "08-parameter-tuning",
 )
+PRACTICE_4X4_STAGES = ("02-register-tiling", "03-shared-memory")
 
 
 def measure(launch, timing, repeats):
@@ -153,47 +154,46 @@ def arguments():
     )
     parser.add_argument("--repeats", type=int, default=20)
     parser.add_argument(
+        "--shape",
+        type=int,
+        nargs=3,
+        metavar=("M", "N", "K"),
+        help="override the default 1024 × 1024 × 1024 benchmark shape",
+    )
+    parser.add_argument(
         "--check-only", action="store_true", help="run correctness without timing"
     )
+    parser.add_argument(
+        "--stage", action="append", choices=STAGES, help="select a stage (repeatable)"
+    )
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument(
+        "--practice",
+        dest="source",
+        action="store_const",
+        const="practice.py",
+        help="benchmark the selected practice scripts",
+    )
+    source.add_argument(
+        "--practice-4x4",
+        dest="source",
+        action="store_const",
+        const="practice-4x4.py",
+        help="benchmark the alternate 4×4 practice scripts",
+    )
+    parser.set_defaults(source="solution.py")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("repeats must be positive")
+    if args.shape is not None and (min(args.shape) < 1 or args.check_only):
+        parser.error("--shape requires positive dimensions and a benchmark run")
+    available = PRACTICE_4X4_STAGES if args.source == "practice-4x4.py" else STAGES
+    args.stage = args.stage or available
+    if any(stage not in available for stage in args.stage):
+        parser.error(
+            "4×4 practice is available for 02-register-tiling and 03-shared-memory"
+        )
     return args
-
-
-def lesson_main(kernel, solve, name, *, check_only=False, right_layout="row-major"):
-    """Shared CLI for each matmul solution and completed practice."""
-    # On an APU, multithreaded CPU references can compete for the GPU power budget.
-    torch.set_num_threads(1)
-    args = None if check_only else arguments()
-    try:
-        print("Exercise passed:", solve(), flush=True)
-        if check_only or args.check_only:
-            return
-        metadata, rows = comparison(
-            {name: kernel}, args.timing, args.repeats, right_layout=right_layout
-        )
-    except NotImplementedError as error:
-        raise SystemExit(f"Practice not finished: {error}") from None
-    print(
-        f"GPU: {metadata['gpu']} | BF16 inputs/output, FP32 accumulation | M=N=K=1024"
-    )
-    print(
-        f"B layout: {metadata['right_layout']}, strides {tuple(metadata['right_stride'])}; packing excluded"
-    )
-    if metadata["fallback"]:
-        print(metadata["fallback"])
-    print(f"Timing: {metadata['timing']} ({metadata['timing_note']})")
-    print(f"Median of five batches, {args.repeats} launches per batch; three warm-ups.")
-    print(f"{'GPU implementation':<28} {'ms':>12} {'TFLOP/s':>12}")
-    for row in rows:
-        ms = f"{row['ms']:.4f}" if row["ms"] is not None else "unavailable"
-        tflops = (
-            f"{row['effective_TFLOP_s']:.3f}"
-            if row["effective_TFLOP_s"] is not None
-            else "unavailable"
-        )
-        print(f"{row['kernel']:<28} {ms:>12} {tflops:>12}")
 
 
 def main():
@@ -206,26 +206,33 @@ def main():
         )
     modules = {
         stage: runpy.run_path(
-            str(ROOT / "lessons/01-gpu-programming/13-matmul" / stage / "solution.py")
+            str(ROOT / "lessons/01-gpu-programming/13-matmul" / stage / args.source)
         )
-        for stage in STAGES
+        for stage in args.stage
     }
-    if args.check_only:
+    try:
+        if args.check_only:
+            for stage, module in modules.items():
+                print(stage, module["solve"]())
+            return
+        # Compare each kernel against PyTorch with the same physical B layout.
+        groups = {}
         for stage, module in modules.items():
-            print(stage, module["solve"]())
-        return
-    # Compare each kernel against PyTorch with the SAME physical B layout.
-    groups = {}
-    for stage, module in modules.items():
-        layout = module.get("RIGHT_LAYOUT", "row-major")
-        groups.setdefault(layout, {})[stage] = module["matmul_bf16"]
-    for layout, kernels in groups.items():
-        metadata, rows = comparison(
-            kernels, args.timing, args.repeats, right_layout=layout
-        )
-        print(json.dumps(metadata))
-        for row in rows:
-            print(json.dumps(row), flush=True)
+            layout = module.get("RIGHT_LAYOUT", "row-major")
+            groups.setdefault(layout, {})[stage] = module["matmul_bf16"]
+        for layout, kernels in groups.items():
+            metadata, rows = comparison(
+                kernels,
+                args.timing,
+                args.repeats,
+                right_layout=layout,
+                shape=tuple(args.shape) if args.shape else (1024, 1024, 1024),
+            )
+            print(json.dumps(metadata))
+            for row in rows:
+                print(json.dumps(row), flush=True)
+    except NotImplementedError as error:
+        raise SystemExit(f"Practice not finished: {error}") from None
 
 
 if __name__ == "__main__":

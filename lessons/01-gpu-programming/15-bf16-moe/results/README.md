@@ -22,7 +22,7 @@ The matched 256-token balanced case drops from 171.81 to 152.38 µs when SwiGLU 
 
 ```bash
 pixi run python lessons/01-gpu-programming/15-bf16-moe/benchmark.py \
-  --tune --rounds 5 --iterations 12 --seed 31
+  --tune --rounds 5 --iterations 12 --seed 31 > /tmp/moe-sweep.json
 ```
 
 ## Wider projections
@@ -46,7 +46,7 @@ The trace shows seven kernels for fused group-and-reduce and eight for the separ
 ```bash
 pixi run python lessons/01-gpu-programming/15-bf16-moe/benchmark.py \
   --case 256,512,32,384,2,balanced --only grouped fused-grouped fused-atomic \
-  --rounds 2 --iterations 12 --trace /tmp/moe-traces
+  --rounds 2 --iterations 12 --trace /tmp/moe-traces > /tmp/moe-phase-profile.json
 ```
 
 ## vLLM Triton comparison
@@ -68,5 +68,5 @@ Run the following command in the image with FlyDSL 0.4.1 on the import path.
 ```bash
 python lessons/01-gpu-programming/15-bf16-moe/benchmark.py --vllm \
   --only naive grouped fused-grouped fused-auto vllm-triton \
-  --rounds 5 --iterations 16 --seed 43
+  --rounds 5 --iterations 16 --seed 43 > /tmp/moe-vllm-triton.json
 ```

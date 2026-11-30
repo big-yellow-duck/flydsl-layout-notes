@@ -7,13 +7,14 @@ import math
 import random
 import runpy
 import statistics
+import sys
 import time
 from pathlib import Path
 
 import torch
+from common import make_inputs, reference
 
 ROOT = Path(__file__).resolve().parent
-COMMON = runpy.run_path(str(ROOT / "common.py"))
 LESSONS = {
     name: runpy.run_path(str(ROOT / path / "solution.py"))
     for name, path in (
@@ -234,7 +235,7 @@ def route_stats(ids, experts, block_m):
 
 def run_case(case, args):
     shape, routing = case[:-1], case[-1]
-    inputs = COMMON["make_inputs"](*shape, routing=routing, seed=args.seed)
+    inputs = make_inputs(*shape, routing=routing, seed=args.seed)
     experts = torch.randperm(
         shape[2], generator=torch.Generator().manual_seed(args.seed)
     )
@@ -244,8 +245,8 @@ def run_case(case, args):
     changed = gpu[3].clone()
     changed[::2] = -1
     changed[1::2] = torch.arange(shape[-1], dtype=changed.dtype, device=changed.device)
-    changed_expected = COMMON["reference"](*inputs[:3], changed.cpu(), inputs[4]).cuda()
-    expected = COMMON["reference"](*inputs).cuda()
+    changed_expected = reference(*inputs[:3], changed.cpu(), inputs[4]).cuda()
+    expected = reference(*inputs).cuda()
     output = torch.empty_like(gpu[0])
     launches = callbacks(shape, gpu, inputs[3], output, args.tune, args.vllm)
     if args.only:
@@ -270,7 +271,7 @@ def run_case(case, args):
         }
         for mode, samples in all_samples.items()
     }
-    print(case, medians, flush=True)
+    print(case, medians, file=sys.stderr, flush=True)
     if args.trace:
         trace = Path(args.trace)
         trace.mkdir(parents=True, exist_ok=True)
@@ -310,7 +311,6 @@ def main():
     parser.add_argument("--nodes", type=int, default=6)
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--iterations", type=int, default=12)
-    parser.add_argument("--output", type=Path)
     parser.add_argument(
         "--trace", type=Path, help="Write per-kernel Chrome traces for direct launches"
     )
@@ -331,9 +331,7 @@ def main():
         "rounds": args.rounds,
         "cases": [run_case(case, args) for case in (args.cases or DEFAULT_CASES)],
     }
-    if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(details, indent=2) + "\n")
+    print(json.dumps(details, indent=2))
 
 
 if __name__ == "__main__":

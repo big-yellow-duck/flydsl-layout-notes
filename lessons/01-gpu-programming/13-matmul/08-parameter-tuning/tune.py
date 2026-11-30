@@ -1,9 +1,9 @@
 """Search on training inputs, then verify a locked configuration on held-out inputs.
 
 Run: pixi run python lessons/01-gpu-programming/13-matmul/08-parameter-tuning/tune.py \
-    --sweep --timing direct-host --output /tmp/flydsl-tile-search.json
+    --sweep --timing direct-host > /tmp/flydsl-tile-search.json
 Run: pixi run python lessons/01-gpu-programming/13-matmul/08-parameter-tuning/tune.py \
-    --verify --timing direct-host --output /tmp/flydsl-tile-verification.json
+    --verify --timing direct-host > /tmp/flydsl-tile-verification.json
 """
 
 import argparse
@@ -13,9 +13,9 @@ import inspect
 import json
 import platform
 import random
-import runpy
 import socket
 import statistics
+import sys
 import time
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
@@ -24,12 +24,13 @@ from importlib.metadata import version
 from itertools import product
 from pathlib import Path
 
+import solution
 import torch
 
 torch.set_num_threads(1)  # Keep CPU reference checks from occupying APU cores.
 
 HERE = Path(__file__).resolve().parent
-MODULE = runpy.run_path(str(HERE / "solution.py"))
+MODULE = vars(solution)
 Config = MODULE["Config"]
 BUILD = MODULE["_matmul_bf16"]._original_func
 SHAPE = (1024, 1024, 1024)
@@ -271,7 +272,7 @@ def prepare(traversal_group_m=8, extended=False):
             validate(launch, trace_data, True)
             validate(launch, training_data)
             accepted.append((config, launch))
-            print("CHECKED", config.name, flush=True)
+            print("CHECKED", config.name, file=sys.stderr, flush=True)
         except (RuntimeError, AssertionError, ValueError) as error:
             failures.append(
                 {
@@ -280,7 +281,9 @@ def prepare(traversal_group_m=8, extended=False):
                     "error": type(error).__name__ + ": " + str(error),
                 }
             )
-            print("REJECTED", config.name, str(error)[:200], flush=True)
+            print(
+                "REJECTED", config.name, str(error)[:200], file=sys.stderr, flush=True
+            )
     return accepted, failures, training_data
 
 
@@ -301,7 +304,13 @@ def sweep(timing, traversal_group_m=8, extended=False):
             **measure,
         }
         rows.append(row)
-        print("MEASURED", config.name, round(measure["paired_ratio"], 4), flush=True)
+        print(
+            "MEASURED",
+            config.name,
+            round(measure["paired_ratio"], 4),
+            file=sys.stderr,
+            flush=True,
+        )
     if not rows:
         raise RuntimeError("No correct candidate")
     rows.sort(key=lambda row: row["paired_ratio"])
@@ -335,7 +344,7 @@ def idle_probe():
 
 
 def verify(config, seeds, timing):
-    print("LOCKED", config.name, flush=True)
+    print("LOCKED", config.name, file=sys.stderr, flush=True)
     checkpoint = MODULE["solve"](config, shape=SHAPE)
     kernel = partial(MODULE["matmul_bf16"], config=config)
     rounds = []
@@ -361,7 +370,12 @@ def verify(config, seeds, timing):
             }
             rounds.append(row)
             print(
-                "HELDOUT", seed, repetition, round(row["paired_ratio"], 4), flush=True
+                "HELDOUT",
+                seed,
+                repetition,
+                round(row["paired_ratio"], 4),
+                file=sys.stderr,
+                flush=True,
             )
     worst = max(row["paired_ratio"] for row in rounds)
     status = (
@@ -412,7 +426,6 @@ def main():
         action="store_true",
         help="search wider tiles with eight-wave blocks",
     )
-    parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--timing", choices=("graph-host", "direct-host"), default="direct-host"
     )
@@ -424,8 +437,6 @@ def main():
         help="output tile rows per group; defaults to Config.traversal_group_m",
     )
     args = parser.parse_args()
-    if args.output.exists():
-        parser.error("Use a fresh output file to retain prior measurements")
     SHAPE = tuple(args.shape)
     if any(size <= 0 for size in SHAPE):
         parser.error("shape dimensions must be positive")
@@ -453,11 +464,9 @@ def main():
         report = sweep(args.timing, traversal_group_m, extended)
     else:
         report = verify(config, args.seeds, args.timing)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2) + "\n")
-    print("SAVED", args.output, flush=True)
     if args.verify:
-        print("STATUS", report["performance_status"], flush=True)
+        print("STATUS", report["performance_status"], file=sys.stderr, flush=True)
+    print(json.dumps(report, indent=2), flush=True)
 
 
 if __name__ == "__main__":

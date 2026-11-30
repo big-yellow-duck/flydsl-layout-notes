@@ -1133,7 +1133,6 @@ def main():
     course = globals().get("_COURSE_CHECK_ONLY", False)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shape", type=int, nargs=3, default=TRACE_SHAPE)
-    parser.add_argument("--check-only", action="store_true")
     parser.add_argument("--edge-checks", action="store_true")
     args = parser.parse_args([] if course else None)
     shapes = SHAPES if course else (tuple(args.shape),)
@@ -1144,9 +1143,6 @@ def main():
     if args.edge_checks:
         check_edges()
         print("MXFP8 edge checks passed", flush=True)
-    if not course and not args.check_only:
-        benchmark = runpy.run_path(str(Path(__file__).with_name("tune.py")))
-        print(benchmark["compare"](shape), flush=True)
 
 
 if __name__ == "__main__":

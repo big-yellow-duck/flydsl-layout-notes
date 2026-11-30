@@ -71,14 +71,19 @@ def main():
     completed = complete_practice()
     (args.output / "completed-practice-source.txt").write_text(completed)
 
-    def execute(label, command):
+    def execute(label, command, *, report=None):
         print("START", label, flush=True)
-        with (args.output / f"{label}.log").open("w") as log:
-            result = subprocess.run(
-                command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=False
-            )
+        log_path = args.output / f"{label}.log"
+        with log_path.open("w") as log:
+            if report is None:
+                result = subprocess.run(
+                    command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT
+                )
+            else:
+                with report.open("w") as output:
+                    result = subprocess.run(command, cwd=ROOT, stdout=output, stderr=log)
         if result.returncode:
-            raise RuntimeError(f"{label} failed: {args.output / (label + '.log')}")
+            raise RuntimeError(f"{label} failed: {log_path}")
         print("DONE", label, result.returncode, flush=True)
 
     for shape, config in defaults.items():
@@ -99,9 +104,8 @@ def main():
                     timing,
                     "--seeds",
                     *map(str, args.seeds),
-                    "--output",
-                    str(args.output / f"{key}-{timing}.json"),
                 ],
+                report=args.output / f"{key}-{timing}.json",
             )
         execute(
             "inspect-" + key,

@@ -144,9 +144,9 @@ All modes reported zero scratch. The swizzle reduced the conflict numerator by 7
 In [practice.py](practice.py), TODO 1 constructs the native swizzle descriptor. TODO 2 composes it with `a_lds_base_layout` and zero offset. The surrounding staging, MMA, padded comparison path, and checker are supplied. The default `swizzle` path reaches both TODOs; leave the compile-time mode unchanged while completing them.
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/06-lds-swizzle/practice.py --check-only
-pixi run python lessons/01-gpu-programming/13-matmul/06-lds-swizzle/solution.py --check-only
-# Omit --check-only for the usual per-file GPU PyTorch timing comparison.
+pixi run python lessons/01-gpu-programming/13-matmul/06-lds-swizzle/practice.py
+pixi run python lessons/01-gpu-programming/13-matmul/06-lds-swizzle/solution.py
+pixi run matmul-bench --stage 06-lds-swizzle
 ```
 
 The starter reports `Practice not finished:`. A completed practice and solution report `Exercise passed:` with `shapes_MNK: [(1024,1024,1024)]`, two patterns, and `first_four: [3,-6,-1,-3]`. Trace tolerances are `rtol=0, atol=0.001`; random tolerances are `rtol=0.016, atol=0.03125`. Output starts as NaN. The profiling driver additionally checks all three layout modes; it never treats a performance improvement as a correctness requirement.

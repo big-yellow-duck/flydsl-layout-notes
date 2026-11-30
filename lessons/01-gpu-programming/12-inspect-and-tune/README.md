@@ -44,9 +44,9 @@ Both rows assign the same four positions to thread 2. The diagram changes the re
 
 ## Practice
 
-Fill `atom` with the expression above. The checker compares each variant's complete output against the source before timing. Keep that correctness check when experimenting.
+Fill `atom` with the expression above. The checker compares each variant's complete output against the source. Keep that correctness check when experimenting.
 
-The benchmark warms up each specialization, then takes the median of five batches of 20 launches using GPU events. Compilation occurs before timing. If the median GPU event duration is zero, the checker still verifies the copied values and reports `ms` and `effective_GB_s` as `None` with `timing_status: GPU event timing unavailable`; those results cannot be used to compare performance. Effective bandwidth is `2 * count * sizeof(float32) / elapsed_seconds`, counting one read and one write. It is an application-level byte rate, not a measurement of physical DRAM transactions.
+The benchmark checks each specialization, warms it up, and takes the median of five batches of 20 launches using GPU events. Compilation occurs before timing. If the median duration is zero, it reports `ms` and `effective_GB_s` as JSON `null` with `timing_status` set to `GPU event timing unavailable`. Effective bandwidth is `2 * count * sizeof(float32) / elapsed_seconds`, counting one read and one write.
 
 Repeated buffers can be cached. Event intervals can include gaps between host launches, and GPU clocks, contention, and thermal state affect results. There is deliberately no assertion that one width must win. Repeat runs and compare distributions before making a performance claim.
 
@@ -95,6 +95,7 @@ From the repository root in the pinned FlyDSL/ROCm environment:
 ```bash
 pixi run python lessons/01-gpu-programming/12-inspect-and-tune/practice.py
 pixi run python lessons/01-gpu-programming/12-inspect-and-tune/solution.py
+pixi run python lessons/01-gpu-programming/12-inspect-and-tune/benchmark.py
 ```
 
 In the starter exercise, an incomplete expression raises `Practice not finished` during tracing. Complete the TODOs, run the checker, then compare the [worked solution](solution.py). The supplied launch and checker define the example: the kernel performs the GPU work, while the host prepares buffers and validates the result.

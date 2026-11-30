@@ -184,7 +184,7 @@ LDS lets one thread publish values that another thread later reads, so B can use
 Run from the repository root:
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/12-operand-paths/practice.py --check-only
+pixi run python lessons/01-gpu-programming/13-matmul/12-operand-paths/practice.py
 pixi run python lessons/01-gpu-programming/13-matmul/12-operand-paths/solution.py
 pixi run python lessons/01-gpu-programming/13-matmul/12-operand-paths/ownership.py
 pixi run gpu-check

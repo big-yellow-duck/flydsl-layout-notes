@@ -46,9 +46,9 @@ Fill the two expressions in [practice.py](practice.py).
 The trace begins with **`[-1,4,16,0]`**, with a small FP32 residual allowed for zero. The checker compares full outputs with CPU FP32 arithmetic rounded to BF16. It includes both A routes, every suffix length from one through seven, independent wave groups, exact and poisoned backing storage, nonfinite A inputs, output and workspace sentinels, and empty split-K slots. [Worked solution](solution.py)
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/15-edge-load-widths/practice.py --check-only
+pixi run python lessons/01-gpu-programming/13-matmul/15-edge-load-widths/practice.py
 pixi run python lessons/01-gpu-programming/13-matmul/15-edge-load-widths/solution.py
-pixi run python lessons/01-gpu-programming/13-matmul/15-edge-load-widths/tune.py --timing both --seeds 3444 3555 3666 --output /tmp/mixed-widths.json
+pixi run python lessons/01-gpu-programming/13-matmul/15-edge-load-widths/tune.py --timing both --seeds 3444 3555 3666 > /tmp/mixed-widths.json
 ```
 
 ## Measure the gain
@@ -85,7 +85,7 @@ The tuned default uses a `32×128×64` tile, two cooperating N waves, A staging 
 The table shows medians across the five verification rounds on `gfx1151`. The tuned config takes 48.0% less time than the original config and 39.4% less time than Torch. Its paired tuned/Torch ratios range from 0.603 to 0.615. [Full search, finalist ranking, and verification](results/long-odd-tuning.json)
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/15-edge-load-widths/tune_long_odd.py --output /tmp/long-odd-tuning.json
+pixi run python lessons/01-gpu-programming/13-matmul/15-edge-load-widths/tune_long_odd.py > /tmp/long-odd-tuning.json
 ```
 
 ## Tuned shape defaults

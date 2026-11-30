@@ -239,7 +239,7 @@ Reproduce the paired host verification with a fresh output path:
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/08-parameter-tuning/tune.py \
   --verify --timing direct-host --config 128,128,32,1,4 --traversal-group-m 8 \
-  --seeds 2026110601 2026110602 2026110603 --output /tmp/native-layout-heldout.json
+  --seeds 2026110601 2026110602 2026110603 > /tmp/native-layout-heldout.json
 ```
 
 ## Select a configuration for a rectangular workload
@@ -271,21 +271,23 @@ Run the selected configuration or verify it on fresh inputs:
 
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/08-parameter-tuning/solution.py \
+  --shape 1024 4096 2048
+pixi run matmul-bench --stage 08-parameter-tuning \
   --shape 1024 4096 2048 --timing gpu-event --repeats 100
 pixi run python lessons/01-gpu-programming/13-matmul/08-parameter-tuning/tune.py \
   --shape 1024 4096 2048 --verify --timing direct-host \
   --seeds 2026110610 2026110611 2026110612 2026110613 2026110614 2026110615 \
-  --output /tmp/rectangular-heldout.json
+  > /tmp/rectangular-heldout.json
 ```
 
 To search again, use fresh output paths and reserve new seeds for verification:
 
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/08-parameter-tuning/tune.py \
-  --shape 1024 4096 2048 --sweep --traversal-group-m 2 --output /tmp/rectangular-search.json
+  --shape 1024 4096 2048 --sweep --traversal-group-m 2 > /tmp/rectangular-search.json
 pixi run python lessons/01-gpu-programming/13-matmul/08-parameter-tuning/tune.py \
   --shape 1024 4096 2048 --sweep --extended \
-  --output /tmp/rectangular-wide-search.json
+  > /tmp/rectangular-wide-search.json
 ```
 
 `--extended` searches wider output tiles with eight-wave blocks as a separate search space. Validation uses the selected problem dimensions and requires complete matrix tiles and row groups. There is no general tail path. The course-wide correctness checker tests both locked shapes in this lesson; the shared full-series benchmark retains its original 1024³ workload. Both the solution and completed practice accept `--shape M N K`.
@@ -297,21 +299,21 @@ pixi run python lessons/01-gpu-programming/13-matmul/08-parameter-tuning/tune.py
 Run from the repository root:
 
 ```bash
-pixi run python lessons/01-gpu-programming/13-matmul/08-parameter-tuning/practice.py --check-only
+pixi run python lessons/01-gpu-programming/13-matmul/08-parameter-tuning/practice.py
 pixi run python lessons/01-gpu-programming/13-matmul/08-parameter-tuning/solution.py
 pixi run python lessons/01-gpu-programming/13-matmul/08-parameter-tuning/ownership.py
 ```
 
-The starter reports `Practice not finished:`. The solution and completed practice check the full trace/random product against a CPU reference and return the trace checkpoint `[3,-6,-1,-3]`. One-, two-, and three-K-tile cases separately check the prefetch prologue, handoffs, and drain. The ordinary solution command also prints the native/PyTorch timing comparison.
+The starter reports `Practice not finished:`. The solution and completed practice check the full trace/random product against a CPU reference and return the trace checkpoint `[3,-6,-1,-3]`. One-, two-, and three-K-tile cases separately check the prefetch prologue, handoffs, and drain. Run `tune.py --verify` for the native/PyTorch timing comparison.
 
 To explore another configuration, run a fresh search and verify its winner. Replace `--config` with the selected tuple and use new verification seeds after each retune:
 
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/08-parameter-tuning/tune.py \
-  --sweep --timing direct-host --output /tmp/tile-search.json
+  --sweep --timing direct-host > /tmp/tile-search.json
 pixi run python lessons/01-gpu-programming/13-matmul/08-parameter-tuning/tune.py \
   --verify --timing direct-host --config 128,128,32,1,4 --traversal-group-m 8 \
-  --seeds 2026110410 2026110411 2026110412 --output /tmp/tile-heldout.json
+  --seeds 2026110410 2026110411 2026110412 > /tmp/tile-heldout.json
 ```
 
 The [profiler](profile.py) compares GPU dispatch durations and LDS counters; the [inspector](inspect_kernel.py) checks generated WMMA and static register/LDS usage:

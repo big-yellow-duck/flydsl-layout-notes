@@ -1,15 +1,11 @@
 """Decode MXFP4 from the logical coordinate each lane owns."""
 
 import math
-import runpy
-from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
 from flydsl._mlir.dialects import llvm
-
-_check_decode = runpy.run_path(str(Path(__file__).with_name("solution.py")))["solve"]
 
 BLOCK_THREADS = 32
 
@@ -123,7 +119,24 @@ def dequantize_layout(b_packed, b_scales, weight_count):
 
 
 def solve():
-    return _check_decode(dequantize_layout)
+    """Check every output value, including the transition into a partial block."""
+    for weight_count, packed_count, scale_bytes in (
+        (32, 16, [126]),
+        (24, 12, [126]),
+        (23, 12, [126]),
+        (56, 28, [126, 128]),
+    ):
+        # Low code 0x2 decodes to 1.0. High code 0x3 decodes to 1.5.
+        b_packed = torch.full((packed_count,), 0x32, dtype=torch.uint8, device="cuda")
+        b_scales = torch.tensor(scale_bytes, dtype=torch.uint8, device="cuda")
+        actual = dequantize_layout(b_packed, b_scales, weight_count)
+        # Scale 126 halves the values. Scale 128 doubles the values in the tail.
+        expected = ([0.5, 0.75] * 16 + [2.0, 3.0] * 12)[:weight_count]
+        torch.testing.assert_close(
+            actual.cpu(), torch.tensor(expected, dtype=torch.bfloat16), rtol=0, atol=0
+        )
+
+    return "32, 24, 23, and 56 weights decoded. Weight 32 of the last vector is 2.0."
 
 
 if __name__ == "__main__":

@@ -1,13 +1,14 @@
 """Validate and compare edge-safe GEMMs with GPU Torch using matched timing.
 
 Run: pixi run python lessons/01-gpu-programming/13-matmul/13-edge-safety/tune.py \
-    --shape 17 1032 8200 --output /tmp/edge-timing.json
+    --shape 17 1032 8200 > /tmp/edge-timing.json
 """
 
 import argparse
 import hashlib
 import json
 import runpy
+import sys
 from dataclasses import asdict
 from functools import partial
 from pathlib import Path
@@ -49,6 +50,7 @@ def print_comparison(report):
         f"{report['kernel_tflops']:.4g} effective TFLOP/s\n"
         f"  Torch   {report['torch_ms']:.6f} ms  "
         f"{report['torch_tflops']:.4g} effective TFLOP/s",
+        file=sys.stderr,
         flush=True,
     )
 
@@ -89,10 +91,7 @@ def main():
     parser.add_argument("--batches", type=int, default=7)
     parser.add_argument("--repeats", type=int, default=10)
     parser.add_argument("--config", help="Explicit JSON config object")
-    parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    if args.output.exists():
-        parser.error("Use a fresh output path")
     shape = tuple(args.shape)
     config = (
         MODULE["Config"](**json.loads(args.config))
@@ -110,6 +109,7 @@ def main():
             training.append(row)
             print(
                 json.dumps({"training": candidate.name, "ratio": row["paired_ratio"]}),
+                file=sys.stderr,
                 flush=True,
             )
         config = MODULE["Config"](
@@ -148,10 +148,7 @@ def main():
             row["paired_ratio"] <= 1.05 for row in rows
         ),
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(report, indent=2) + "\n")
-    for row in rows:
-        print(json.dumps(row), flush=True)
+    print(json.dumps(report, indent=2), flush=True)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ Choose settings by shape on the target GPU. The NVFP4 tuner searches both A and 
 
 ```bash
 pixi run python lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/tune.py \
-  --small-n --output /tmp/nvfp4-tuning.json
+  --small-n > /tmp/nvfp4-tuning.json
 ```
 
 [Previous · MXFP8 block-scale matmul](../02-mxfp8-blockscale/README.md) · [Quantized matmul](../README.md) · [Start · Read an NVFP4 weight](01-nvfp4-format/README.md)

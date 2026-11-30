@@ -5,6 +5,7 @@ import hashlib
 import json
 import runpy
 import statistics
+import sys
 from dataclasses import asdict
 from functools import partial
 from pathlib import Path
@@ -64,7 +65,11 @@ def compare(
 
 def print_comparison(report):
     m, n, k = report["shape_MNK"]
-    print(f"Median GPU matmul (M={m}, N={n}, K={k}, {report['timing']})", flush=True)
+    print(
+        f"Median GPU matmul (M={m}, N={n}, K={k}, {report['timing']})",
+        file=sys.stderr,
+        flush=True,
+    )
     for name, label in (
         ("mixed_width", "FlyDSL mixed-width"),
         ("single_width", "FlyDSL lesson 14"),
@@ -72,7 +77,11 @@ def print_comparison(report):
     ):
         ms = report["median_ms"][name]
         tflops = report["effective_tflops"][name]
-        print(f"  {label:19} {ms:.6f} ms  {tflops:.4g} effective TFLOP/s", flush=True)
+        print(
+            f"  {label:19} {ms:.6f} ms  {tflops:.4g} effective TFLOP/s",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def main():
@@ -84,12 +93,9 @@ def main():
     parser.add_argument("--seeds", type=int, nargs="+", default=(3111, 3222, 3333))
     parser.add_argument("--batches", type=int, default=7)
     parser.add_argument("--repeats", type=int, default=10)
-    parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.batches < 1 or args.repeats < 1:
         parser.error("--batches and --repeats must be positive")
-    if args.output.exists():
-        parser.error("Use a fresh output path")
 
     torch.set_num_threads(1)
     timings = ("graph-host", "direct-host") if args.timing == "both" else (args.timing,)
@@ -126,10 +132,7 @@ def main():
         "repeats_per_batch": args.repeats,
         "verification": rows,
     }
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with args.output.open("x") as output:
-        json.dump(report, output, indent=2)
-        output.write("\n")
+    print(json.dumps(report, indent=2), flush=True)
 
 
 if __name__ == "__main__":

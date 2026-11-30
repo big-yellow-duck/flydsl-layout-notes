@@ -29,6 +29,9 @@ Run the default decode and prefill cases from the repository root.
 pixi run python lessons/01-gpu-programming/15-bf16-moe/benchmark.py
 ```
 
+The benchmark writes one JSON report to stdout and sends case summaries to
+stderr. Redirect stdout to save the report.
+
 Add `--tune` for tile, traversal, prefetch, and GEMV K-lane candidates. Add `--trace /tmp/moe-traces` for per-kernel GPU traces. See the [gfx1151 results](results/README.md) for timing scope and comparisons.
 
 [Previous · Quantized matmul](../14-quantized-matmul/README.md) · [GPU programming](../README.md)
