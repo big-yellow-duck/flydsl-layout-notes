@@ -1,0 +1,5066 @@
+{
+  "device": "AMD Radeon 8060S Graphics",
+  "flydsl": "0.4.1",
+  "torch": "2.13.0+rocm10.1.0",
+  "lesson_sha256": "8b31fa14fd6c6ab14cff5cb2dde8d4747e8c068b612c0401cd2dbbe54dc9c4da",
+  "arch": "gfx1151",
+  "aiter_config_commit": "9de41aaf5c62e95991a7dfd93c374b5235bd2c4b",
+  "checkpoint": "amd/Qwen3.8-27B-Quark-AWQ-MXFP4@93245f7c00f1a8964b66a97c6e02e2fd09080be4",
+  "workload": "Layer-zero mlp_down and mlp_gate_up. Crops take the first N checkpoint rows before channel repacking. All schedules come from the corresponding uncropped PR shape and M. B through LDS.",
+  "selector": "Try stripe widths 32, 16, 8 output channels at launch. Require the stripe to fit the padded pitch, divide the group tile, assign an integral number of K lanes and rows per lane, and satisfy the prepared buffer base alignments. The second comparison starts at 16. These are fixed experimental policies.",
+  "selector_source": "def select(n, cfg, weights):\n    pitch = (n+7)//8*8\n    for w in (32,16,8):\n        bn = cfg.group_tile_n\n        threads = cfg.compute_threads\n        if w>pitch or bn%w or threads%(bn//w) or cfg.stage_k%(threads//(bn//w)):\n            continue\n        if weights.packed.data_ptr()%(w//2) or weights.scales.data_ptr()%min(w,16):\n            continue\n        r = (pitch%w)//8\n        return f'b{w}r{r}' if r else f'b{w}'\n    raise ValueError('No valid stripe')",
+  "loader": "Each lane owns a disjoint stripe. For the row alignment class and the count of valid eight-channel words, emit greedy naturally aligned copies up to 16 bytes inside the stripe. Zero missing words in the terminal stripe, route whole out-of-range lanes to the bounded descriptor end. A pitch divisible by the stripe width uses the earlier fixed-width kernel. Packed values and scales use separate segment plans. Retain the eight-entry-output LUT decode and LDS stores.",
+  "measurement": "Graph with four GEMMs, six replays per timing, seven randomly ordered paired batches per activation seed, three seeds per comparison. Timings are microseconds per GEMM with preparation excluded. median_us is the median of per-seed medians. paired_percent is the median of within-seed median paired latency changes, positive is slower. The two caps are separate runs with their own controls.",
+  "correctness": "Replayed with sign-flipped packed nibbles, NaN-filled outputs and a trailing sentinel. Both paths checked against independently decoded checkpoint FP32 GEMM rounded to BF16. Additional small cases have poisoned input backing allocations, trailing output sentinel and workspace checks for split-K.",
+  "poisoned_cases": [
+    {
+      "m": 3,
+      "n": 1,
+      "k": 96,
+      "variant": "b8",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      }
+    },
+    {
+      "m": 3,
+      "n": 7,
+      "k": 96,
+      "variant": "b8",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      }
+    },
+    {
+      "m": 3,
+      "n": 9,
+      "k": 96,
+      "variant": "b16",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      }
+    },
+    {
+      "m": 3,
+      "n": 17,
+      "k": 96,
+      "variant": "b16r1",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      }
+    },
+    {
+      "m": 3,
+      "n": 25,
+      "k": 96,
+      "variant": "b32",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      }
+    },
+    {
+      "m": 3,
+      "n": 32,
+      "k": 96,
+      "variant": "b32",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      }
+    },
+    {
+      "m": 3,
+      "n": 33,
+      "k": 96,
+      "variant": "b32r1",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      }
+    },
+    {
+      "m": 3,
+      "n": 41,
+      "k": 96,
+      "variant": "b32r2",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      }
+    },
+    {
+      "m": 3,
+      "n": 49,
+      "k": 96,
+      "variant": "b32r3",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      }
+    },
+    {
+      "m": 3,
+      "n": 57,
+      "k": 96,
+      "variant": "b32",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      }
+    },
+    {
+      "m": 3,
+      "n": 65,
+      "k": 96,
+      "variant": "b32r1",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      }
+    },
+    {
+      "m": 3,
+      "n": 73,
+      "k": 96,
+      "variant": "b32r2",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      }
+    },
+    {
+      "m": 3,
+      "n": 81,
+      "k": 96,
+      "variant": "b32r3",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      }
+    },
+    {
+      "m": 3,
+      "n": 89,
+      "k": 96,
+      "variant": "b32",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      }
+    },
+    {
+      "m": 3,
+      "n": 73,
+      "k": 96,
+      "variant": "b16",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 16,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      }
+    },
+    {
+      "m": 3,
+      "n": 73,
+      "k": 96,
+      "variant": "b8",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 16,
+        "stage_k": 16,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      }
+    }
+  ],
+  "host_segment_check": {
+    "plans": 121776,
+    "logical_n": "1..257",
+    "rows": "0..7",
+    "stripe_channels": [
+      8,
+      16,
+      32
+    ],
+    "bytes_per_eight_channels": [
+      4,
+      8
+    ],
+    "assertions": "Every valid word exactly once, aligned within row, minimum number of power-of-two transactions under the 16-byte cap by independent dynamic programming."
+  },
+  "isa_probe": {
+    "shape_mnk": [
+      17,
+      65,
+      96
+    ],
+    "variant": "b32r1",
+    "op_counts_including_A": {
+      "buffer_load_b32": 30,
+      "buffer_load_b64": 29,
+      "buffer_load_b128": 23,
+      "v_perm_b32": 48
+    }
+  },
+  "max32_rows": [
+    {
+      "projection": "mlp_down",
+      "n": 5095,
+      "k": 17408,
+      "m": 8,
+      "variant": "b32r1",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              252.0923415819804,
+              245.9788719813029,
+              247.58529663085938,
+              250.25204817454022,
+              253.66540749867755,
+              253.7204623222351,
+              256.45246108373004
+            ],
+            "b32r1": [
+              328.3931612968445,
+              331.86157544453937,
+              332.115372021993,
+              337.84810702006024,
+              337.23191420237225,
+              335.5135917663574,
+              334.0340852737427
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r1"
+            ],
+            [
+              "b8",
+              "b32r1"
+            ],
+            [
+              "b32r1",
+              "b8"
+            ],
+            [
+              "b32r1",
+              "b8"
+            ],
+            [
+              "b32r1",
+              "b8"
+            ],
+            [
+              "b32r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r1"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32r1": [
+              351.5429099400838,
+              353.32802931467694,
+              346.18425369262695,
+              340.07569154103595,
+              346.0973898569743,
+              326.63307587305707,
+              343.0832624435425
+            ],
+            "b8": [
+              249.44223960240683,
+              248.689075311025,
+              248.7041155497233,
+              249.91311629613242,
+              252.81375646591187,
+              244.32400862375894,
+              243.97496382395425
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r1"
+            ],
+            [
+              "b8",
+              "b32r1"
+            ],
+            [
+              "b8",
+              "b32r1"
+            ],
+            [
+              "b32r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r1"
+            ],
+            [
+              "b32r1",
+              "b8"
+            ],
+            [
+              "b32r1",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32r1": [
+              356.6895325978597,
+              343.82633368174237,
+              358.6282730102539,
+              349.8679796854655,
+              378.91582647959393,
+              353.73882452646893,
+              377.40790843963623
+            ],
+            "b8": [
+              249.0380803743998,
+              250.65286954243976,
+              255.58408101399738,
+              256.4490834871928,
+              271.4380423227946,
+              253.3514102300008,
+              268.49575837453204
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r1"
+            ],
+            [
+              "b32r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r1"
+            ],
+            [
+              "b32r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r1"
+            ],
+            [
+              "b32r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r1"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32r1": 346.0973898569743,
+        "b8": 252.0923415819804
+      },
+      "paired_percent_by_seed": [
+        32.9435958681636,
+        39.19522518854921,
+        39.62378350502691
+      ],
+      "paired_percent": 39.19522518854921
+    },
+    {
+      "projection": "mlp_down",
+      "n": 5103,
+      "k": 17408,
+      "m": 8,
+      "variant": "b32r2",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              240.67862828572592,
+              242.49045054117838,
+              244.2237933476766,
+              239.28586641947427,
+              240.27117093404135,
+              242.90959040323892,
+              245.14053265253702
+            ],
+            "b32r2": [
+              318.08992226918537,
+              317.9713686307271,
+              308.10729662577313,
+              327.22095648447674,
+              320.1088309288025,
+              325.9718418121338,
+              324.53737656275433
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r2"
+            ],
+            [
+              "b8",
+              "b32r2"
+            ],
+            [
+              "b32r2",
+              "b8"
+            ],
+            [
+              "b32r2",
+              "b8"
+            ],
+            [
+              "b32r2",
+              "b8"
+            ],
+            [
+              "b32r2",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r2"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32r2": [
+              347.3297754923503,
+              339.9004141489665,
+              339.08553918202716,
+              330.3736249605815,
+              347.98602263132733,
+              317.40862131118774,
+              330.03966013590497
+            ],
+            "b8": [
+              255.61749935150146,
+              250.30221541722614,
+              245.19570668538412,
+              248.52212270100912,
+              254.65895732243854,
+              243.39554707209268,
+              244.3340023358663
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r2"
+            ],
+            [
+              "b8",
+              "b32r2"
+            ],
+            [
+              "b8",
+              "b32r2"
+            ],
+            [
+              "b32r2",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r2"
+            ],
+            [
+              "b32r2",
+              "b8"
+            ],
+            [
+              "b32r2",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32r2": [
+              353.37817668914795,
+              328.748881816864,
+              346.99416160583496,
+              333.4145148595174,
+              337.8097216288249,
+              324.56908623377484,
+              329.1262586911519
+            ],
+            "b8": [
+              256.94503386815387,
+              252.8638243675232,
+              253.93754243850708,
+              249.93149439493814,
+              254.06783819198608,
+              244.74145968755087,
+              249.761164188385
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r2"
+            ],
+            [
+              "b32r2",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r2"
+            ],
+            [
+              "b32r2",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r2"
+            ],
+            [
+              "b32r2",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r2"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32r2": 333.4145148595174,
+        "b8": 248.52212270100912
+      },
+      "paired_percent_by_seed": [
+        32.3882970519423,
+        35.79600707184716,
+        32.96044238923281
+      ],
+      "paired_percent": 32.96044238923281
+    },
+    {
+      "projection": "mlp_down",
+      "n": 5111,
+      "k": 17408,
+      "m": 1,
+      "variant": "b32r3",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              277.5532007217407,
+              262.36553986867267,
+              255.25178511937457,
+              248.84265661239624,
+              249.85800186793008,
+              229.53375180562338,
+              231.58099253972372
+            ],
+            "b32r3": [
+              309.1927170753479,
+              309.91413195927936,
+              309.07754103342694,
+              311.1147880554199,
+              311.2867871920268,
+              319.35904423395795,
+              333.73355865478516
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32r3": [
+              352.52487659454346,
+              353.3480962117513,
+              323.6440022786458,
+              325.12350877126056,
+              330.4070830345154,
+              315.7988389333089,
+              316.61542256673175
+            ],
+            "b8": [
+              243.5474991798401,
+              243.41221650441489,
+              229.46528593699136,
+              227.47641801834106,
+              230.28520743052164,
+              250.91008345286053,
+              237.3287876447042
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32r3": [
+              323.072870572408,
+              322.16111818949383,
+              332.3391278584798,
+              320.2306628227234,
+              330.8245340983073,
+              314.10054365793866,
+              315.4364625612895
+            ],
+            "b8": [
+              243.4305747350057,
+              234.4165047009786,
+              229.32332754135132,
+              228.41153542200723,
+              236.3953391710917,
+              242.64242251714072,
+              237.69617080688477
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32r3": 322.16111818949383,
+        "b8": 237.3287876447042
+      },
+      "paired_percent_by_seed": [
+        24.585478497729586,
+        42.926247741885206,
+        37.431073208962886
+      ],
+      "paired_percent": 37.431073208962886
+    },
+    {
+      "projection": "mlp_down",
+      "n": 5111,
+      "k": 17408,
+      "m": 8,
+      "variant": "b32r3",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              246.8155026435852,
+              240.79549312591553,
+              243.69112650553384,
+              248.2899228731791,
+              243.49071582158408,
+              247.77903159459433,
+              242.04957485198975
+            ],
+            "b32r3": [
+              331.7062457402547,
+              332.0853312810262,
+              326.11213127772015,
+              330.3787112236023,
+              324.7828682263692,
+              329.6489119529724,
+              337.68781026204425
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32r3": [
+              341.20456377665204,
+              339.4996722539266,
+              336.2249930699666,
+              334.1960509618123,
+              345.59981028238934,
+              329.51366901397705,
+              331.2520384788513
+            ],
+            "b8": [
+              261.3452474276225,
+              256.77307446797687,
+              259.73546504974365,
+              253.7021239598592,
+              264.8904124895732,
+              252.41462389628094,
+              257.5545907020569
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32r3": [
+              346.48648897806805,
+              337.88152535756427,
+              353.5133997599284,
+              335.9310229619344,
+              344.56777572631836,
+              333.94726117451984,
+              341.14782015482587
+            ],
+            "b8": [
+              244.3173329035441,
+              243.90316009521484,
+              248.66237243016562,
+              244.6512977282206,
+              248.991330464681,
+              242.82107750574747,
+              241.04096492131552
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32r3": 336.2249930699666,
+        "b8": 244.3173329035441
+      },
+      "paired_percent_by_seed": [
+        33.821914631887374,
+        30.544603132573123,
+        38.53101584483867
+      ],
+      "paired_percent": 33.821914631887374
+    },
+    {
+      "projection": "mlp_down",
+      "n": 5111,
+      "k": 17408,
+      "m": 128,
+      "variant": "b32r3",
+      "config": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 2,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 4,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              791.450023651123,
+              788.2521947224935,
+              790.0857130686442,
+              791.0175323486328,
+              794.7882016499838,
+              782.4710210164388,
+              785.5152289072672
+            ],
+            "b32r3": [
+              915.0122006734213,
+              917.9996649424235,
+              906.3438574473063,
+              911.8994871775309,
+              913.5477542877197,
+              900.566021601359,
+              895.2689965566
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32r3": [
+              1003.0140082041423,
+              977.6616891225179,
+              948.3800729115804,
+              898.0343341827393,
+              894.0333525339762,
+              891.1728064219157,
+              893.1483427683512
+            ],
+            "b8": [
+              842.0059680938721,
+              862.3638153076172,
+              842.3735300699869,
+              791.1861737569174,
+              782.2339534759521,
+              775.3138542175293,
+              773.9128271738688
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32r3": [
+              923.5637982686361,
+              918.9615249633789,
+              915.6584739685059,
+              917.5404707590739,
+              911.6206963857015,
+              920.3258355458578,
+              929.5787811279297
+            ],
+            "b8": [
+              809.2327117919922,
+              797.5435256958008,
+              797.4265416463217,
+              790.5832926432291,
+              788.68301709493,
+              816.3847923278809,
+              819.4657961527506
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32r3": 911.8994871775309,
+        "b8": 791.1861737569174
+      },
+      "paired_percent_by_seed": [
+        15.092571790264309,
+        14.292322464555497,
+        14.82668636512765
+      ],
+      "paired_percent": 14.82668636512765
+    },
+    {
+      "projection": "mlp_down",
+      "n": 5119,
+      "k": 17408,
+      "m": 8,
+      "variant": "b32",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              249.78121121724448,
+              242.41028229395548,
+              240.40140708287558,
+              240.9407099088033,
+              239.79858557383218,
+              241.17958545684814,
+              246.03229761123657
+            ],
+            "b32": [
+              320.2824989954631,
+              321.7102885246277,
+              309.58179632822674,
+              321.68853282928467,
+              312.7713004748027,
+              315.73869784673053,
+              320.8235502243042
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32": [
+              350.6611982981364,
+              346.2994496027629,
+              355.03971576690674,
+              333.5280815760295,
+              350.89834531148273,
+              322.40329186121625,
+              327.7803262074788
+            ],
+            "b8": [
+              242.73759126663208,
+              238.62799008687338,
+              241.25641584396362,
+              242.75928735733032,
+              249.8396635055542,
+              238.11032374699911,
+              238.60462506612143
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32": [
+              358.5164149602254,
+              334.6102237701416,
+              346.24938170115155,
+              332.5611750284831,
+              339.5297129948934,
+              323.04783662160236,
+              331.8382104237874
+            ],
+            "b8": [
+              259.8840792973836,
+              276.8969535827637,
+              259.30966933568317,
+              251.18895371754962,
+              273.05787801742554,
+              255.60911496480304,
+              254.95954354604083
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32": 334.6102237701416,
+        "b8": 241.25641584396362
+      },
+      "paired_percent_by_seed": [
+        30.430836247990612,
+        40.449414791851844,
+        30.15328071603005
+      ],
+      "paired_percent": 30.430836247990612
+    },
+    {
+      "projection": "mlp_down",
+      "n": 5120,
+      "k": 17408,
+      "m": 1,
+      "variant": "b32",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              278.41657400131226,
+              236.56566937764487,
+              227.3327906926473,
+              230.98150889078775,
+              234.59686835606894,
+              227.3478309313456,
+              230.3336262702942
+            ],
+            "b32": [
+              333.895484606425,
+              334.4431718190511,
+              329.8142949740092,
+              324.8914082845052,
+              323.69744777679443,
+              321.84886932373047,
+              326.13879442214966
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32": [
+              336.96309725443524,
+              338.54607741038006,
+              335.12115478515625,
+              327.84879207611084,
+              333.50638548533124,
+              310.7106685638428,
+              321.3495413462321
+            ],
+            "b8": [
+              282.3408246040344,
+              247.96603123346964,
+              248.368501663208,
+              258.2041621208191,
+              249.32028849919638,
+              239.48800563812256,
+              242.34350522359213
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32": [
+              334.45990085601807,
+              330.2918275197347,
+              338.0802472432454,
+              324.7811992963155,
+              331.6778739293416,
+              315.03570079803467,
+              318.4840480486552
+            ],
+            "b8": [
+              281.185249487559,
+              240.78049262364706,
+              245.52800258000693,
+              246.914009253184,
+              246.19762102762857,
+              243.6660329500834,
+              237.9332979520162
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32": 330.2918275197347,
+        "b8": 245.52800258000693
+      },
+      "paired_percent_by_seed": [
+        41.37434763839638,
+        32.60084731783799,
+        33.85434102329117
+      ],
+      "paired_percent": 33.85434102329117
+    },
+    {
+      "projection": "mlp_down",
+      "n": 5120,
+      "k": 17408,
+      "m": 8,
+      "variant": "b32",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              249.37709172566733,
+              240.9842014312744,
+              246.80213133494058,
+              236.74100637435913,
+              236.792782942454,
+              237.2019092241923,
+              248.91620874404907
+            ],
+            "b32": [
+              349.4589328765869,
+              349.60420926411945,
+              332.7682813008626,
+              338.87513478597003,
+              340.0907913843791,
+              336.5255991617839,
+              381.1451594034831
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32": [
+              409.3897342681885,
+              385.76074441274005,
+              412.95329729715985,
+              339.47960535685223,
+              340.2327299118042,
+              322.62370983759564,
+              334.8473310470581
+            ],
+            "b8": [
+              277.6317397753398,
+              269.1820462544759,
+              264.6850347518921,
+              242.77432759602866,
+              250.48587719599408,
+              238.56616020202637,
+              237.3371720314026
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32": [
+              356.99347654978436,
+              334.22279357910156,
+              346.45140171051025,
+              329.3817440668742,
+              345.46621640523273,
+              315.96916913986206,
+              342.2282536824544
+            ],
+            "b8": [
+              241.93271001180014,
+              238.3123834927877,
+              246.4247147242228,
+              237.88821697235107,
+              245.6231713294983,
+              234.3497077624003,
+              240.56337277094522
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32": 340.2327299118042,
+        "b8": 240.9842014312744
+      },
+      "paired_percent_by_seed": [
+        43.141714220013895,
+        41.08507663635335,
+        40.59117491450832
+      ],
+      "paired_percent": 41.08507663635335
+    },
+    {
+      "projection": "mlp_down",
+      "n": 5120,
+      "k": 17408,
+      "m": 32,
+      "variant": "b32",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              363.950252532959,
+              369.8950211207072,
+              361.3685766855876,
+              372.1795082092285,
+              371.54829502105713,
+              366.7105833689372,
+              381.9667498270671
+            ],
+            "b32": [
+              461.3652626673381,
+              459.7187042236328,
+              432.08861351013184,
+              466.3432041803996,
+              454.0127118428548,
+              470.6515471140544,
+              465.5783971150716
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32": [
+              458.34942658742267,
+              459.3213001887004,
+              457.15876420338947,
+              438.7882947921753,
+              437.21357981363934,
+              430.41714032491046,
+              434.70879395802814
+            ],
+            "b8": [
+              373.6990690231323,
+              368.85138352711994,
+              368.82472038269043,
+              345.3209002812703,
+              351.0854244232178,
+              348.408579826355,
+              344.8166847229004
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32": [
+              452.97567049662274,
+              447.27301597595215,
+              451.47613684336346,
+              441.3899580637614,
+              431.15349610646564,
+              432.93360869089764,
+              436.2667401631673
+            ],
+            "b8": [
+              369.2739009857178,
+              364.0020291010539,
+              370.8736101786296,
+              343.7061309814453,
+              350.85495313008624,
+              346.98744614919025,
+              349.18002287546796
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32": 441.3899580637614,
+        "b8": 351.0854244232178
+      },
+      "paired_percent_by_seed": [
+        24.283561003545806,
+        24.527471144737788,
+        22.88653537879717
+      ],
+      "paired_percent": 24.283561003545806
+    },
+    {
+      "projection": "mlp_down",
+      "n": 5120,
+      "k": 17408,
+      "m": 128,
+      "variant": "b32",
+      "config": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 2,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 4,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              811.0712369283041,
+              818.5691833496094,
+              811.326821645101,
+              806.6076437632242,
+              809.4715277353922,
+              811.3168080647787,
+              812.6376469930013
+            ],
+            "b32": [
+              896.7318534851074,
+              896.1439927419027,
+              889.2307281494141,
+              901.623010635376,
+              895.307461420695,
+              891.6286627451578,
+              893.6893145243326
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32": [
+              888.5594209035238,
+              887.0298067728678,
+              887.6058260599772,
+              883.6616675059,
+              879.3699741363525,
+              873.6356099446615,
+              902.1206696828207
+            ],
+            "b8": [
+              805.8061599731445,
+              809.5183372497559,
+              801.7916679382324,
+              797.0624764760336,
+              796.4696884155273,
+              793.8563028971354,
+              829.3115297953287
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32": [
+              882.4192682902018,
+              883.9221795399984,
+              885.8575026194254,
+              882.0852438608805,
+              914.3960475921631,
+              902.7618567148844,
+              903.169314066569
+            ],
+            "b8": [
+              804.0877183278402,
+              801.5512625376383,
+              799.345334370931,
+              798.2180913289388,
+              808.6265722910563,
+              816.8424765268961,
+              822.0825990041097
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32": 887.0298067728678,
+        "b8": 804.0877183278402
+      },
+      "paired_percent_by_seed": [
+        9.973900154791782,
+        10.269623768219539,
+        10.506796756800242
+      ],
+      "paired_percent": 10.269623768219539
+    },
+    {
+      "projection": "mlp_down",
+      "n": 5120,
+      "k": 17408,
+      "m": 512,
+      "variant": "b32",
+      "config": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 4,
+        "split_k": 2,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 4,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              3127.41756439209,
+              3292.5548553466797,
+              3180.996576944987,
+              3164.9115880330405,
+              3155.869483947754,
+              3157.926559448242,
+              3164.499282836914
+            ],
+            "b32": [
+              3489.447275797526,
+              3578.6565144856772,
+              3549.017588297526,
+              3512.8310521443686,
+              3523.606618245443,
+              3499.3515014648438,
+              3507.3235829671225
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32": [
+              3598.9157358805337,
+              3515.93017578125,
+              3484.6601486206055,
+              3491.168975830078,
+              3497.0757166544595,
+              3510.8137130737305,
+              3500.8392333984375
+            ],
+            "b8": [
+              3121.431032816569,
+              3213.7581507364907,
+              3146.9551722208657,
+              3150.31369527181,
+              3148.288091023763,
+              3165.429433186849,
+              3172.412872314453
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32": [
+              3603.9807001749673,
+              3555.253028869629,
+              3490.9769694010415,
+              3491.5765126546225,
+              3526.327133178711,
+              3498.9121754964194,
+              3529.4713973999023
+            ],
+            "b8": [
+              3129.8224131266275,
+              3170.7681020100913,
+              3163.752555847168,
+              3164.9049123128257,
+              3166.3780212402344,
+              3159.1641108194985,
+              3159.7684224446616
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32": 3512.8310521443686,
+        "b8": 3163.752555847168
+      },
+      "paired_percent_by_seed": [
+        10.993023167751637,
+        10.819725066422592,
+        11.367850254262702
+      ],
+      "paired_percent": 10.993023167751637
+    },
+    {
+      "projection": "mlp_gate_up",
+      "n": 34807,
+      "k": 5120,
+      "m": 16,
+      "variant": "b32r3",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 256,
+        "stage_k": 16,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 4,
+        "right_cache_modifier": 4,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              494.36740080515546,
+              498.27492237091064,
+              497.1594015757243,
+              495.255708694458,
+              496.1976210276286,
+              497.5903034210205,
+              493.006428082784
+            ],
+            "b32r3": [
+              670.8736419677734,
+              673.2832590738932,
+              673.1680234273275,
+              668.041467666626,
+              670.1488494873047,
+              671.4881261189779,
+              673.1329758961996
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32r3": [
+              707.7750364939371,
+              693.1599775950114,
+              683.5514704386393,
+              680.2833875020345,
+              704.2931715647379,
+              701.3039588928223,
+              687.741200129191
+            ],
+            "b8": [
+              522.8474537531534,
+              511.8478139241537,
+              506.63113594055176,
+              506.1968962351481,
+              525.2670844395956,
+              519.0500815709432,
+              513.9118035634359
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32r3": [
+              701.2506326039633,
+              696.5916156768799,
+              682.5829346974691,
+              676.0569413503011,
+              686.2533092498779,
+              683.0053329467773,
+              680.9848149617513
+            ],
+            "b8": [
+              522.9342778523763,
+              507.481058438619,
+              500.38067499796546,
+              509.35300191243493,
+              507.9219341278076,
+              518.3571179707845,
+              503.4449100494385
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32r3": 683.0053329467773,
+        "b8": 507.9219341278076
+      },
+      "paired_percent_by_seed": [
+        35.12284661452583,
+        34.92093595267058,
+        35.109996859713696
+      ],
+      "paired_percent": 35.109996859713696
+    },
+    {
+      "projection": "mlp_gate_up",
+      "n": 34807,
+      "k": 5120,
+      "m": 32,
+      "variant": "b32r3",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 2,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              600.2537409464518,
+              604.7641038894653,
+              590.8405383427938,
+              599.9447902043661,
+              637.1467510859171,
+              646.7068592707316,
+              624.7995297114054
+            ],
+            "b32r3": [
+              665.2093331019083,
+              666.0977204640707,
+              645.6982294718424,
+              660.6471141179403,
+              682.0902824401855,
+              752.5731722513834,
+              742.4753506978353
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32r3": [
+              716.0108089447021,
+              693.8614050547282,
+              681.9082101186117,
+              668.2401498158773,
+              677.6416301727295,
+              673.6823717753092,
+              674.9314467112223
+            ],
+            "b8": [
+              636.7309093475342,
+              621.9022671381632,
+              610.1011037826538,
+              603.0741930007935,
+              608.0454587936401,
+              605.7644287745157,
+              591.7673508326212
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32r3": [
+              684.0173403422037,
+              687.0748996734619,
+              650.5041917165121,
+              644.9100971221924,
+              658.6366097132365,
+              649.8713493347168,
+              806.883176167806
+            ],
+            "b8": [
+              614.9588425954183,
+              604.1980584462484,
+              598.2866287231445,
+              591.8691555658976,
+              600.2403895060221,
+              639.9938662846884,
+              701.2623151143392
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ],
+            [
+              "b32r3",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32r3"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32r3": 666.0977204640707,
+        "b8": 604.7641038894653
+      },
+      "paired_percent_by_seed": [
+        10.14174223968416,
+        11.570811318585905,
+        9.728805529943173
+      ],
+      "paired_percent": 10.14174223968416
+    },
+    {
+      "projection": "mlp_gate_up",
+      "n": 34816,
+      "k": 5120,
+      "m": 4,
+      "variant": "b32",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 16,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 4,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 2,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              450.1853386561076,
+              448.52375984191895,
+              451.86686515808105,
+              446.2677240371704,
+              554.8142592112223,
+              497.6002375284831,
+              455.36863803863525
+            ],
+            "b32": [
+              581.5609296162924,
+              557.6062997182211,
+              554.4702609380087,
+              558.3310127258301,
+              565.4515027999878,
+              643.400510152181,
+              546.2727149327596
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32": [
+              569.1085259119669,
+              569.8366165161133,
+              554.6940167744955,
+              547.3448038101196,
+              545.362631479899,
+              551.1821905771891,
+              548.3651161193848
+            ],
+            "b8": [
+              450.7948160171509,
+              449.62255160013837,
+              446.60504659016925,
+              443.07653109232587,
+              443.1316057840983,
+              441.6872262954712,
+              444.16364034016925
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32": [
+              578.2896280288696,
+              575.5076011021932,
+              554.6672741572062,
+              549.305280049642,
+              546.5415318806967,
+              546.0272630055746,
+              546.1224317550659
+            ],
+            "b8": [
+              458.2725763320923,
+              449.8329559961955,
+              447.7805693944295,
+              440.8673048019409,
+              441.75903002421063,
+              441.6504700978597,
+              444.33732827504474
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32": 551.1821905771891,
+        "b8": 444.33732827504474
+      },
+      "paired_percent_by_seed": [
+        24.32034813824533,
+        24.20236202201158,
+        23.870331155129932
+      ],
+      "paired_percent": 24.20236202201158
+    },
+    {
+      "projection": "mlp_gate_up",
+      "n": 34816,
+      "k": 5120,
+      "m": 8,
+      "variant": "b32",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 16,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 4,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              467.1046733856201,
+              454.6122153600057,
+              451.8485466639201,
+              448.80934556325275,
+              452.7319272359212,
+              447.5768804550171,
+              447.879155476888
+            ],
+            "b32": [
+              602.803627649943,
+              571.0189342498779,
+              572.5134611129761,
+              565.5583143234253,
+              568.5056845347086,
+              572.6988315582275,
+              574.4221210479736
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32": [
+              612.1951738993326,
+              594.8850313822428,
+              599.5790958404541,
+              565.6685829162598,
+              570.4678297042847,
+              561.3017876942953,
+              566.6938225428263
+            ],
+            "b8": [
+              497.11938699086505,
+              471.51148319244385,
+              458.5781494776408,
+              453.2963037490845,
+              455.8111826578776,
+              452.21424102783203,
+              454.6889861424764
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32": [
+              611.5255355834961,
+              593.4038162231445,
+              568.1784152984619,
+              564.8319721221924,
+              574.4755665461222,
+              568.5858726501465,
+              563.170313835144
+            ],
+            "b8": [
+              487.1333837509155,
+              471.0956811904907,
+              461.82278792063397,
+              448.169747988383,
+              453.59520117441815,
+              453.26125621795654,
+              454.5704126358032
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32": 570.4678297042847,
+        "b8": 454.5704126358032
+      },
+      "paired_percent_by_seed": [
+        26.704725585585475,
+        24.790027678976468,
+        25.53554241648641
+      ],
+      "paired_percent": 25.53554241648641
+    },
+    {
+      "projection": "mlp_gate_up",
+      "n": 34816,
+      "k": 5120,
+      "m": 16,
+      "variant": "b32",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 256,
+        "stage_k": 16,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 4,
+        "right_cache_modifier": 4,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              506.8331162134806,
+              478.909174601237,
+              481.9116195042928,
+              478.64027818044025,
+              471.18425369262695,
+              474.562406539917,
+              482.1587800979614
+            ],
+            "b32": [
+              727.3894945780436,
+              688.4475549062093,
+              682.9636096954346,
+              692.6290194193522,
+              687.4089241027832,
+              684.0440432230631,
+              686.0729853312174
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32": [
+              710.1778984069824,
+              704.5871416727701,
+              696.0573196411133,
+              683.1990083058676,
+              710.4668617248535,
+              711.9530042012533,
+              726.5211741129557
+            ],
+            "b8": [
+              486.3836367925008,
+              490.2827739715576,
+              496.10575040181476,
+              488.4860118230184,
+              484.1342767079671,
+              501.41938527425134,
+              511.4253759384155
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32": [
+              696.6851552327474,
+              689.6915435791016,
+              686.4085992177328,
+              680.0345579783121,
+              686.5723133087158,
+              677.147388458252,
+              683.4696133931478
+            ],
+            "b8": [
+              492.61732896169025,
+              478.80395253499347,
+              472.61865933736163,
+              484.7120443979899,
+              478.52341334025067,
+              493.56579780578613,
+              482.50611623128253
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32": 687.4089241027832,
+        "b8": 482.50611623128253
+      },
+      "paired_percent_by_seed": [
+        43.75326083060409,
+        42.05810041784892,
+        41.64993777312789
+      ],
+      "paired_percent": 42.05810041784892
+    },
+    {
+      "projection": "mlp_gate_up",
+      "n": 34816,
+      "k": 5120,
+      "m": 32,
+      "variant": "b32",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 2,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 701,
+          "us": {
+            "b8": [
+              651.5695651372274,
+              650.1384973526001,
+              652.9573202133179,
+              652.9606183369955,
+              650.5509614944458,
+              645.6849177678426,
+              638.8917366663615
+            ],
+            "b32": [
+              656.1501820882162,
+              648.1596628824869,
+              652.3310343424479,
+              656.2970876693726,
+              655.9246778488159,
+              638.5110219319662,
+              657.0802927017212
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        },
+        {
+          "seed": 702,
+          "us": {
+            "b32": [
+              641.4316892623901,
+              645.568052927653,
+              641.665498415629,
+              643.3420578638712,
+              640.8638954162598,
+              646.0204919179281,
+              637.245257695516
+            ],
+            "b8": [
+              639.943798383077,
+              651.2924035390218,
+              647.2395658493042,
+              667.0161088307699,
+              635.755697886149,
+              640.0072574615479,
+              629.0677785873413
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b32",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 703,
+          "us": {
+            "b32": [
+              656.4623912175497,
+              656.6928227742513,
+              632.105271021525,
+              646.4229822158813,
+              657.3074261347452,
+              684.3279202779134,
+              654.6322107315063
+            ],
+            "b8": [
+              648.4819650650024,
+              645.0820763905843,
+              639.0153169631958,
+              641.5519316991171,
+              628.2562414805094,
+              676.764965057373,
+              682.4309031168619
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ],
+            [
+              "b32",
+              "b8"
+            ],
+            [
+              "b8",
+              "b32"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b32": 655.9246778488159,
+        "b8": 645.0820763905843
+      },
+      "paired_percent_by_seed": [
+        0.510975583929496,
+        0.23250336718201314,
+        1.117515771505584
+      ],
+      "paired_percent": 0.510975583929496
+    }
+  ],
+  "max16_rows": [
+    {
+      "projection": "mlp_down",
+      "n": 5095,
+      "k": 17408,
+      "m": 8,
+      "variant": "b16r1",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 711,
+          "us": {
+            "b8": [
+              269.9602444966634,
+              276.48117144902545,
+              264.42788044611615,
+              254.22978401184082,
+              265.7319903373718,
+              245.31757831573486,
+              275.4224141438802
+            ],
+            "b16r1": [
+              356.2520345052083,
+              357.49948024749756,
+              357.1888208389282,
+              357.8834931055705,
+              350.4207531611125,
+              363.1754318873088,
+              353.692094484965
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 712,
+          "us": {
+            "b8": [
+              261.17153962453204,
+              259.49329137802124,
+              251.24903519948322,
+              248.7692435582479,
+              249.73279237747192,
+              262.54087686538696,
+              240.79211552937826
+            ],
+            "b16r1": [
+              374.94317690531415,
+              372.04253673553467,
+              365.0439977645874,
+              361.66079839070636,
+              363.29229672749835,
+              352.87050406138104,
+              353.418231010437
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 713,
+          "us": {
+            "b8": [
+              270.79349756240845,
+              256.1151186625163,
+              277.0455876986186,
+              261.77271207173663,
+              263.44428459803265,
+              283.6533784866333,
+              271.2610761324565
+            ],
+            "b16r1": [
+              364.873727162679,
+              366.0960594813029,
+              366.16448561350506,
+              372.7322419484456,
+              362.51084009806317,
+              353.6570469538371,
+              372.91590372721356
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b8": 265.7319903373718,
+        "b16r1": 363.29229672749835
+      },
+      "paired_percent_by_seed": [
+        31.96462878059494,
+        45.291701309322384,
+        37.47490389853026
+      ],
+      "paired_percent": 37.47490389853026
+    },
+    {
+      "projection": "mlp_down",
+      "n": 5103,
+      "k": 17408,
+      "m": 8,
+      "variant": "b16",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 711,
+          "us": {
+            "b8": [
+              243.320365746816,
+              242.7793343861898,
+              243.52745215098062,
+              242.81275272369385,
+              244.62624390920004,
+              245.00866731007895,
+              241.2764628728231
+            ],
+            "b16": [
+              254.7624905904134,
+              254.5921603838603,
+              253.5651723543803,
+              255.94311952590942,
+              255.9982140858968,
+              255.4755409558614,
+              253.27295064926147
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b16",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b16",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 712,
+          "us": {
+            "b8": [
+              267.8594986597697,
+              260.28819878896076,
+              270.92204491297406,
+              263.13867171605426,
+              272.9877432187398,
+              255.89803854624432,
+              258.75020027160645
+            ],
+            "b16": [
+              279.40845489501953,
+              273.83436759312946,
+              282.8768293062846,
+              279.4986565907796,
+              277.5832811991374,
+              272.15778827667236,
+              273.68074655532837
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b16",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b16",
+              "b8"
+            ],
+            [
+              "b16",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 713,
+          "us": {
+            "b8": [
+              278.26128403345746,
+              269.09353335698444,
+              259.9308292071025,
+              267.8795059521993,
+              279.68233823776245,
+              269.63959137598675,
+              255.61916828155518
+            ],
+            "b16": [
+              276.9387165705363,
+              280.7076573371887,
+              284.51504309972125,
+              272.52016464869183,
+              275.0868002573649,
+              287.6844604810079,
+              284.8506569862366
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b16",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b8": 263.13867171605426,
+        "b16": 277.5832811991374
+      },
+      "paired_percent_by_seed": [
+        4.7024936891239655,
+        5.20429618676328,
+        4.316017495967395
+      ],
+      "paired_percent": 4.7024936891239655
+    },
+    {
+      "projection": "mlp_down",
+      "n": 5111,
+      "k": 17408,
+      "m": 8,
+      "variant": "b16r1",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 711,
+          "us": {
+            "b8": [
+              244.40415700276694,
+              245.4762061436971,
+              244.70474322636923,
+              244.4943388303121,
+              248.19980065027872,
+              251.31916999816895,
+              249.31196371714273
+            ],
+            "b16r1": [
+              363.0351622899373,
+              366.2062883377075,
+              362.46903737386066,
+              361.0479434331258,
+              350.9784936904907,
+              367.60401725769043,
+              349.01471932729083
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 712,
+          "us": {
+            "b8": [
+              254.183034102122,
+              248.66237243016562,
+              250.2087155977885,
+              248.09791644414267,
+              260.6972853342692,
+              246.46145105361938,
+              250.89333454767865
+            ],
+            "b16r1": [
+              377.5632381439209,
+              376.838485399882,
+              377.64668464660645,
+              365.581750869751,
+              372.6537624994914,
+              354.4551928838094,
+              367.1698172887166
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 713,
+          "us": {
+            "b8": [
+              263.2923324902852,
+              257.61133432388306,
+              254.64896361033124,
+              256.955087184906,
+              254.30828332901,
+              250.6779630978902,
+              253.17607323328656
+            ],
+            "b16r1": [
+              396.0656722386678,
+              393.10495058695477,
+              390.10075728098553,
+              390.45151074727374,
+              382.65474637349445,
+              363.70980739593506,
+              377.77527173360187
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b8": 250.2087155977885,
+        "b16r1": 372.6537624994914
+      },
+      "paired_percent_by_seed": [
+        47.67128971591694,
+        47.353817440082736,
+        50.468848817809395
+      ],
+      "paired_percent": 47.67128971591694
+    },
+    {
+      "projection": "mlp_down",
+      "n": 5120,
+      "k": 17408,
+      "m": 8,
+      "variant": "b16",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 711,
+          "us": {
+            "b8": [
+              266.5552894274394,
+              265.4632131258647,
+              271.79203430811566,
+              253.14271450042725,
+              266.2547429402669,
+              266.0810351371765,
+              254.1329065958659
+            ],
+            "b16": [
+              302.13745435078937,
+              306.19192123413086,
+              299.63258902231854,
+              285.4601740837097,
+              294.6479519208272,
+              293.3704654375712,
+              293.4272487958272
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b16",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b16",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 712,
+          "us": {
+            "b8": [
+              248.00278743108115,
+              255.82953294118244,
+              254.2899250984192,
+              253.6603808403015,
+              259.7053647041321,
+              244.53270435333252,
+              246.22762203216553
+            ],
+            "b16": [
+              289.765199025472,
+              292.97133286794025,
+              288.5895371437073,
+              283.47299496332806,
+              281.93336725234985,
+              268.4656580289205,
+              277.49812602996826
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b16",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b16",
+              "b8"
+            ],
+            [
+              "b16",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 713,
+          "us": {
+            "b8": [
+              250.6645917892456,
+              248.56720368067423,
+              250.2053777376811,
+              252.27266550064087,
+              251.19229157765704,
+              242.40529537200928,
+              245.7099954287211
+            ],
+            "b16": [
+              294.42083835601807,
+              283.43458970387775,
+              285.87599595387775,
+              281.43741687138873,
+              278.22287877400714,
+              270.2641685803731,
+              267.35516389211017
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b16",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b8": 253.6603808403015,
+        "b16": 283.47299496332806
+      },
+      "paired_percent_by_seed": [
+        12.76649799977867,
+        12.699835924061254,
+        11.560805175966937
+      ],
+      "paired_percent": 12.699835924061254
+    },
+    {
+      "projection": "mlp_gate_up",
+      "n": 34807,
+      "k": 5120,
+      "m": 16,
+      "variant": "b16r1",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 256,
+        "stage_k": 16,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 4,
+        "right_cache_modifier": 4,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 711,
+          "us": {
+            "b8": [
+              533.5531234741211,
+              525.3772735595703,
+              521.7703580856323,
+              518.8814004262289,
+              522.895892461141,
+              518.1333223978678,
+              527.4346272150675
+            ],
+            "b16r1": [
+              720.2323277791342,
+              716.3431644439697,
+              719.0685272216797,
+              721.9055493672689,
+              717.6824410756429,
+              717.812697092692,
+              721.785306930542
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 712,
+          "us": {
+            "b8": [
+              511.7659966150919,
+              519.8984146118164,
+              523.0845212936401,
+              531.8431456883749,
+              517.0612335205078,
+              522.3080317179362,
+              519.0366903940836
+            ],
+            "b16r1": [
+              723.2498327891032,
+              732.435941696167,
+              721.635103225708,
+              722.1894264221191,
+              717.4001534779867,
+              719.2604541778564,
+              717.5087134043375
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 713,
+          "us": {
+            "b8": [
+              514.2157475153605,
+              516.0075823465983,
+              505.2316983540853,
+              505.4203669230143,
+              509.2177391052246,
+              514.6332184473673,
+              495.6181049346924
+            ],
+            "b16r1": [
+              728.6536693572998,
+              723.7958908081055,
+              715.4848575592041,
+              712.9899660746256,
+              711.2299601236979,
+              716.9743378957113,
+              717.4386978149414
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b8": 519.8984146118164,
+        "b16r1": 719.0685272216797
+      },
+      "paired_percent_by_seed": [
+        37.25149717617595,
+        38.2385343239535,
+        41.068704930766756
+      ],
+      "paired_percent": 38.2385343239535
+    },
+    {
+      "projection": "mlp_gate_up",
+      "n": 34807,
+      "k": 5120,
+      "m": 32,
+      "variant": "b16r1",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 2,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 711,
+          "us": {
+            "b8": [
+              597.4132617314657,
+              605.7526667912801,
+              599.2635091145834,
+              597.3864793777466,
+              590.4230276743571,
+              601.7566521962484,
+              593.3287143707275
+            ],
+            "b16r1": [
+              664.5062764485677,
+              662.1266603469849,
+              659.6201658248901,
+              657.2172244389852,
+              657.0351918538412,
+              674.6609210968018,
+              653.1042655309042
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 712,
+          "us": {
+            "b8": [
+              614.1723394393921,
+              615.4214143753052,
+              614.6432558695475,
+              594.3907499313354,
+              607.0235172907511,
+              604.8693259557089,
+              593.3337211608887
+            ],
+            "b16r1": [
+              686.2382094065348,
+              671.6166337331136,
+              671.4279651641846,
+              657.1203470230103,
+              668.7711874643961,
+              660.887598991394,
+              658.3110094070435
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 713,
+          "us": {
+            "b8": [
+              618.3069547017416,
+              615.6050761540731,
+              595.0369834899902,
+              593.0898984273275,
+              587.153434753418,
+              643.1850989659628,
+              661.0612869262695
+            ],
+            "b16r1": [
+              676.0551929473877,
+              671.768585840861,
+              665.0038957595825,
+              654.3416579564413,
+              656.1468044916788,
+              656.4406156539917,
+              709.2961470286051
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ],
+            [
+              "b16r1",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16r1"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b8": 607.0235172907511,
+        "b16r1": 665.0038957595825
+      },
+      "paired_percent_by_seed": [
+        10.074609522914013,
+        10.172203945118197,
+        9.339736162842073
+      ],
+      "paired_percent": 10.074609522914013
+    },
+    {
+      "projection": "mlp_gate_up",
+      "n": 34816,
+      "k": 5120,
+      "m": 32,
+      "variant": "b16",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 4,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 2,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "samples": [
+        {
+          "seed": 711,
+          "us": {
+            "b8": [
+              660.157839457194,
+              634.7020069758097,
+              631.7797104517618,
+              633.5113843282064,
+              639.9354139963785,
+              632.4426730473837,
+              646.1090246836344
+            ],
+            "b16": [
+              584.3880971272787,
+              557.6279958089193,
+              562.0415210723877,
+              566.9994751612345,
+              572.5435018539429,
+              558.4529638290405,
+              568.3120091756185
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b16",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b16",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 712,
+          "us": {
+            "b8": [
+              678.7505149841309,
+              676.9036451975504,
+              656.1050415039062,
+              651.2556473414103,
+              644.6262200673422,
+              649.3602991104126,
+              643.0698235829672
+            ],
+            "b16": [
+              604.6271721522013,
+              577.5131384531657,
+              579.1896979014078,
+              585.7924620310465,
+              574.2100477218628,
+              583.0304622650146,
+              572.1694628397623
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b16",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b16",
+              "b8"
+            ],
+            [
+              "b16",
+              "b8"
+            ]
+          ]
+        },
+        {
+          "seed": 713,
+          "us": {
+            "b8": [
+              670.1939900716146,
+              670.7767645517985,
+              654.5219818751017,
+              642.1046257019043,
+              641.1678393681844,
+              648.1029192606608,
+              633.5497299830118
+            ],
+            "b16": [
+              599.1382598876953,
+              574.9715566635132,
+              574.01971022288,
+              588.0651473999023,
+              574.933131535848,
+              574.3887027104696,
+              571.5766350428263
+            ]
+          },
+          "order": [
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b8",
+              "b16"
+            ],
+            [
+              "b16",
+              "b8"
+            ],
+            [
+              "b8",
+              "b16"
+            ]
+          ]
+        }
+      ],
+      "median_us": {
+        "b8": 648.1029192606608,
+        "b16": 574.933131535848
+      },
+      "paired_percent_by_seed": [
+        -11.47751913272983,
+        -10.923566270407559,
+        -10.60226311136072
+      ],
+      "paired_percent": -10.923566270407559
+    }
+  ],
+  "variant_patches": {
+    "b16.py": "--- solution.py\n+++ b16.py\n@@ -465,7 +465,8 @@\n     copy_16b = fx.make_copy_atom(fx.UniversalCopy16b(), fx.BFloat16)\n \n     if fx.const_expr(not RIGHT_IN_REGISTERS):\n-        WORDS_PER_ROW = GROUP_TILE_N // 8\n+        CHUNKS = 2\n+        WORDS_PER_ROW = GROUP_TILE_N // 16\n         K_LANES = THREADS_PER_GROUP // WORDS_PER_ROW\n         ROWS_PER_LANE = STAGE_K // K_LANES\n         # A stage starting between 32-weight boundaries can still share a 16-row span.\n@@ -474,7 +475,7 @@\n         b_channel_word = thread_id_in_wave_group % WORDS_PER_ROW\n         b_k_lane = thread_id_in_wave_group // WORDS_PER_ROW\n \n-        first_channel = output_group_col * GROUP_TILE_N + b_channel_word * 8\n+        first_channel = output_group_col * GROUP_TILE_N + b_channel_word * 16\n \n     def b_thread_copy(atom, width):\n         # The source view starts at this lane\u2019s word, so its local thread is zero.\n@@ -485,13 +486,13 @@\n \n     if fx.const_expr(not RIGHT_IN_REGISTERS):\n         b_packed_load = fx.make_copy_atom(\n-            fx.rocdl.BufferCopy32b(RIGHT_CACHE_MODIFIER), fx.Uint8\n+            fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER), fx.Uint8\n         )\n         b_scale_load = fx.make_copy_atom(\n-            fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER), fx.Uint8\n-        )\n-        b_packed_thread_copy = b_thread_copy(b_packed_load, 4)\n-        b_scale_thread_copy = b_thread_copy(b_scale_load, 8)\n+            fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8\n+        )\n+        b_packed_thread_copy = b_thread_copy(b_packed_load, 8)\n+        b_scale_thread_copy = b_thread_copy(b_scale_load, 16)\n     else:\n         b_byte_load = fx.make_copy_atom(\n             fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8\n@@ -557,9 +558,9 @@\n     a_global_destination = a_global_thread_copy.retile(a_staging_fragment)\n \n     if fx.const_expr(not RIGHT_IN_REGISTERS):\n-        b_packed_staging_fragment = fx.make_rmem_tensor(ROWS_PER_LANE, fx.Uint32)\n+        b_packed_staging_fragment = fx.make_rmem_tensor(ROWS_PER_LANE * CHUNKS, fx.Uint32)\n         b_scale_staging_fragment = fx.make_rmem_tensor(\n-            ROWS_PER_LANE // ROWS_PER_SCALE, fx.Uint64\n+            (ROWS_PER_LANE // ROWS_PER_SCALE) * CHUNKS, fx.Uint64\n         )\n     else:\n         B_COLUMNS_PER_THREAD = GROUP_TILE_N // (MMA_N * WAVES_N)\n@@ -652,30 +653,25 @@\n                 row = row.to(fx.Int64)\n             packed_offset = (row * padded_n + first_channel) // 2\n             packed_lane_view = b_lane_view(\n-                b_packed_buffer, packed_offset, 4, k * packed_width, first_channel\n+                b_packed_buffer, packed_offset, 8, k * packed_width, first_channel\n             )\n             packed_source = b_packed_thread_copy.partition_S(packed_lane_view)\n             packed_word = fx.make_fragment_like(packed_source)\n             fx.copy(b_packed_load, packed_source, packed_word)\n-            b_packed_staging_fragment[slot] = fx.memref_load_vec(packed_word).bitcast(\n-                fx.Uint32\n-            )[0]\n+            packed_parts = fx.memref_load_vec(packed_word).bitcast(fx.Uint32)\n+            for part in fx.range_constexpr(CHUNKS):\n+                b_packed_staging_fragment[slot * CHUNKS + part] = packed_parts[part]\n         for slot in fx.range_constexpr(ROWS_PER_LANE // ROWS_PER_SCALE):\n             scale_row = (first_row + slot * ROWS_PER_SCALE * K_LANES) // MX_BLOCK_K\n             scale_offset = scale_row * padded_n + first_channel\n-            scale_lane_view = b_lane_view(\n-                b_scales_buffer,\n-                scale_offset,\n-                8,\n-                (k // MX_BLOCK_K) * padded_n,\n-                first_channel,\n-            )\n-            scale_source = b_scale_thread_copy.partition_S(scale_lane_view)\n-            scale_word = fx.make_fragment_like(scale_source)\n-            fx.copy(b_scale_load, scale_source, scale_word)\n-            b_scale_staging_fragment[slot] = fx.memref_load_vec(scale_word).bitcast(\n-                fx.Uint64\n-            )[0]\n+            for pair in fx.range_constexpr(CHUNKS // 2):\n+                scale_lane_view = b_lane_view(b_scales_buffer, scale_offset + pair * 16, 16, (k // MX_BLOCK_K) * padded_n, first_channel)\n+                scale_source = b_scale_thread_copy.partition_S(scale_lane_view)\n+                scale_word = fx.make_fragment_like(scale_source)\n+                fx.copy(b_scale_load, scale_source, scale_word)\n+                scale_parts = fx.memref_load_vec(scale_word).bitcast(fx.Uint64)\n+                for part in fx.range_constexpr(2):\n+                    b_scale_staging_fragment[slot * CHUNKS + pair * 2 + part] = scale_parts[part]\n \n     def prefetch_b_for_registers(stage_first_k):\n         for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):\n@@ -770,19 +766,20 @@\n \n     def publish_b_to_lds():\n         for slot in fx.range_constexpr(ROWS_PER_LANE):\n-            word = slot * THREADS_PER_GROUP + thread_id_in_wave_group\n-            b_packed_word = fx.Uint32(b_packed_staging_fragment[slot])\n-            scale_slot = slot // ROWS_PER_SCALE\n-            scale_word = fx.Uint64(b_scale_staging_fragment[scale_slot])\n-            values = _decode_mxfp4_word(b_packed_word, scale_word)\n-            b_decoded_fragment = fx.make_rmem_tensor(8, fx.BFloat16)\n-            for value_id in fx.range_constexpr(8):\n-                b_decoded_fragment[value_id] = values[value_id]\n-            b_lds_destination = fx.make_view(\n-                fx.get_iter(b_group_staging_view) + word * 8,\n-                fx.make_layout(8, 1),\n-            )\n-            fx.copy(copy_128b, b_decoded_fragment, b_lds_destination)\n+            for part in fx.range_constexpr(CHUNKS):\n+                word = slot * THREADS_PER_GROUP + thread_id_in_wave_group\n+                b_packed_word = fx.Uint32(b_packed_staging_fragment[slot * CHUNKS + part])\n+                scale_slot = slot // ROWS_PER_SCALE\n+                scale_word = fx.Uint64(b_scale_staging_fragment[scale_slot * CHUNKS + part])\n+                values = _decode_mxfp4_word(b_packed_word, scale_word)\n+                b_decoded_fragment = fx.make_rmem_tensor(8, fx.BFloat16)\n+                for value_id in fx.range_constexpr(8):\n+                    b_decoded_fragment[value_id] = values[value_id]\n+                b_lds_destination = fx.make_view(\n+                    fx.get_iter(b_group_staging_view) + (word * CHUNKS + part) * 8,\n+                    fx.make_layout(8, 1),\n+                )\n+                fx.copy(copy_128b, b_decoded_fragment, b_lds_destination)\n \n     def publish_b_to_registers():\n         for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):\n",
+    "b16r1.py": "--- b16.py\n+++ b16r1.py\n@@ -485,14 +485,12 @@\n         return fx.make_tiled_copy(atom, tv, tile).get_slice(0)\n \n     if fx.const_expr(not RIGHT_IN_REGISTERS):\n-        b_packed_load = fx.make_copy_atom(\n-            fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER), fx.Uint8\n-        )\n-        b_scale_load = fx.make_copy_atom(\n-            fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8\n-        )\n-        b_packed_thread_copy = b_thread_copy(b_packed_load, 8)\n-        b_scale_thread_copy = b_thread_copy(b_scale_load, 16)\n+        atom_4 = fx.make_copy_atom(fx.rocdl.BufferCopy32b(RIGHT_CACHE_MODIFIER), fx.Uint8)\n+        thread_copy_4 = b_thread_copy(atom_4, 4)\n+        atom_8 = fx.make_copy_atom(fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER), fx.Uint8)\n+        thread_copy_8 = b_thread_copy(atom_8, 8)\n+        atom_16 = fx.make_copy_atom(fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8)\n+        thread_copy_16 = b_thread_copy(atom_16, 16)\n     else:\n         b_byte_load = fx.make_copy_atom(\n             fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8\n@@ -652,27 +650,105 @@\n             if fx.const_expr(REAL_K_STAGES * STAGE_K * padded_n > (1 << 31)):\n                 row = row.to(fx.Int64)\n             packed_offset = (row * padded_n + first_channel) // 2\n-            packed_lane_view = b_lane_view(\n-                b_packed_buffer, packed_offset, 8, k * packed_width, first_channel\n-            )\n-            packed_source = b_packed_thread_copy.partition_S(packed_lane_view)\n-            packed_word = fx.make_fragment_like(packed_source)\n-            fx.copy(b_packed_load, packed_source, packed_word)\n-            packed_parts = fx.memref_load_vec(packed_word).bitcast(fx.Uint32)\n-            for part in fx.range_constexpr(CHUNKS):\n-                b_packed_staging_fragment[slot * CHUNKS + part] = packed_parts[part]\n+            branch_1_1 = scf.IfOp((first_channel == (padded_n // 16) * 16).ir_value(), [], has_else=True)\n+            with ir.InsertionPoint(branch_1_1.then_block):\n+                branch_0_0 = scf.IfOp((row % 2 == 0).ir_value(), [], has_else=True)\n+                with ir.InsertionPoint(branch_0_0.then_block):\n+                    view = b_lane_view(b_packed_buffer, packed_offset + 0, 4, k * packed_width, first_channel + 0)\n+                    source = thread_copy_4.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_4, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                    b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_packed_staging_fragment[slot * CHUNKS + 1] = fx.Uint32(0)\n+                    scf.yield_([])\n+                with ir.InsertionPoint(branch_0_0.else_block):\n+                    view = b_lane_view(b_packed_buffer, packed_offset + 0, 4, k * packed_width, first_channel + 0)\n+                    source = thread_copy_4.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_4, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                    b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_packed_staging_fragment[slot * CHUNKS + 1] = fx.Uint32(0)\n+                    scf.yield_([])\n+                scf.yield_([])\n+            with ir.InsertionPoint(branch_1_1.else_block):\n+                branch_0_0 = scf.IfOp((row % 2 == 0).ir_value(), [], has_else=True)\n+                with ir.InsertionPoint(branch_0_0.then_block):\n+                    view = b_lane_view(b_packed_buffer, packed_offset + 0, 8, k * packed_width, first_channel + 0)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                    b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_packed_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                    scf.yield_([])\n+                with ir.InsertionPoint(branch_0_0.else_block):\n+                    view = b_lane_view(b_packed_buffer, packed_offset + 0, 4, k * packed_width, first_channel + 0)\n+                    source = thread_copy_4.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_4, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                    b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    view = b_lane_view(b_packed_buffer, packed_offset + 4, 4, k * packed_width, first_channel + 8)\n+                    source = thread_copy_4.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_4, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                    b_packed_staging_fragment[slot * CHUNKS + 1] = parts[0]\n+                    scf.yield_([])\n+                scf.yield_([])\n         for slot in fx.range_constexpr(ROWS_PER_LANE // ROWS_PER_SCALE):\n             scale_row = (first_row + slot * ROWS_PER_SCALE * K_LANES) // MX_BLOCK_K\n             scale_offset = scale_row * padded_n + first_channel\n-            for pair in fx.range_constexpr(CHUNKS // 2):\n-                scale_lane_view = b_lane_view(b_scales_buffer, scale_offset + pair * 16, 16, (k // MX_BLOCK_K) * padded_n, first_channel)\n-                scale_source = b_scale_thread_copy.partition_S(scale_lane_view)\n-                scale_word = fx.make_fragment_like(scale_source)\n-                fx.copy(b_scale_load, scale_source, scale_word)\n-                scale_parts = fx.memref_load_vec(scale_word).bitcast(fx.Uint64)\n-                for part in fx.range_constexpr(2):\n-                    b_scale_staging_fragment[slot * CHUNKS + pair * 2 + part] = scale_parts[part]\n-\n+            branch_1_1 = scf.IfOp((first_channel == (padded_n // 16) * 16).ir_value(), [], has_else=True)\n+            with ir.InsertionPoint(branch_1_1.then_block):\n+                branch_0_0 = scf.IfOp((scale_row % 2 == 0).ir_value(), [], has_else=True)\n+                with ir.InsertionPoint(branch_0_0.then_block):\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 0, 8, (k // MX_BLOCK_K) * padded_n, first_channel + 0)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_scale_staging_fragment[slot * CHUNKS + 1] = fx.Uint64(0)\n+                    scf.yield_([])\n+                with ir.InsertionPoint(branch_0_0.else_block):\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 0, 8, (k // MX_BLOCK_K) * padded_n, first_channel + 0)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_scale_staging_fragment[slot * CHUNKS + 1] = fx.Uint64(0)\n+                    scf.yield_([])\n+                scf.yield_([])\n+            with ir.InsertionPoint(branch_1_1.else_block):\n+                branch_0_0 = scf.IfOp((scale_row % 2 == 0).ir_value(), [], has_else=True)\n+                with ir.InsertionPoint(branch_0_0.then_block):\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 0, 16, (k // MX_BLOCK_K) * padded_n, first_channel + 0)\n+                    source = thread_copy_16.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_16, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_scale_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                    scf.yield_([])\n+                with ir.InsertionPoint(branch_0_0.else_block):\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 0, 8, (k // MX_BLOCK_K) * padded_n, first_channel + 0)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 8, 8, (k // MX_BLOCK_K) * padded_n, first_channel + 8)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 1] = parts[0]\n+                    scf.yield_([])\n+                scf.yield_([])\n     def prefetch_b_for_registers(stage_first_k):\n         for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):\n             column = first_wmma_column + column_slot * MMA_N * WAVES_N\n",
+    "b32.py": "--- solution.py\n+++ b32.py\n@@ -465,7 +465,8 @@\n     copy_16b = fx.make_copy_atom(fx.UniversalCopy16b(), fx.BFloat16)\n \n     if fx.const_expr(not RIGHT_IN_REGISTERS):\n-        WORDS_PER_ROW = GROUP_TILE_N // 8\n+        CHUNKS = 4\n+        WORDS_PER_ROW = GROUP_TILE_N // 32\n         K_LANES = THREADS_PER_GROUP // WORDS_PER_ROW\n         ROWS_PER_LANE = STAGE_K // K_LANES\n         # A stage starting between 32-weight boundaries can still share a 16-row span.\n@@ -474,7 +475,7 @@\n         b_channel_word = thread_id_in_wave_group % WORDS_PER_ROW\n         b_k_lane = thread_id_in_wave_group // WORDS_PER_ROW\n \n-        first_channel = output_group_col * GROUP_TILE_N + b_channel_word * 8\n+        first_channel = output_group_col * GROUP_TILE_N + b_channel_word * 32\n \n     def b_thread_copy(atom, width):\n         # The source view starts at this lane\u2019s word, so its local thread is zero.\n@@ -485,13 +486,13 @@\n \n     if fx.const_expr(not RIGHT_IN_REGISTERS):\n         b_packed_load = fx.make_copy_atom(\n-            fx.rocdl.BufferCopy32b(RIGHT_CACHE_MODIFIER), fx.Uint8\n+            fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8\n         )\n         b_scale_load = fx.make_copy_atom(\n-            fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER), fx.Uint8\n-        )\n-        b_packed_thread_copy = b_thread_copy(b_packed_load, 4)\n-        b_scale_thread_copy = b_thread_copy(b_scale_load, 8)\n+            fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8\n+        )\n+        b_packed_thread_copy = b_thread_copy(b_packed_load, 16)\n+        b_scale_thread_copy = b_thread_copy(b_scale_load, 16)\n     else:\n         b_byte_load = fx.make_copy_atom(\n             fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8\n@@ -557,9 +558,9 @@\n     a_global_destination = a_global_thread_copy.retile(a_staging_fragment)\n \n     if fx.const_expr(not RIGHT_IN_REGISTERS):\n-        b_packed_staging_fragment = fx.make_rmem_tensor(ROWS_PER_LANE, fx.Uint32)\n+        b_packed_staging_fragment = fx.make_rmem_tensor(ROWS_PER_LANE * CHUNKS, fx.Uint32)\n         b_scale_staging_fragment = fx.make_rmem_tensor(\n-            ROWS_PER_LANE // ROWS_PER_SCALE, fx.Uint64\n+            (ROWS_PER_LANE // ROWS_PER_SCALE) * CHUNKS, fx.Uint64\n         )\n     else:\n         B_COLUMNS_PER_THREAD = GROUP_TILE_N // (MMA_N * WAVES_N)\n@@ -652,30 +653,25 @@\n                 row = row.to(fx.Int64)\n             packed_offset = (row * padded_n + first_channel) // 2\n             packed_lane_view = b_lane_view(\n-                b_packed_buffer, packed_offset, 4, k * packed_width, first_channel\n+                b_packed_buffer, packed_offset, 16, k * packed_width, first_channel\n             )\n             packed_source = b_packed_thread_copy.partition_S(packed_lane_view)\n             packed_word = fx.make_fragment_like(packed_source)\n             fx.copy(b_packed_load, packed_source, packed_word)\n-            b_packed_staging_fragment[slot] = fx.memref_load_vec(packed_word).bitcast(\n-                fx.Uint32\n-            )[0]\n+            packed_parts = fx.memref_load_vec(packed_word).bitcast(fx.Uint32)\n+            for part in fx.range_constexpr(CHUNKS):\n+                b_packed_staging_fragment[slot * CHUNKS + part] = packed_parts[part]\n         for slot in fx.range_constexpr(ROWS_PER_LANE // ROWS_PER_SCALE):\n             scale_row = (first_row + slot * ROWS_PER_SCALE * K_LANES) // MX_BLOCK_K\n             scale_offset = scale_row * padded_n + first_channel\n-            scale_lane_view = b_lane_view(\n-                b_scales_buffer,\n-                scale_offset,\n-                8,\n-                (k // MX_BLOCK_K) * padded_n,\n-                first_channel,\n-            )\n-            scale_source = b_scale_thread_copy.partition_S(scale_lane_view)\n-            scale_word = fx.make_fragment_like(scale_source)\n-            fx.copy(b_scale_load, scale_source, scale_word)\n-            b_scale_staging_fragment[slot] = fx.memref_load_vec(scale_word).bitcast(\n-                fx.Uint64\n-            )[0]\n+            for pair in fx.range_constexpr(CHUNKS // 2):\n+                scale_lane_view = b_lane_view(b_scales_buffer, scale_offset + pair * 16, 16, (k // MX_BLOCK_K) * padded_n, first_channel)\n+                scale_source = b_scale_thread_copy.partition_S(scale_lane_view)\n+                scale_word = fx.make_fragment_like(scale_source)\n+                fx.copy(b_scale_load, scale_source, scale_word)\n+                scale_parts = fx.memref_load_vec(scale_word).bitcast(fx.Uint64)\n+                for part in fx.range_constexpr(2):\n+                    b_scale_staging_fragment[slot * CHUNKS + pair * 2 + part] = scale_parts[part]\n \n     def prefetch_b_for_registers(stage_first_k):\n         for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):\n@@ -770,19 +766,20 @@\n \n     def publish_b_to_lds():\n         for slot in fx.range_constexpr(ROWS_PER_LANE):\n-            word = slot * THREADS_PER_GROUP + thread_id_in_wave_group\n-            b_packed_word = fx.Uint32(b_packed_staging_fragment[slot])\n-            scale_slot = slot // ROWS_PER_SCALE\n-            scale_word = fx.Uint64(b_scale_staging_fragment[scale_slot])\n-            values = _decode_mxfp4_word(b_packed_word, scale_word)\n-            b_decoded_fragment = fx.make_rmem_tensor(8, fx.BFloat16)\n-            for value_id in fx.range_constexpr(8):\n-                b_decoded_fragment[value_id] = values[value_id]\n-            b_lds_destination = fx.make_view(\n-                fx.get_iter(b_group_staging_view) + word * 8,\n-                fx.make_layout(8, 1),\n-            )\n-            fx.copy(copy_128b, b_decoded_fragment, b_lds_destination)\n+            for part in fx.range_constexpr(CHUNKS):\n+                word = slot * THREADS_PER_GROUP + thread_id_in_wave_group\n+                b_packed_word = fx.Uint32(b_packed_staging_fragment[slot * CHUNKS + part])\n+                scale_slot = slot // ROWS_PER_SCALE\n+                scale_word = fx.Uint64(b_scale_staging_fragment[scale_slot * CHUNKS + part])\n+                values = _decode_mxfp4_word(b_packed_word, scale_word)\n+                b_decoded_fragment = fx.make_rmem_tensor(8, fx.BFloat16)\n+                for value_id in fx.range_constexpr(8):\n+                    b_decoded_fragment[value_id] = values[value_id]\n+                b_lds_destination = fx.make_view(\n+                    fx.get_iter(b_group_staging_view) + (word * CHUNKS + part) * 8,\n+                    fx.make_layout(8, 1),\n+                )\n+                fx.copy(copy_128b, b_decoded_fragment, b_lds_destination)\n \n     def publish_b_to_registers():\n         for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):\n",
+    "b32r1.py": "--- b32.py\n+++ b32r1.py\n@@ -485,14 +485,12 @@\n         return fx.make_tiled_copy(atom, tv, tile).get_slice(0)\n \n     if fx.const_expr(not RIGHT_IN_REGISTERS):\n-        b_packed_load = fx.make_copy_atom(\n-            fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8\n-        )\n-        b_scale_load = fx.make_copy_atom(\n-            fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8\n-        )\n-        b_packed_thread_copy = b_thread_copy(b_packed_load, 16)\n-        b_scale_thread_copy = b_thread_copy(b_scale_load, 16)\n+        atom_4 = fx.make_copy_atom(fx.rocdl.BufferCopy32b(RIGHT_CACHE_MODIFIER), fx.Uint8)\n+        thread_copy_4 = b_thread_copy(atom_4, 4)\n+        atom_8 = fx.make_copy_atom(fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER), fx.Uint8)\n+        thread_copy_8 = b_thread_copy(atom_8, 8)\n+        atom_16 = fx.make_copy_atom(fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8)\n+        thread_copy_16 = b_thread_copy(atom_16, 16)\n     else:\n         b_byte_load = fx.make_copy_atom(\n             fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8\n@@ -652,27 +650,207 @@\n             if fx.const_expr(REAL_K_STAGES * STAGE_K * padded_n > (1 << 31)):\n                 row = row.to(fx.Int64)\n             packed_offset = (row * padded_n + first_channel) // 2\n-            packed_lane_view = b_lane_view(\n-                b_packed_buffer, packed_offset, 16, k * packed_width, first_channel\n-            )\n-            packed_source = b_packed_thread_copy.partition_S(packed_lane_view)\n-            packed_word = fx.make_fragment_like(packed_source)\n-            fx.copy(b_packed_load, packed_source, packed_word)\n-            packed_parts = fx.memref_load_vec(packed_word).bitcast(fx.Uint32)\n-            for part in fx.range_constexpr(CHUNKS):\n-                b_packed_staging_fragment[slot * CHUNKS + part] = packed_parts[part]\n+            branch_3_3 = scf.IfOp((first_channel == (padded_n // 32) * 32).ir_value(), [], has_else=True)\n+            with ir.InsertionPoint(branch_3_3.then_block):\n+                branch_0_2 = scf.IfOp((row % 4 == 0).ir_value(), [], has_else=True)\n+                with ir.InsertionPoint(branch_0_2.then_block):\n+                    view = b_lane_view(b_packed_buffer, packed_offset + 0, 4, k * packed_width, first_channel + 0)\n+                    source = thread_copy_4.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_4, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                    b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_packed_staging_fragment[slot * CHUNKS + 1] = fx.Uint32(0)\n+                    b_packed_staging_fragment[slot * CHUNKS + 2] = fx.Uint32(0)\n+                    b_packed_staging_fragment[slot * CHUNKS + 3] = fx.Uint32(0)\n+                    scf.yield_([])\n+                with ir.InsertionPoint(branch_0_2.else_block):\n+                    branch_0_1 = scf.IfOp((row % 4 == 1).ir_value(), [], has_else=True)\n+                    with ir.InsertionPoint(branch_0_1.then_block):\n+                        view = b_lane_view(b_packed_buffer, packed_offset + 0, 4, k * packed_width, first_channel + 0)\n+                        source = thread_copy_4.partition_S(view)\n+                        word = fx.make_fragment_like(source)\n+                        fx.copy(atom_4, source, word)\n+                        parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                        b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                        b_packed_staging_fragment[slot * CHUNKS + 1] = fx.Uint32(0)\n+                        b_packed_staging_fragment[slot * CHUNKS + 2] = fx.Uint32(0)\n+                        b_packed_staging_fragment[slot * CHUNKS + 3] = fx.Uint32(0)\n+                        scf.yield_([])\n+                    with ir.InsertionPoint(branch_0_1.else_block):\n+                        branch_0_0 = scf.IfOp((row % 4 == 2).ir_value(), [], has_else=True)\n+                        with ir.InsertionPoint(branch_0_0.then_block):\n+                            view = b_lane_view(b_packed_buffer, packed_offset + 0, 4, k * packed_width, first_channel + 0)\n+                            source = thread_copy_4.partition_S(view)\n+                            word = fx.make_fragment_like(source)\n+                            fx.copy(atom_4, source, word)\n+                            parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                            b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                            b_packed_staging_fragment[slot * CHUNKS + 1] = fx.Uint32(0)\n+                            b_packed_staging_fragment[slot * CHUNKS + 2] = fx.Uint32(0)\n+                            b_packed_staging_fragment[slot * CHUNKS + 3] = fx.Uint32(0)\n+                            scf.yield_([])\n+                        with ir.InsertionPoint(branch_0_0.else_block):\n+                            view = b_lane_view(b_packed_buffer, packed_offset + 0, 4, k * packed_width, first_channel + 0)\n+                            source = thread_copy_4.partition_S(view)\n+                            word = fx.make_fragment_like(source)\n+                            fx.copy(atom_4, source, word)\n+                            parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                            b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                            b_packed_staging_fragment[slot * CHUNKS + 1] = fx.Uint32(0)\n+                            b_packed_staging_fragment[slot * CHUNKS + 2] = fx.Uint32(0)\n+                            b_packed_staging_fragment[slot * CHUNKS + 3] = fx.Uint32(0)\n+                            scf.yield_([])\n+                        scf.yield_([])\n+                    scf.yield_([])\n+                scf.yield_([])\n+            with ir.InsertionPoint(branch_3_3.else_block):\n+                branch_0_2 = scf.IfOp((row % 4 == 0).ir_value(), [], has_else=True)\n+                with ir.InsertionPoint(branch_0_2.then_block):\n+                    view = b_lane_view(b_packed_buffer, packed_offset + 0, 16, k * packed_width, first_channel + 0)\n+                    source = thread_copy_16.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_16, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                    b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_packed_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                    b_packed_staging_fragment[slot * CHUNKS + 2] = parts[2]\n+                    b_packed_staging_fragment[slot * CHUNKS + 3] = parts[3]\n+                    scf.yield_([])\n+                with ir.InsertionPoint(branch_0_2.else_block):\n+                    branch_0_1 = scf.IfOp((row % 4 == 1).ir_value(), [], has_else=True)\n+                    with ir.InsertionPoint(branch_0_1.then_block):\n+                        view = b_lane_view(b_packed_buffer, packed_offset + 0, 4, k * packed_width, first_channel + 0)\n+                        source = thread_copy_4.partition_S(view)\n+                        word = fx.make_fragment_like(source)\n+                        fx.copy(atom_4, source, word)\n+                        parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                        b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                        view = b_lane_view(b_packed_buffer, packed_offset + 4, 8, k * packed_width, first_channel + 8)\n+                        source = thread_copy_8.partition_S(view)\n+                        word = fx.make_fragment_like(source)\n+                        fx.copy(atom_8, source, word)\n+                        parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                        b_packed_staging_fragment[slot * CHUNKS + 1] = parts[0]\n+                        b_packed_staging_fragment[slot * CHUNKS + 2] = parts[1]\n+                        view = b_lane_view(b_packed_buffer, packed_offset + 12, 4, k * packed_width, first_channel + 24)\n+                        source = thread_copy_4.partition_S(view)\n+                        word = fx.make_fragment_like(source)\n+                        fx.copy(atom_4, source, word)\n+                        parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                        b_packed_staging_fragment[slot * CHUNKS + 3] = parts[0]\n+                        scf.yield_([])\n+                    with ir.InsertionPoint(branch_0_1.else_block):\n+                        branch_0_0 = scf.IfOp((row % 4 == 2).ir_value(), [], has_else=True)\n+                        with ir.InsertionPoint(branch_0_0.then_block):\n+                            view = b_lane_view(b_packed_buffer, packed_offset + 0, 8, k * packed_width, first_channel + 0)\n+                            source = thread_copy_8.partition_S(view)\n+                            word = fx.make_fragment_like(source)\n+                            fx.copy(atom_8, source, word)\n+                            parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                            b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                            b_packed_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                            view = b_lane_view(b_packed_buffer, packed_offset + 8, 8, k * packed_width, first_channel + 16)\n+                            source = thread_copy_8.partition_S(view)\n+                            word = fx.make_fragment_like(source)\n+                            fx.copy(atom_8, source, word)\n+                            parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                            b_packed_staging_fragment[slot * CHUNKS + 2] = parts[0]\n+                            b_packed_staging_fragment[slot * CHUNKS + 3] = parts[1]\n+                            scf.yield_([])\n+                        with ir.InsertionPoint(branch_0_0.else_block):\n+                            view = b_lane_view(b_packed_buffer, packed_offset + 0, 4, k * packed_width, first_channel + 0)\n+                            source = thread_copy_4.partition_S(view)\n+                            word = fx.make_fragment_like(source)\n+                            fx.copy(atom_4, source, word)\n+                            parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                            b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                            view = b_lane_view(b_packed_buffer, packed_offset + 4, 8, k * packed_width, first_channel + 8)\n+                            source = thread_copy_8.partition_S(view)\n+                            word = fx.make_fragment_like(source)\n+                            fx.copy(atom_8, source, word)\n+                            parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                            b_packed_staging_fragment[slot * CHUNKS + 1] = parts[0]\n+                            b_packed_staging_fragment[slot * CHUNKS + 2] = parts[1]\n+                            view = b_lane_view(b_packed_buffer, packed_offset + 12, 4, k * packed_width, first_channel + 24)\n+                            source = thread_copy_4.partition_S(view)\n+                            word = fx.make_fragment_like(source)\n+                            fx.copy(atom_4, source, word)\n+                            parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                            b_packed_staging_fragment[slot * CHUNKS + 3] = parts[0]\n+                            scf.yield_([])\n+                        scf.yield_([])\n+                    scf.yield_([])\n+                scf.yield_([])\n         for slot in fx.range_constexpr(ROWS_PER_LANE // ROWS_PER_SCALE):\n             scale_row = (first_row + slot * ROWS_PER_SCALE * K_LANES) // MX_BLOCK_K\n             scale_offset = scale_row * padded_n + first_channel\n-            for pair in fx.range_constexpr(CHUNKS // 2):\n-                scale_lane_view = b_lane_view(b_scales_buffer, scale_offset + pair * 16, 16, (k // MX_BLOCK_K) * padded_n, first_channel)\n-                scale_source = b_scale_thread_copy.partition_S(scale_lane_view)\n-                scale_word = fx.make_fragment_like(scale_source)\n-                fx.copy(b_scale_load, scale_source, scale_word)\n-                scale_parts = fx.memref_load_vec(scale_word).bitcast(fx.Uint64)\n-                for part in fx.range_constexpr(2):\n-                    b_scale_staging_fragment[slot * CHUNKS + pair * 2 + part] = scale_parts[part]\n-\n+            branch_1_1 = scf.IfOp((first_channel == (padded_n // 32) * 32).ir_value(), [], has_else=True)\n+            with ir.InsertionPoint(branch_1_1.then_block):\n+                branch_0_0 = scf.IfOp((scale_row % 2 == 0).ir_value(), [], has_else=True)\n+                with ir.InsertionPoint(branch_0_0.then_block):\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 0, 8, (k // MX_BLOCK_K) * padded_n, first_channel + 0)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_scale_staging_fragment[slot * CHUNKS + 1] = fx.Uint64(0)\n+                    b_scale_staging_fragment[slot * CHUNKS + 2] = fx.Uint64(0)\n+                    b_scale_staging_fragment[slot * CHUNKS + 3] = fx.Uint64(0)\n+                    scf.yield_([])\n+                with ir.InsertionPoint(branch_0_0.else_block):\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 0, 8, (k // MX_BLOCK_K) * padded_n, first_channel + 0)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_scale_staging_fragment[slot * CHUNKS + 1] = fx.Uint64(0)\n+                    b_scale_staging_fragment[slot * CHUNKS + 2] = fx.Uint64(0)\n+                    b_scale_staging_fragment[slot * CHUNKS + 3] = fx.Uint64(0)\n+                    scf.yield_([])\n+                scf.yield_([])\n+            with ir.InsertionPoint(branch_1_1.else_block):\n+                branch_0_0 = scf.IfOp((scale_row % 2 == 0).ir_value(), [], has_else=True)\n+                with ir.InsertionPoint(branch_0_0.then_block):\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 0, 16, (k // MX_BLOCK_K) * padded_n, first_channel + 0)\n+                    source = thread_copy_16.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_16, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_scale_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 16, 16, (k // MX_BLOCK_K) * padded_n, first_channel + 16)\n+                    source = thread_copy_16.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_16, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 2] = parts[0]\n+                    b_scale_staging_fragment[slot * CHUNKS + 3] = parts[1]\n+                    scf.yield_([])\n+                with ir.InsertionPoint(branch_0_0.else_block):\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 0, 8, (k // MX_BLOCK_K) * padded_n, first_channel + 0)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 8, 16, (k // MX_BLOCK_K) * padded_n, first_channel + 8)\n+                    source = thread_copy_16.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_16, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 1] = parts[0]\n+                    b_scale_staging_fragment[slot * CHUNKS + 2] = parts[1]\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 24, 8, (k // MX_BLOCK_K) * padded_n, first_channel + 24)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 3] = parts[0]\n+                    scf.yield_([])\n+                scf.yield_([])\n     def prefetch_b_for_registers(stage_first_k):\n         for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):\n             column = first_wmma_column + column_slot * MMA_N * WAVES_N\n",
+    "b32r2.py": "--- b32.py\n+++ b32r2.py\n@@ -485,14 +485,12 @@\n         return fx.make_tiled_copy(atom, tv, tile).get_slice(0)\n \n     if fx.const_expr(not RIGHT_IN_REGISTERS):\n-        b_packed_load = fx.make_copy_atom(\n-            fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8\n-        )\n-        b_scale_load = fx.make_copy_atom(\n-            fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8\n-        )\n-        b_packed_thread_copy = b_thread_copy(b_packed_load, 16)\n-        b_scale_thread_copy = b_thread_copy(b_scale_load, 16)\n+        atom_4 = fx.make_copy_atom(fx.rocdl.BufferCopy32b(RIGHT_CACHE_MODIFIER), fx.Uint8)\n+        thread_copy_4 = b_thread_copy(atom_4, 4)\n+        atom_8 = fx.make_copy_atom(fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER), fx.Uint8)\n+        thread_copy_8 = b_thread_copy(atom_8, 8)\n+        atom_16 = fx.make_copy_atom(fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8)\n+        thread_copy_16 = b_thread_copy(atom_16, 16)\n     else:\n         b_byte_load = fx.make_copy_atom(\n             fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8\n@@ -652,27 +650,93 @@\n             if fx.const_expr(REAL_K_STAGES * STAGE_K * padded_n > (1 << 31)):\n                 row = row.to(fx.Int64)\n             packed_offset = (row * padded_n + first_channel) // 2\n-            packed_lane_view = b_lane_view(\n-                b_packed_buffer, packed_offset, 16, k * packed_width, first_channel\n-            )\n-            packed_source = b_packed_thread_copy.partition_S(packed_lane_view)\n-            packed_word = fx.make_fragment_like(packed_source)\n-            fx.copy(b_packed_load, packed_source, packed_word)\n-            packed_parts = fx.memref_load_vec(packed_word).bitcast(fx.Uint32)\n-            for part in fx.range_constexpr(CHUNKS):\n-                b_packed_staging_fragment[slot * CHUNKS + part] = packed_parts[part]\n+            branch_1_1 = scf.IfOp((first_channel == (padded_n // 32) * 32).ir_value(), [], has_else=True)\n+            with ir.InsertionPoint(branch_1_1.then_block):\n+                branch_0_0 = scf.IfOp((row % 2 == 0).ir_value(), [], has_else=True)\n+                with ir.InsertionPoint(branch_0_0.then_block):\n+                    view = b_lane_view(b_packed_buffer, packed_offset + 0, 8, k * packed_width, first_channel + 0)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                    b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_packed_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                    b_packed_staging_fragment[slot * CHUNKS + 2] = fx.Uint32(0)\n+                    b_packed_staging_fragment[slot * CHUNKS + 3] = fx.Uint32(0)\n+                    scf.yield_([])\n+                with ir.InsertionPoint(branch_0_0.else_block):\n+                    view = b_lane_view(b_packed_buffer, packed_offset + 0, 8, k * packed_width, first_channel + 0)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                    b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_packed_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                    b_packed_staging_fragment[slot * CHUNKS + 2] = fx.Uint32(0)\n+                    b_packed_staging_fragment[slot * CHUNKS + 3] = fx.Uint32(0)\n+                    scf.yield_([])\n+                scf.yield_([])\n+            with ir.InsertionPoint(branch_1_1.else_block):\n+                branch_0_0 = scf.IfOp((row % 2 == 0).ir_value(), [], has_else=True)\n+                with ir.InsertionPoint(branch_0_0.then_block):\n+                    view = b_lane_view(b_packed_buffer, packed_offset + 0, 16, k * packed_width, first_channel + 0)\n+                    source = thread_copy_16.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_16, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                    b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_packed_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                    b_packed_staging_fragment[slot * CHUNKS + 2] = parts[2]\n+                    b_packed_staging_fragment[slot * CHUNKS + 3] = parts[3]\n+                    scf.yield_([])\n+                with ir.InsertionPoint(branch_0_0.else_block):\n+                    view = b_lane_view(b_packed_buffer, packed_offset + 0, 8, k * packed_width, first_channel + 0)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                    b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_packed_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                    view = b_lane_view(b_packed_buffer, packed_offset + 8, 8, k * packed_width, first_channel + 16)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                    b_packed_staging_fragment[slot * CHUNKS + 2] = parts[0]\n+                    b_packed_staging_fragment[slot * CHUNKS + 3] = parts[1]\n+                    scf.yield_([])\n+                scf.yield_([])\n         for slot in fx.range_constexpr(ROWS_PER_LANE // ROWS_PER_SCALE):\n             scale_row = (first_row + slot * ROWS_PER_SCALE * K_LANES) // MX_BLOCK_K\n             scale_offset = scale_row * padded_n + first_channel\n-            for pair in fx.range_constexpr(CHUNKS // 2):\n-                scale_lane_view = b_lane_view(b_scales_buffer, scale_offset + pair * 16, 16, (k // MX_BLOCK_K) * padded_n, first_channel)\n-                scale_source = b_scale_thread_copy.partition_S(scale_lane_view)\n-                scale_word = fx.make_fragment_like(scale_source)\n-                fx.copy(b_scale_load, scale_source, scale_word)\n-                scale_parts = fx.memref_load_vec(scale_word).bitcast(fx.Uint64)\n-                for part in fx.range_constexpr(2):\n-                    b_scale_staging_fragment[slot * CHUNKS + pair * 2 + part] = scale_parts[part]\n-\n+            branch_0_0 = scf.IfOp((first_channel == (padded_n // 32) * 32).ir_value(), [], has_else=True)\n+            with ir.InsertionPoint(branch_0_0.then_block):\n+                view = b_lane_view(b_scales_buffer, scale_offset + 0, 16, (k // MX_BLOCK_K) * padded_n, first_channel + 0)\n+                source = thread_copy_16.partition_S(view)\n+                word = fx.make_fragment_like(source)\n+                fx.copy(atom_16, source, word)\n+                parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                b_scale_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                b_scale_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                b_scale_staging_fragment[slot * CHUNKS + 2] = fx.Uint64(0)\n+                b_scale_staging_fragment[slot * CHUNKS + 3] = fx.Uint64(0)\n+                scf.yield_([])\n+            with ir.InsertionPoint(branch_0_0.else_block):\n+                view = b_lane_view(b_scales_buffer, scale_offset + 0, 16, (k // MX_BLOCK_K) * padded_n, first_channel + 0)\n+                source = thread_copy_16.partition_S(view)\n+                word = fx.make_fragment_like(source)\n+                fx.copy(atom_16, source, word)\n+                parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                b_scale_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                b_scale_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                view = b_lane_view(b_scales_buffer, scale_offset + 16, 16, (k // MX_BLOCK_K) * padded_n, first_channel + 16)\n+                source = thread_copy_16.partition_S(view)\n+                word = fx.make_fragment_like(source)\n+                fx.copy(atom_16, source, word)\n+                parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                b_scale_staging_fragment[slot * CHUNKS + 2] = parts[0]\n+                b_scale_staging_fragment[slot * CHUNKS + 3] = parts[1]\n+                scf.yield_([])\n     def prefetch_b_for_registers(stage_first_k):\n         for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):\n             column = first_wmma_column + column_slot * MMA_N * WAVES_N\n",
+    "b32r3.py": "--- b32.py\n+++ b32r3.py\n@@ -485,14 +485,12 @@\n         return fx.make_tiled_copy(atom, tv, tile).get_slice(0)\n \n     if fx.const_expr(not RIGHT_IN_REGISTERS):\n-        b_packed_load = fx.make_copy_atom(\n-            fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8\n-        )\n-        b_scale_load = fx.make_copy_atom(\n-            fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8\n-        )\n-        b_packed_thread_copy = b_thread_copy(b_packed_load, 16)\n-        b_scale_thread_copy = b_thread_copy(b_scale_load, 16)\n+        atom_4 = fx.make_copy_atom(fx.rocdl.BufferCopy32b(RIGHT_CACHE_MODIFIER), fx.Uint8)\n+        thread_copy_4 = b_thread_copy(atom_4, 4)\n+        atom_8 = fx.make_copy_atom(fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER), fx.Uint8)\n+        thread_copy_8 = b_thread_copy(atom_8, 8)\n+        atom_16 = fx.make_copy_atom(fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8)\n+        thread_copy_16 = b_thread_copy(atom_16, 16)\n     else:\n         b_byte_load = fx.make_copy_atom(\n             fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8\n@@ -652,27 +650,237 @@\n             if fx.const_expr(REAL_K_STAGES * STAGE_K * padded_n > (1 << 31)):\n                 row = row.to(fx.Int64)\n             packed_offset = (row * padded_n + first_channel) // 2\n-            packed_lane_view = b_lane_view(\n-                b_packed_buffer, packed_offset, 16, k * packed_width, first_channel\n-            )\n-            packed_source = b_packed_thread_copy.partition_S(packed_lane_view)\n-            packed_word = fx.make_fragment_like(packed_source)\n-            fx.copy(b_packed_load, packed_source, packed_word)\n-            packed_parts = fx.memref_load_vec(packed_word).bitcast(fx.Uint32)\n-            for part in fx.range_constexpr(CHUNKS):\n-                b_packed_staging_fragment[slot * CHUNKS + part] = packed_parts[part]\n+            branch_3_3 = scf.IfOp((first_channel == (padded_n // 32) * 32).ir_value(), [], has_else=True)\n+            with ir.InsertionPoint(branch_3_3.then_block):\n+                branch_0_2 = scf.IfOp((row % 4 == 0).ir_value(), [], has_else=True)\n+                with ir.InsertionPoint(branch_0_2.then_block):\n+                    view = b_lane_view(b_packed_buffer, packed_offset + 0, 8, k * packed_width, first_channel + 0)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                    b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_packed_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                    view = b_lane_view(b_packed_buffer, packed_offset + 8, 4, k * packed_width, first_channel + 16)\n+                    source = thread_copy_4.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_4, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                    b_packed_staging_fragment[slot * CHUNKS + 2] = parts[0]\n+                    b_packed_staging_fragment[slot * CHUNKS + 3] = fx.Uint32(0)\n+                    scf.yield_([])\n+                with ir.InsertionPoint(branch_0_2.else_block):\n+                    branch_0_1 = scf.IfOp((row % 4 == 1).ir_value(), [], has_else=True)\n+                    with ir.InsertionPoint(branch_0_1.then_block):\n+                        view = b_lane_view(b_packed_buffer, packed_offset + 0, 4, k * packed_width, first_channel + 0)\n+                        source = thread_copy_4.partition_S(view)\n+                        word = fx.make_fragment_like(source)\n+                        fx.copy(atom_4, source, word)\n+                        parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                        b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                        view = b_lane_view(b_packed_buffer, packed_offset + 4, 8, k * packed_width, first_channel + 8)\n+                        source = thread_copy_8.partition_S(view)\n+                        word = fx.make_fragment_like(source)\n+                        fx.copy(atom_8, source, word)\n+                        parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                        b_packed_staging_fragment[slot * CHUNKS + 1] = parts[0]\n+                        b_packed_staging_fragment[slot * CHUNKS + 2] = parts[1]\n+                        b_packed_staging_fragment[slot * CHUNKS + 3] = fx.Uint32(0)\n+                        scf.yield_([])\n+                    with ir.InsertionPoint(branch_0_1.else_block):\n+                        branch_0_0 = scf.IfOp((row % 4 == 2).ir_value(), [], has_else=True)\n+                        with ir.InsertionPoint(branch_0_0.then_block):\n+                            view = b_lane_view(b_packed_buffer, packed_offset + 0, 8, k * packed_width, first_channel + 0)\n+                            source = thread_copy_8.partition_S(view)\n+                            word = fx.make_fragment_like(source)\n+                            fx.copy(atom_8, source, word)\n+                            parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                            b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                            b_packed_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                            view = b_lane_view(b_packed_buffer, packed_offset + 8, 4, k * packed_width, first_channel + 16)\n+                            source = thread_copy_4.partition_S(view)\n+                            word = fx.make_fragment_like(source)\n+                            fx.copy(atom_4, source, word)\n+                            parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                            b_packed_staging_fragment[slot * CHUNKS + 2] = parts[0]\n+                            b_packed_staging_fragment[slot * CHUNKS + 3] = fx.Uint32(0)\n+                            scf.yield_([])\n+                        with ir.InsertionPoint(branch_0_0.else_block):\n+                            view = b_lane_view(b_packed_buffer, packed_offset + 0, 4, k * packed_width, first_channel + 0)\n+                            source = thread_copy_4.partition_S(view)\n+                            word = fx.make_fragment_like(source)\n+                            fx.copy(atom_4, source, word)\n+                            parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                            b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                            view = b_lane_view(b_packed_buffer, packed_offset + 4, 8, k * packed_width, first_channel + 8)\n+                            source = thread_copy_8.partition_S(view)\n+                            word = fx.make_fragment_like(source)\n+                            fx.copy(atom_8, source, word)\n+                            parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                            b_packed_staging_fragment[slot * CHUNKS + 1] = parts[0]\n+                            b_packed_staging_fragment[slot * CHUNKS + 2] = parts[1]\n+                            b_packed_staging_fragment[slot * CHUNKS + 3] = fx.Uint32(0)\n+                            scf.yield_([])\n+                        scf.yield_([])\n+                    scf.yield_([])\n+                scf.yield_([])\n+            with ir.InsertionPoint(branch_3_3.else_block):\n+                branch_0_2 = scf.IfOp((row % 4 == 0).ir_value(), [], has_else=True)\n+                with ir.InsertionPoint(branch_0_2.then_block):\n+                    view = b_lane_view(b_packed_buffer, packed_offset + 0, 16, k * packed_width, first_channel + 0)\n+                    source = thread_copy_16.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_16, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                    b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_packed_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                    b_packed_staging_fragment[slot * CHUNKS + 2] = parts[2]\n+                    b_packed_staging_fragment[slot * CHUNKS + 3] = parts[3]\n+                    scf.yield_([])\n+                with ir.InsertionPoint(branch_0_2.else_block):\n+                    branch_0_1 = scf.IfOp((row % 4 == 1).ir_value(), [], has_else=True)\n+                    with ir.InsertionPoint(branch_0_1.then_block):\n+                        view = b_lane_view(b_packed_buffer, packed_offset + 0, 4, k * packed_width, first_channel + 0)\n+                        source = thread_copy_4.partition_S(view)\n+                        word = fx.make_fragment_like(source)\n+                        fx.copy(atom_4, source, word)\n+                        parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                        b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                        view = b_lane_view(b_packed_buffer, packed_offset + 4, 8, k * packed_width, first_channel + 8)\n+                        source = thread_copy_8.partition_S(view)\n+                        word = fx.make_fragment_like(source)\n+                        fx.copy(atom_8, source, word)\n+                        parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                        b_packed_staging_fragment[slot * CHUNKS + 1] = parts[0]\n+                        b_packed_staging_fragment[slot * CHUNKS + 2] = parts[1]\n+                        view = b_lane_view(b_packed_buffer, packed_offset + 12, 4, k * packed_width, first_channel + 24)\n+                        source = thread_copy_4.partition_S(view)\n+                        word = fx.make_fragment_like(source)\n+                        fx.copy(atom_4, source, word)\n+                        parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                        b_packed_staging_fragment[slot * CHUNKS + 3] = parts[0]\n+                        scf.yield_([])\n+                    with ir.InsertionPoint(branch_0_1.else_block):\n+                        branch_0_0 = scf.IfOp((row % 4 == 2).ir_value(), [], has_else=True)\n+                        with ir.InsertionPoint(branch_0_0.then_block):\n+                            view = b_lane_view(b_packed_buffer, packed_offset + 0, 8, k * packed_width, first_channel + 0)\n+                            source = thread_copy_8.partition_S(view)\n+                            word = fx.make_fragment_like(source)\n+                            fx.copy(atom_8, source, word)\n+                            parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                            b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                            b_packed_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                            view = b_lane_view(b_packed_buffer, packed_offset + 8, 8, k * packed_width, first_channel + 16)\n+                            source = thread_copy_8.partition_S(view)\n+                            word = fx.make_fragment_like(source)\n+                            fx.copy(atom_8, source, word)\n+                            parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                            b_packed_staging_fragment[slot * CHUNKS + 2] = parts[0]\n+                            b_packed_staging_fragment[slot * CHUNKS + 3] = parts[1]\n+                            scf.yield_([])\n+                        with ir.InsertionPoint(branch_0_0.else_block):\n+                            view = b_lane_view(b_packed_buffer, packed_offset + 0, 4, k * packed_width, first_channel + 0)\n+                            source = thread_copy_4.partition_S(view)\n+                            word = fx.make_fragment_like(source)\n+                            fx.copy(atom_4, source, word)\n+                            parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                            b_packed_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                            view = b_lane_view(b_packed_buffer, packed_offset + 4, 8, k * packed_width, first_channel + 8)\n+                            source = thread_copy_8.partition_S(view)\n+                            word = fx.make_fragment_like(source)\n+                            fx.copy(atom_8, source, word)\n+                            parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                            b_packed_staging_fragment[slot * CHUNKS + 1] = parts[0]\n+                            b_packed_staging_fragment[slot * CHUNKS + 2] = parts[1]\n+                            view = b_lane_view(b_packed_buffer, packed_offset + 12, 4, k * packed_width, first_channel + 24)\n+                            source = thread_copy_4.partition_S(view)\n+                            word = fx.make_fragment_like(source)\n+                            fx.copy(atom_4, source, word)\n+                            parts = fx.memref_load_vec(word).bitcast(fx.Uint32)\n+                            b_packed_staging_fragment[slot * CHUNKS + 3] = parts[0]\n+                            scf.yield_([])\n+                        scf.yield_([])\n+                    scf.yield_([])\n+                scf.yield_([])\n         for slot in fx.range_constexpr(ROWS_PER_LANE // ROWS_PER_SCALE):\n             scale_row = (first_row + slot * ROWS_PER_SCALE * K_LANES) // MX_BLOCK_K\n             scale_offset = scale_row * padded_n + first_channel\n-            for pair in fx.range_constexpr(CHUNKS // 2):\n-                scale_lane_view = b_lane_view(b_scales_buffer, scale_offset + pair * 16, 16, (k // MX_BLOCK_K) * padded_n, first_channel)\n-                scale_source = b_scale_thread_copy.partition_S(scale_lane_view)\n-                scale_word = fx.make_fragment_like(scale_source)\n-                fx.copy(b_scale_load, scale_source, scale_word)\n-                scale_parts = fx.memref_load_vec(scale_word).bitcast(fx.Uint64)\n-                for part in fx.range_constexpr(2):\n-                    b_scale_staging_fragment[slot * CHUNKS + pair * 2 + part] = scale_parts[part]\n-\n+            branch_1_1 = scf.IfOp((first_channel == (padded_n // 32) * 32).ir_value(), [], has_else=True)\n+            with ir.InsertionPoint(branch_1_1.then_block):\n+                branch_0_0 = scf.IfOp((scale_row % 2 == 0).ir_value(), [], has_else=True)\n+                with ir.InsertionPoint(branch_0_0.then_block):\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 0, 16, (k // MX_BLOCK_K) * padded_n, first_channel + 0)\n+                    source = thread_copy_16.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_16, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_scale_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 16, 8, (k // MX_BLOCK_K) * padded_n, first_channel + 16)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 2] = parts[0]\n+                    b_scale_staging_fragment[slot * CHUNKS + 3] = fx.Uint64(0)\n+                    scf.yield_([])\n+                with ir.InsertionPoint(branch_0_0.else_block):\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 0, 8, (k // MX_BLOCK_K) * padded_n, first_channel + 0)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 8, 16, (k // MX_BLOCK_K) * padded_n, first_channel + 8)\n+                    source = thread_copy_16.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_16, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 1] = parts[0]\n+                    b_scale_staging_fragment[slot * CHUNKS + 2] = parts[1]\n+                    b_scale_staging_fragment[slot * CHUNKS + 3] = fx.Uint64(0)\n+                    scf.yield_([])\n+                scf.yield_([])\n+            with ir.InsertionPoint(branch_1_1.else_block):\n+                branch_0_0 = scf.IfOp((scale_row % 2 == 0).ir_value(), [], has_else=True)\n+                with ir.InsertionPoint(branch_0_0.then_block):\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 0, 16, (k // MX_BLOCK_K) * padded_n, first_channel + 0)\n+                    source = thread_copy_16.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_16, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    b_scale_staging_fragment[slot * CHUNKS + 1] = parts[1]\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 16, 16, (k // MX_BLOCK_K) * padded_n, first_channel + 16)\n+                    source = thread_copy_16.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_16, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 2] = parts[0]\n+                    b_scale_staging_fragment[slot * CHUNKS + 3] = parts[1]\n+                    scf.yield_([])\n+                with ir.InsertionPoint(branch_0_0.else_block):\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 0, 8, (k // MX_BLOCK_K) * padded_n, first_channel + 0)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 0] = parts[0]\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 8, 16, (k // MX_BLOCK_K) * padded_n, first_channel + 8)\n+                    source = thread_copy_16.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_16, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 1] = parts[0]\n+                    b_scale_staging_fragment[slot * CHUNKS + 2] = parts[1]\n+                    view = b_lane_view(b_scales_buffer, scale_offset + 24, 8, (k // MX_BLOCK_K) * padded_n, first_channel + 24)\n+                    source = thread_copy_8.partition_S(view)\n+                    word = fx.make_fragment_like(source)\n+                    fx.copy(atom_8, source, word)\n+                    parts = fx.memref_load_vec(word).bitcast(fx.Uint64)\n+                    b_scale_staging_fragment[slot * CHUNKS + 3] = parts[0]\n+                    scf.yield_([])\n+                scf.yield_([])\n     def prefetch_b_for_registers(stage_first_k):\n         for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):\n             column = first_wmma_column + column_slot * MMA_N * WAVES_N\n"
+  }
+}

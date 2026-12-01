@@ -66,6 +66,8 @@ For the [1024³ matmul series](lessons/01-gpu-programming/13-matmul/README.md), 
 
 For standalone scale reuse, lane `t` owns one aligned group of 32 K values, so it reads scale slot `t` within the tile once. Its four LUT words start at byte offsets `0, 4, 8, 12` within the lane's packed fragment. [One scale per lane](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/05-scale-reuse/README.md)
 
+With channel-packed B, the nibble for W[n,k] comes from `packed[k, n // 2]` at shift `4 * (n % 2)`. One `BufferCopy32b` fetches eight channels. A `BufferCopy64b` fetches their scale bytes from row `k // 32`. With `right_in_registers=True`, each lane gathers eight successive K rows at its WMMA column, decodes them with that column’s scale, and fills its B fragment directly. [Channel-packed B staging](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/04-channel-packed-b-staging/README.md)
+
 ### NVFP4 W4A16 weights
 
 Keep the E2M1 nibble address and use `b_scales[k // 16, n]` for the E4M3FN block scale. Multiply the decoded E2M1 value by the decoded block scale and `b_tensor_scale[0]` in FP32 before converting B to BF16. [Step 05](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/05-scale-reuse/README.md) reuses the decoded scale values across the K slots in a lane’s scale group. [NVFP4 W4A16](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/README.md)

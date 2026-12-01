@@ -218,7 +218,41 @@ def lut_scale_reuse():
     d.save(f"{BASE}/01-mxfp4-format/05-scale-reuse/scale-group-ownership")
 
 
+def channel_packed_staging():
+    d = Diagram(382, "Lane 3 owns channels 24 through 31")
+    describe(d, "One scale row serves eight different packed K rows in the stage.")
+    d.text(32, 65, "Tile N = 64, stage K = 32, one wave of 32 lanes", 20)
+    for i, label in enumerate(("24", "25", "26", "27", "28", "29", "30", "31")):
+        d.cell(215 + 85 * i, 119, label, BLUE, 80)
+        d.cell(215 + 85 * i, 170, 127 + i % 2, GOLD, 80)
+    d.text(32, 124, "Channel", 20)
+    d.text(32, 175, "E8M0 byte", 20)
+    for i, value in enumerate(("0x10", "0x32", "0x54", "0x76")):
+        d.cell(215 + 170 * i, 226, value, TEAL, 165)
+    d.text(32, 231, "Bytes at K = 4", 20)
+    d.text(32, 305, "The same eight scale bytes serve K = 0, 4, 8, 12, 16, 20, 24, 28.", 21)
+    d.save(f"{BASE}/04-channel-packed-b-staging/lane-scale-reuse")
+
+
+def channel_packed_registers():
+    d = Diagram(380, "WMMA lanes 3 and 19 gather channel 3")
+    describe(d, "Channel 3 uses the high nibble of byte 1 in each packed K row.")
+    d.text(32, 65, "Tile N = 64, stage K = 32, packed row pitch = 32 bytes", 20)
+    for k in range(8):
+        x = 215 + 85 * k
+        d.cell(x, 119, k, BLUE, 80)
+        d.cell(x, 170, 32 * k + 1, TEAL, 80)
+        d.cell(x, 221, "0x3", GOLD, 80)
+    d.text(32, 124, "K row", 20)
+    d.text(32, 175, "Byte offset", 20)
+    d.text(32, 226, "High nibble", 20)
+    d.text(32, 305, "LUT word = 0x33333333. Scale[0, 3] = 128 gives eight BF16 values of 3.0.", 20)
+    d.save(f"{BASE}/04-channel-packed-b-staging/register-column")
+
+
 if __name__ == "__main__":
+    channel_packed_registers()
+    channel_packed_staging()
     block_scales()
     unfused_decode()
     draw()
