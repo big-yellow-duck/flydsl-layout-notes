@@ -1,6 +1,6 @@
 # 14.3.4 · Decode eight NVFP4 nibbles with a register lookup
 
-NVFP4 uses the same eight magnitudes as MXFP4. Two `perm_b32` lookups return bits 29:22 of each FP32 magnitude. The original code supplies the sign and top exponent bit. Assemble the E4M3 block scale's exponent and fraction in FP32, then apply the block scale and tensor multiplier in order. [MXFP4 register lookup](../../01-mxfp4-w4a16/04-lut-decode/README.md)
+NVFP4 uses the same eight magnitudes as MXFP4. Two `perm_b32` lookups return bits 29:22 of each FP32 magnitude. The original code supplies the sign and top exponent bit. Assemble the E4M3 block scale's exponent and fraction in FP32, then apply the block scale and tensor multiplier in order. [MXFP4 register lookup](../../01-mxfp4-w4a16/03-fused-dequant-matmul/README.md)
 
 ## Follow eight weights in row 16
 

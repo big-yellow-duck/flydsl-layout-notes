@@ -1,6 +1,6 @@
-# 14.1.3 · Fuse decode into W4A16 matmul
+# Fused MXFP4 arithmetic benchmark control
 
-In the unfused lesson, the decoder writes a dense BF16 weight buffer to global memory and a separate linear operation reads it. Decode and scale the weights in B's staging step so the expanded BF16 weights go straight to LDS. A stays in BF16 throughout. [Unfused dequantization](../02-scalar-dequant/README.md)
+In the unfused lesson, the decoder writes a dense BF16 weight buffer to global memory and a separate linear operation reads it. Decode and scale the weights in B's staging step so the expanded BF16 weights go straight to LDS. A stays in BF16 throughout. [Unfused dequantization](../02-dequant-matmul/README.md)
 
 In the fused kernel, B stays packed until staging. By default, each lane prefetches B's codes and scales, expands them into a BF16 LDS tile, then feeds BF16 WMMA. [Mixed-width edge loads](../../../13-matmul/15-edge-load-widths/README.md) supplies the A staging paths, edge guards, and split-K schedule. The only dense BF16 B tile in the fused path is local to the wave group.
 
@@ -43,32 +43,12 @@ The current path builds the scale with an integer shift and uses an FP32 multipl
 
 The decoder still publishes eight BF16 values with one 128-bit LDS store. The benchmark compares nine scaling strategies, and the verifier checks all 4,096 code and scale combinations. [Benchmark](../../../../../experiments/mxfp4-w4a16-optimization/bench_scaling.py) · [Full-range verifier](../../../../../experiments/mxfp4-w4a16-optimization/verify_direct_bf16.py)
 
-## Practice
+## Run the arithmetic control
 
-Each file defines its own `Config`, launch defaults, staging helpers, and split-K workspace.
-
-Fill the two expressions in `publish_b_to_lds` in [practice.py](practice.py).
-
-1. `nibble` extracts one E2M1 code from the packed register word so the decoder can recover its sign, exponent, and mantissa.
-2. `b_scale_byte` extracts the matching E8M0 byte from the scale word.
-
-For the default shape `(17,77,46)`, the first four outputs are **`[0.34375, 3.921875, 9.875, 4.90625]`** and `C[16,76]` is `2.28125`. The checker compares every output against an independent CPU FP32 product with decoded BF16 B. The edge suite checks all seven suffix widths, short rows, both A routes, exact logical sizes with poisoned backing, nonfinite data, and split-K sentinels. [Worked solution](solution.py)
+The archived comparisons use the arithmetic decoder as a control for the fused register LUT. The standalone control still runs its original correctness checks.
 
 ```bash
-pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/03-fused-staging/practice.py
-pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/03-fused-staging/solution.py --edge-checks
+pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/benchmark_fused_arithmetic.py --edge-checks
 ```
 
-Both files use the same FP32 scale multiply and BF16 cast. Step 04 keeps the staging pipeline and changes how each lane decodes its eight weights.
-
-## Revision question
-
-Why can the packed B load use three bytes for the five-value suffix, while its scales require five bytes?
-
-<details><summary>Answer</summary>
-
-The flat layout stores two E2M1 nibbles per byte, and the five values in this example begin at the high nibble of the first byte. Each value belongs to a different output column. The scale row is byte-addressed, with one E8M0 byte per column.
-
-</details>
-
-[Previous · Run unfused dequantization](../02-scalar-dequant/README.md) · [MXFP4 W4A16](../README.md) · [Next · Decode with a register lookup](../04-lut-decode/README.md)
+[Benchmark control source](../benchmark_fused_arithmetic.py) · [Fused LUT lesson](../03-fused-dequant-matmul/README.md) · [MXFP4 measurements](README.md)

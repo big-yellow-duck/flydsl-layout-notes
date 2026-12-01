@@ -106,28 +106,33 @@ pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01
 
 ## Decode a packed word with a register lookup
 
-The LUT exercise gives each lane four packed bytes and keeps the same checkpoint-style channel layout. Two lookups recover the magnitudes for all eight nibbles. Trace one register word, then implement scale ownership and tail masking in the 2D decoder. [Register LUT exercise](03-register-lut/README.md)
+The LUT exercise gives each lane four packed bytes and keeps the same checkpoint-style channel layout. Two lookups recover the magnitudes for all eight nibbles. Trace one register word, then implement its scale selection and even-nibble lookup. [Register LUT exercise](03-register-lut/README.md)
 
-## Follow the fused kernel's flat packing
+The register LUT kernel assigns 32 lanes eight weights each. Its 256-weight GPU tile spans eight MXFP4 blocks of 32 weights.
 
-The fused staging lesson uses B with shape `(K,N) = (33,3)` and packs adjacent codes from the flattened matrix. The scale groups still run along K. For each column, rows `0–31` share one scale. Row `32` starts a second, partial K block with its own scale. The scale matrix has shape `(2,3)` and stores the following bytes.
+## Optional exercise · Reuse one scale across four words
 
-| K rows | Scale for column 0 | Scale for column 1 | Scale for column 2 |
-| --- | ---: | ---: | ---: |
-| 0–31 | 128 | 127 | 126 |
-| 32 | 129 | 126 | 125 |
+Give one lane the entire 32-weight group in a channel. The lane loads one E8M0 byte before the word loop and uses it to decode all four words. [Scale reuse exercise](05-scale-reuse/README.md)
 
-![Rows 0 through 31 of B share one scale per column. Row 32 uses a new scale row. In column 1, E8M0 bytes 127 and 126 give scales 1 and 0.5.](../../../../../assets/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/block-scales.svg)
+## Follow one checkpoint row into fused matmul
 
-Follow column 1 down the diagram. The same code `0x1` would give `0.5` in the first block and `0.25` in the second block. The code and scale are addressed separately. The scale row is `k // 32` for K coordinate `k`.
+For `W[N, K]` with shape `(3, 64)`, each channel has 32 packed bytes and two E8M0 scale bytes. The fused kernel uses the same global views as the register LUT.
 
-This lesson packs the weight codes consecutively in row-major order. Even flat indices use a byte's low nibble, the low four bits. Odd flat indices use its high nibble. In the exercise, byte `0x32` holds code `0x2` for `B[0,2]` in its low nibble and code `0x3` for `B[1,0]` in its high nibble. The row boundary falls between the two nibbles.
+| Channel | Scale for K positions 0–31 | Scale for K positions 32–63 |
+| --- | ---: | ---: |
+| 0 | 128 | 129 |
+| 1 | 127 | 126 |
+| 2 | 126 | 125 |
 
-The 99 weights take 50 packed bytes and six scale bytes. A dense BF16 B takes 198 bytes. The last packed byte has one unused high nibble, and the last K block still needs one scale per column.
+![Each channel has two scale bytes. Channel 1 uses 127 for the first 32 weights and 126 for the next 32.](../../../../../assets/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/block-scales.svg)
+
+In channel 1, the same code `0x1` gives `0.5` in the first group and `0.25` in the second. For example, if `b_packed[1, 16]` is `0x32`, its low nibble holds code `0x2` for `W[1, 32]` and its high nibble holds code `0x3` for `W[1, 33]`. Both use `b_scales[1, 1]`.
+
+The 192 weights take 96 packed bytes and six scale bytes. A dense BF16 B takes 384 bytes.
 
 ## Revision question
 
-If `B[32,1]` has code `0x1`, which scale byte applies, and what value does the decoder return?
+If `W[1,32]` has code `0x1`, which scale byte applies, and what value does the decoder return?
 
 <details><summary>Answer</summary>
 
@@ -135,4 +140,4 @@ The scale is `b_scales[1,1] = 126` because `32 // 32 = 1`. Code `0x1` has magnit
 
 </details>
 
-[Previous · Mixed-width BF16 edge loads](../../../13-matmul/15-edge-load-widths/README.md) · [MXFP4 W4A16](../README.md) · [Next · Run unfused dequantization](../02-scalar-dequant/README.md)
+[Previous · Mixed-width BF16 edge loads](../../../13-matmul/15-edge-load-widths/README.md) · [MXFP4 W4A16](../README.md) · [Next · Decode MXFP4, then run BF16 matmul](../02-dequant-matmul/README.md)

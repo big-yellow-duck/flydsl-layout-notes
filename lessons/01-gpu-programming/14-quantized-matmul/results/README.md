@@ -10,7 +10,7 @@ Each of three seeds used seven shuffled timing batches, with twelve graph replay
 
 ### MXFP4
 
-| M × N × K | 02 · Scalar + BF16 matmul | 03 · Fused arithmetic | 04 · Fused LUT |
+| M × N × K | Separate scalar decode + BF16 matmul | Fused arithmetic control | Fused LUT |
 | --- | ---: | ---: | ---: |
 | 2 × 9 × 17 | −0.1% | −2.0% | −0.4% |
 | 17 × 77 × 46 | 0.0% | −1.8% | −0.4% |
@@ -48,7 +48,7 @@ Shapes with a partial K tile include the row mask in the staging loop. The new p
 
 | Lesson and shape | `v_cndmask_b32` sites | VGPRs |
 | --- | ---: | ---: |
-| MXFP4 03 at 31 × 1025 × 8193 | 500 → 442 | 216 → 216 |
+| MXFP4 fused arithmetic at 31 × 1025 × 8193 | 500 → 442 | 216 → 216 |
 | NVFP4 03 at 17 × 1046 × 8214 | 1,089 → 751 | 166 → 138 |
 | NVFP4 04 at 17 × 1046 × 8214 | 566 → 326 | 165 → 135 |
 

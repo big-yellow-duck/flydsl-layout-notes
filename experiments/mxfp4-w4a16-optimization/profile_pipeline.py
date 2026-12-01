@@ -26,7 +26,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[2]
 LESSON = (
     ROOT
-    / "lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/04-lut-decode/solution.py"
+    / "lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/benchmark_fused_arithmetic.py"
 )
 TUNING = (
     ROOT
@@ -99,19 +99,19 @@ def _callbacks(module, shape, config, data):
     a, b_packed, b_scales, dense, expected = data
     output = torch.empty((m, n), dtype=torch.bfloat16, device=a.device)
     stream = torch.cuda.current_stream(a.device)
+    decode_control = runpy.run_path(str(LESSON.parent / "benchmark_flat_decode.py"))
     operand_paths = runpy.run_path(
-        str(LESSON.parents[3] / "13-matmul/12-operand-paths/solution.py")
+        str(LESSON.parents[2] / "13-matmul/12-operand-paths/solution.py")
     )
     dense_config = operand_paths["Config"](**config.__dict__)
 
     def unpack():
-        module["_launch_matmul_mxfp4_w4a16"](
+        decode_control["_launch_dequantize_register_control"](
             b_packed.view(torch.int32),
             b_scales.view(torch.int64),
             dense,
             k,
             n,
-            True,
             stream=module["fx"].Stream(stream),
         )
 

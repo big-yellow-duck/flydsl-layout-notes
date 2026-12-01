@@ -1,7 +1,33 @@
 # MXFP4 W4A16 results
 
+The archived schedule sweeps use the earlier flat-packed weights. The current fused lesson reads checkpoint tensors shaped `(N, K // 2)` and `(N, K // 32)`.
 
 The [standalone checkpoint-style LUT exercise](../01-mxfp4-format/03-register-lut/README.md#measure-arithmetic-versus-lookup) measures arithmetic and lookup decoding at matched lane ownership. [Raw decode timings](standalone-lut-gfx1151.json)
+
+## Channel-first tiled copies against raw buffer loads
+
+The frozen raw-load kernel and the lesson kernel consume identical checkpoint tensors. Each pair uses the same launch settings, including split-K and cache modifiers. The fixed tiled copies preserve the physical channel stride. Padded channels read zero from the bounded buffer, and a partial K stage redirects padded words to the buffer end. [Raw baseline](../benchmark_fused_raw.py) · [Fused lesson](../03-fused-dequant-matmul/README.md)
+
+On Radeon 8060S (gfx1151), each seed used 15 paired batches in shuffled order and 12 warmed graph replays per batch. Times are medians of the three seed medians. Percentages are medians of within-seed paired latency changes relative to raw. Positive values mean slower. Both implementations passed the reference, changed-weight replay and output-sentinel checks. [Original per-copy guard measurements](fused-tiled-copy-ab-gfx1151.json) · [Fixed tiled-copy measurements](fused-tiled-copy-edge-fix-gfx1151.json)
+
+| M × N × K | Raw LDS µs | Fixed LDS µs | Guarded LDS vs raw | Fixed LDS vs raw | Fixed registers vs raw |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 16 × 1024 × 8192 | 48.29 | 48.41 | +0.8% | +0.31% | +0.76% |
+| 32 × 1024 × 8192 | 54.45 | 54.42 | +2.1% | +0.44% | -1.79% |
+| 16 × 4096 × 8192 | 580.26 | 580.02 | -0.4% | -0.02% | -1.04% |
+| 17 × 77 × 96 | 3.01 | 2.99 | +36.3% | -0.66% | +0.58% |
+| 17 × 1046 × 8224 | 46.06 | 45.82 | +68.2% | -0.59% | +0.01% |
+| 31 × 1025 × 8224 | 72.37 | 72.04 | +15.2% | -0.50% | -0.17% |
+| 1030 × 1046 × 1024 | 127.68 | 130.27 | -6.8% | +1.96% | -18.75% |
+
+At `(17, 1046, 8224)`, the fixed LDS kernel emits 33 static `s_cbranch_execz` sites and uses 184 VGPRs. The guarded kernel had 93 sites and 213 VGPRs. The fixed and raw kernels have the same counts of branch sites, packed-word loads, scale-byte loads and LUT permutes at this shape.
+
+Run the comparison from the repository root. Add `--shape M N K` to limit it to one shape.
+
+```bash
+pixi run python experiments/mxfp4-w4a16-optimization/benchmark_fused_loads.py
+```
+
 ## LUT-only schedule sweep
 
 The follow-up sweep tested 388 candidates against the LUT defaults from the three-path sweep. On Radeon 8060S `gfx1151` with FlyDSL 0.4.1, 363 candidates passed geometry validation and were timed. The search varied output tiles, wave geometry, A staging, K depth, split-K, grouping, unroll, and cache policies. It tested up to eight K splits for long reductions and refined unroll and B cache policy together on the leading geometries. [Raw candidates, configurations, and replay samples](lut-sweep-gfx1151.json)
@@ -43,7 +69,7 @@ The three timing columns use the best verified settings for each path. The last 
 
 The sweep considered 398 configurations and timed the 396 that passed geometry validation and the CPU/replay checks. It varied the separate decoder's workgroup size over 32–512 threads and searched the stage 15 matmul schedule independently. For both fused modes it varied K depth, split-K, A staging, wave grouping, K unroll, traversal, and cache policy around the published geometries. Each candidate replayed with changed packed weights and a poisoned output. A new configuration replaced its incumbent only when it won each of three held-out rounds. Each round uses seven shuffled batches, ten graph replays per batch, and 24 matmuls per replay.
 
-The verified scalar pipeline improved on all seven shapes by 0.9–9.6%. Its decoder selected 32 threads on all seven. Fused arithmetic improved on six shapes by 0.3–19.0%, and fused LUT improved on five by 3.7–12.1%. The fused launchers select their schedule by shape. The LUT-only sweep above records the subsequent step 04 defaults. The current scalar lesson fixes 32 threads per block and decodes two outputs per lane. The archived timings use the earlier decoder, and the tuned stage 15 configurations for the two-launch path are in `selected.separate.config` in the raw data.
+The verified scalar pipeline improved on all seven shapes by 0.9–9.6%. Its decoder selected 32 threads on all seven. Fused arithmetic improved on six shapes by 0.3–19.0%, and fused LUT improved on five by 3.7–12.1%. The fused launchers select their schedule by shape. The LUT-only sweep above records the subsequent fused LUT defaults. The separate-decode benchmark uses [flat-packed scalar decode](../benchmark_flat_decode.py), and its tuned stage 15 configurations are in `selected.separate.config` in the raw data. The current [two-launch lesson](../02-dequant-matmul/README.md) uses the register LUT and checkpoint-style rows.
 
 ```bash
 pixi run python lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/tune.py \

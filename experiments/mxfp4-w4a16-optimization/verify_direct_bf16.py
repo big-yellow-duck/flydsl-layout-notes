@@ -12,7 +12,7 @@ import torch
 LESSON = (
     Path(__file__).resolve().parents[2]
     / "lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16"
-    / "03-fused-staging/solution.py"
+    / "benchmark_fused_arithmetic.py"
 )
 lesson = runpy.run_path(str(LESSON))
 scale_weight = lesson["_scale_b_e2m1"]

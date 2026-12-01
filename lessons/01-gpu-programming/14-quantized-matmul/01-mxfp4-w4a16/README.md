@@ -4,9 +4,8 @@ Start with [stage 15's BF16 matmul](../../13-matmul/15-edge-load-widths/README.m
 
 | Sub-lesson | What to trace |
 | --- | --- |
-| [01 · Read an MXFP4 weight](01-mxfp4-format/README.md) | Build intuition for low precision. Pack and decode E2M1 weights, then compare arithmetic and a [register LUT](01-mxfp4-format/03-register-lut/README.md) on checkpoint-style rows. |
-| [02 · Run unfused dequantization](02-scalar-dequant/README.md) | Decode checkpoint-style weights into a dense BF16 buffer, then pass it to a separate linear operation. |
-| [03 · Fuse decode into staging](03-fused-staging/README.md) | Decode and scale weights in the mixed-width pipeline, then publish the BF16 B tile to LDS for WMMA. |
-| [04 · Decode with a register lookup](04-lut-decode/README.md) | Replace per-weight magnitude arithmetic with two byte lookups per eight weights. Compare the three implementations on the GPU. |
+| [01 · Read an MXFP4 weight](01-mxfp4-format/README.md) | Pack and decode E2M1 weights, then decode eight weights per lane with the [register LUT](01-mxfp4-format/03-register-lut/README.md). |
+| [02 · Decode MXFP4, then run BF16 matmul](02-dequant-matmul/README.md) | Use the LUT to write dense BF16 channel-first weights, then pass them to `F.linear`. |
+| [03 · Fuse decode into BF16 matmul](03-fused-dequant-matmul/README.md) | Use the same LUT during B staging and feed WMMA from LDS or registers. |
 
 [Previous · Mixed-width BF16 edge loads](../../13-matmul/15-edge-load-widths/README.md) · [Quantized matmul](../README.md) · [Next · Read an MXFP4 weight](01-mxfp4-format/README.md)

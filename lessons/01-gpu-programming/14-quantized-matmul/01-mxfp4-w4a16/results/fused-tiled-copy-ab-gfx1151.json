@@ -1,0 +1,5716 @@
+{
+  "device": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "torch": "2.13.0+rocm10.1.0",
+  "hip": "7.16.26385",
+  "flydsl": "0.4.1",
+  "seeds": [
+    5101,
+    5202,
+    5303
+  ],
+  "batches": 15,
+  "graph_replays_per_batch": 12,
+  "baseline": "Reconstructed immediately preceding channel-first raw buffer loads. Reapplying the saved tiled-copy edit reproduced the current solution AST.",
+  "source_sha256": {
+    "raw": "2306e433a1a370ffd20797a7a3e10676f79e4c975efa89eff6f5ae32958250de",
+    "tiled": "307a81ca1d0083b005a66675fa8a613f2f245c9514bf04b18e84313a2b8a7add"
+  },
+  "restore_raw_diff": "--- tiled/solution.py\n+++ raw/solution.py\n@@ -365,6 +365,8 @@\n     )\n     b_packed_buffer = fx.rocdl.make_buffer_tensor(b_packed_global_view, max_size=False)\n     b_scales_buffer = fx.rocdl.make_buffer_tensor(b_scales_global_view, max_size=False)\n+    b_packed_resource = fx.rocdl.get_buffer_rsrc(fx.get_iter(b_packed_buffer))\n+    b_scale_resource = fx.rocdl.get_buffer_rsrc(fx.get_iter(b_scales_buffer))\n     c_buffer = fx.rocdl.make_buffer_tensor(c, max_size=False)\n     a_global_view = fx.make_view(\n         fx.get_iter(a_buffer),\n@@ -453,33 +455,6 @@\n     copy_128b = fx.make_copy_atom(fx.UniversalCopy128b(), fx.BFloat16)\n     copy_16b = fx.make_copy_atom(fx.UniversalCopy16b(), fx.BFloat16)\n \n-    # Each channel contributes four packed words and one scale per MXFP4 group.\n-    WORDS_PER_SCALE = MX_BLOCK_K // 8\n-    b_packed_tiles = fx.flat_divide(b_packed_buffer, (GROUP_TILE_N, MX_BLOCK_K // 2))\n-    b_scale_tiles = fx.flat_divide(b_scales_buffer, (GROUP_TILE_N, 1))\n-\n-    b_packed_load = fx.make_copy_atom(\n-        fx.rocdl.BufferCopy32b(RIGHT_CACHE_MODIFIER), fx.Uint8\n-    )\n-    packed_thread_layout = fx.make_ordered_layout(\n-        (GROUP_TILE_N, WORDS_PER_SCALE), (1, 0)\n-    )\n-    packed_value_layout = fx.make_layout((1, 4), (1, 1))\n-    packed_copy_tile, packed_copy_tv = fx.make_layout_tv(\n-        packed_thread_layout, packed_value_layout\n-    )\n-    b_packed_copy = fx.make_tiled_copy(b_packed_load, packed_copy_tv, packed_copy_tile)\n-\n-    b_scale_load = fx.make_copy_atom(\n-        fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8\n-    )\n-    scale_thread_layout = fx.make_layout((GROUP_TILE_N, 1), (1, 0))\n-    scale_value_layout = fx.make_layout((1, 1), (1, 1))\n-    scale_copy_tile, scale_copy_tv = fx.make_layout_tv(\n-        scale_thread_layout, scale_value_layout\n-    )\n-    b_scale_copy = fx.make_tiled_copy(b_scale_load, scale_copy_tv, scale_copy_tile)\n-\n     # The first global A tile supplies the full-stage shape (GROUP_TILE_M, STAGE_K).\n     # load_stage selects the actual source using block_row, group_row, and tile_k.\n     a_block_model = fx.slice(a_block_tiles, (None, None, 0, 0))\n@@ -598,7 +573,8 @@\n         )\n         # gfx11 WMMA duplicates each lane's B column in the other half-wave.\n         wave_n = thread_id_in_wave_group // 32 // WAVES_M\n-        b_first_column = wave_n * MMA_N + thread_id_in_wave_group % MMA_N\n+        b_first_column = output_group_col * GROUP_TILE_N + wave_n * MMA_N\n+        b_first_column = b_first_column + thread_id_in_wave_group % MMA_N\n     else:\n         b_group_staging_tiled = fx.flat_divide(\n             b_group_staging_view, (GROUP_TILE_N, MMA_K)\n@@ -621,72 +597,54 @@\n \n         b_r_destination = b_lds2reg_thread_copy.retile(b_r_tile)\n \n-    def copy_b_fragment(atom, source, local_channel, first_k):\n-        registers = fx.make_fragment_like(source)\n-        if fx.const_expr(HAS_K_TAIL or HAS_N_TAIL):\n-            # Padding can alias the next channel, or a singleton tile's first row.\n-            registers.fill(0)\n-            channel = output_group_col * GROUP_TILE_N + local_channel\n-            if (channel < n) & (first_k < k):\n-                fx.copy(atom, source, registers)\n-        else:\n-            fx.copy(atom, source, registers)\n-        return registers\n-\n-    def load_b_packed_word(local_channel, first_k):\n-        group_k = first_k // MX_BLOCK_K\n-        packed_group_view = fx.slice(\n-            b_packed_tiles, (None, None, output_group_col, group_k)\n-        )\n-        word_in_group = (first_k % MX_BLOCK_K) // 8\n-        thread_copy = b_packed_copy.get_slice(\n-            local_channel * WORDS_PER_SCALE + word_in_group\n-        )\n-        packed_source = thread_copy.partition_S(packed_group_view)\n-        packed_registers = copy_b_fragment(\n-            b_packed_load, packed_source, local_channel, first_k\n-        )\n-        # Assemble the four copied bytes in the same order as the standalone LUT.\n-        word = fx.Uint32(0)\n-        for byte_slot in fx.range_constexpr(4):\n-            byte = fx.Uint8(packed_registers[byte_slot]).to(fx.Uint32)\n-            word = word | (byte << (8 * byte_slot))\n-        return word\n-\n-    def load_b_scale(local_channel, first_k):\n-        group_k = first_k // MX_BLOCK_K\n-        scale_group_view = fx.slice(\n-            b_scale_tiles, (None, None, output_group_col, group_k)\n-        )\n-        thread_copy = b_scale_copy.get_slice(local_channel)\n-        scale_source = thread_copy.partition_S(scale_group_view)\n-        scale_register = copy_b_fragment(\n-            b_scale_load, scale_source, local_channel, first_k\n-        )\n-        return fx.Uint8(scale_register[0])\n+    def load_b_value(view, resource, channel, first_k, weights_per_element, dtype):\n+        coordinate = fx.make_coord(channel, first_k // weights_per_element)\n+        byte_offset = fx.get_scalar(fx.crd2idx(coordinate, view.layout))\n+        # Redirect padded slots to the end of the byte buffer for a zero load.\n+        if fx.const_expr(HAS_N_TAIL or HAS_K_TAIL):\n+            valid = (channel < n) & (first_k < k)\n+            byte_offset = valid.select(byte_offset, fx.size(view.shape).to_py_value())\n+        value = fx.rocdl.raw_ptr_buffer_load(\n+            dtype.ir_type,\n+            resource,\n+            fx.Int32(byte_offset),\n+            fx.Int32(0),\n+            aux=RIGHT_CACHE_MODIFIER,\n+        )\n+        return dtype(value)\n \n     def prefetch_b_for_registers(stage_first_k):\n         for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):\n-            local_channel = b_first_column + column_slot * MMA_N * WAVES_N\n+            b_column = b_first_column + column_slot * MMA_N * WAVES_N\n             for scale_slot in fx.range_constexpr(B_REGISTER_SCALE_SLOTS):\n-                first_k = stage_first_k + scale_slot * B_REGISTER_ROWS_PER_SCALE\n+                scale_first_k = stage_first_k + scale_slot * B_REGISTER_ROWS_PER_SCALE\n+                b_scale_byte = load_b_value(\n+                    b_scales_global_view, b_scale_resource, b_column, scale_first_k, MX_BLOCK_K, fx.Uint8\n+                )\n                 b_scale_register_fragment[\n                     column_slot * B_REGISTER_SCALE_SLOTS + scale_slot\n-                ] = load_b_scale(local_channel, first_k)\n+                ] = b_scale_byte\n \n             for word_slot in fx.range_constexpr(B_REGISTER_WORDS_PER_COLUMN):\n-                first_k = stage_first_k + word_slot * 8\n+                word_first_k = stage_first_k + word_slot * 8\n+                b_packed_word = load_b_value(\n+                    b_packed_global_view, b_packed_resource, b_column, word_first_k, 2, fx.Uint32\n+                )\n                 b_packed_register_fragment[\n                     column_slot * B_REGISTER_WORDS_PER_COLUMN + word_slot\n-                ] = load_b_packed_word(local_channel, first_k)\n+                ] = b_packed_word\n \n     def prefetch_b_for_lds(stage_first_k):\n         for slot in fx.range_constexpr(WORDS_PER_THREAD):\n             word = slot * THREADS_PER_GROUP + thread_id_in_wave_group\n-            local_channel = word // WORDS_PER_CHANNEL\n+            channel = output_group_col * GROUP_TILE_N + word // WORDS_PER_CHANNEL\n             first_k = stage_first_k + (word % WORDS_PER_CHANNEL) * 8\n-            b_packed_staging_fragment[slot] = load_b_packed_word(local_channel, first_k)\n-            b_scale_staging_fragment[slot] = load_b_scale(local_channel, first_k)\n+            b_packed_staging_fragment[slot] = load_b_value(\n+                b_packed_global_view, b_packed_resource, channel, first_k, 2, fx.Uint32\n+            )\n+            b_scale_staging_fragment[slot] = load_b_value(\n+                b_scales_global_view, b_scale_resource, channel, first_k, MX_BLOCK_K, fx.Uint8\n+            )\n \n     def load_nonempty_stage(tile_k):\n         a_block_view = fx.slice(a_block_tiles, (None, None, block_row, tile_k))\n",
+  "timing": "ROCm events, warmed HIP graph replays, paired shuffled order, same input/output tensors and settings per pair. GPU time per matmul excludes offline input generation, graph capture and compilation.",
+  "input": "Normal BF16 activations scaled by 1/sqrt(K), uniformly random packed nibbles and E8M0 bytes 125..129, CPU FP32 reference using decoded BF16 weights. Included sign-flip replay and sentinel checks.",
+  "samples": [
+    {
+      "mnk": [
+        17,
+        77,
+        96
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 32,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5101,
+      "gemms_per_graph": 32,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          3.0088359490036964,
+          3.002781110505263,
+          3.0106094976266227,
+          3.0047629649440446,
+          3.0040337393681207,
+          3.007270706196626,
+          3.0135313669840493,
+          3.013843670487404,
+          3.013947978615761,
+          3.008627643187841,
+          3.008523335059484,
+          3.0105051894982657,
+          3.0106094976266227,
+          3.009151046474775,
+          3.0141587679584823
+        ],
+        "tiled": [
+          4.104494738082091,
+          4.100007936358452,
+          4.100424547990163,
+          4.096460839112599,
+          4.1031381115317345,
+          4.102825497587522,
+          4.10178117454052,
+          4.098755307495594,
+          4.100216242174308,
+          4.10251288364331,
+          4.107523399094741,
+          4.102927011748155,
+          4.0955183406670885,
+          4.105539061129093,
+          4.100736851493518
+        ]
+      },
+      "median_paired_delta_percent": 36.332246067499185
+    },
+    {
+      "mnk": [
+        17,
+        77,
+        96
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 32,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5101,
+      "gemms_per_graph": 32,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          2.8169009213646254,
+          2.8104322652022042,
+          2.8115781024098396,
+          2.8133541345596313,
+          2.8128307312726974,
+          2.809700556099415,
+          2.811474104722341,
+          2.8128307312726974,
+          2.811369796593984,
+          2.803648511568705,
+          2.805838671823343,
+          2.803752509256204,
+          2.8018724794189134,
+          2.802708186209202,
+          2.8007238482435546
+        ],
+        "tiled": [
+          3.3359269921978316,
+          3.3337343484163284,
+          3.3371796210606894,
+          3.331229090690613,
+          3.331125093003114,
+          3.3279949178298316,
+          3.333523559073607,
+          3.324653642872969,
+          3.333945448199908,
+          3.3180806785821915,
+          3.3250702545046806,
+          3.332273413737615,
+          3.3234034975369773,
+          3.326429675022761,
+          3.3229844023784003
+        ]
+      },
+      "median_paired_delta_percent": 18.56853148582789
+    },
+    {
+      "mnk": [
+        32,
+        1024,
+        8192
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5101,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          102.05668210983276,
+          101.68429215749104,
+          95.55688831541273,
+          95.18171019024318,
+          95.46726279788548,
+          95.2646533648173,
+          95.34870915942723,
+          95.2373743057251,
+          95.4266521665785,
+          95.41327423519557,
+          95.49399879243639,
+          95.34870915942723,
+          95.51626443862915,
+          95.1650275124444,
+          95.36819325553046
+        ],
+        "tiled": [
+          108.91827609803941,
+          108.94999901453654,
+          103.751626279619,
+          96.9390140639411,
+          96.86442878511217,
+          97.05199797948201,
+          96.8855685657925,
+          96.89780738618639,
+          96.7068870862325,
+          96.93176216549342,
+          97.12659650378758,
+          96.78537315792506,
+          97.00022141138713,
+          96.74308035108778,
+          96.90783421198527
+        ]
+      },
+      "median_paired_delta_percent": 1.6582276912987082
+    },
+    {
+      "mnk": [
+        32,
+        1024,
+        8192
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5101,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          58.946708838144936,
+          58.629983001285126,
+          58.663361602359345,
+          58.36501386430529,
+          58.698998557196724,
+          58.5459139611986,
+          55.94366788864136,
+          55.43935961193509,
+          55.40764000680712,
+          56.085056728786896,
+          55.668135484059654,
+          55.83345890045166,
+          56.00155724419488,
+          55.73827690548367,
+          55.476652251349556
+        ],
+        "raw": [
+          57.00906780030993,
+          57.172722286648224,
+          56.91388580534193,
+          57.18216631147596,
+          57.354721758100716,
+          55.17886082331339,
+          54.43240205446879,
+          54.129054148991905,
+          54.622779289881386,
+          54.438541332880654,
+          54.65118090311686,
+          54.18694350454542,
+          54.79979183938769,
+          54.74190248383416,
+          54.42129241095649
+        ]
+      },
+      "median_paired_delta_percent": 2.4207063721019884
+    },
+    {
+      "mnk": [
+        16,
+        1024,
+        8192
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 32,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 2,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5101,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          61.289568742116295,
+          61.089164680904815,
+          61.82224882973565,
+          61.398095554775665,
+          61.98534700605604,
+          62.03489171134101,
+          62.402261628044975,
+          62.27201223373413,
+          62.1584587626987,
+          62.44290537304349,
+          62.78634733623928,
+          62.86426385243733,
+          62.88264195124309,
+          62.03765339321561,
+          62.85536289215088
+        ],
+        "tiled": [
+          57.93530411190457,
+          59.01906887690226,
+          58.32326412200928,
+          58.12735027737088,
+          58.47912364535861,
+          57.69650141398112,
+          57.8746133380466,
+          58.48524967829386,
+          57.28961361779107,
+          57.906905810038246,
+          57.34248293770684,
+          57.53787358601888,
+          57.37587478425768,
+          57.412054803636345,
+          57.40092860327827
+        ]
+      },
+      "median_paired_delta_percent": -7.2555836469291535
+    },
+    {
+      "mnk": [
+        16,
+        1024,
+        8192
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 32,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 2,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5101,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          48.520445823669434,
+          48.49037528038025,
+          48.43972126642863,
+          48.522111442353996,
+          48.43861195776197,
+          48.44862553808424,
+          48.36180475023058,
+          48.5376947455936,
+          48.42802882194519,
+          48.43916495641073,
+          48.383514086405434,
+          48.382957776387535,
+          48.34677775700887,
+          48.44918184810214,
+          48.37850067350599
+        ],
+        "raw": [
+          48.19369316101074,
+          48.092388444476654,
+          48.10073640611437,
+          48.02892936600579,
+          48.08291792869568,
+          48.079583379957405,
+          47.931512196858726,
+          47.971026764975655,
+          48.03338978025648,
+          48.09962378607856,
+          48.0784707599216,
+          47.97048701180352,
+          48.09516668319702,
+          48.034499088923134,
+          48.074583212534584
+        ]
+      },
+      "median_paired_delta_percent": 0.7675652162174806
+    },
+    {
+      "mnk": [
+        1030,
+        1046,
+        1024
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 128,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 4,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5101,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          116.44114388359918,
+          119.97853385077582,
+          121.61725097232396,
+          117.5694465637207,
+          117.79932181040446,
+          118.3665328555637,
+          120.33198939429388,
+          119.91341908772786,
+          119.84493997361925,
+          117.653489112854,
+          116.86584684583876,
+          120.78008386823866,
+          121.3328176074558,
+          119.81542905171712,
+          122.03974193996852
+        ],
+        "raw": [
+          127.04943286048042,
+          126.53230296240913,
+          127.95172797309029,
+          126.75273418426514,
+          128.61299514770508,
+          126.71320968204076,
+          126.2422932518853,
+          127.28375858730739,
+          127.00377570258247,
+          127.87712944878471,
+          129.03548611534964,
+          127.7201705508762,
+          127.89772616492378,
+          127.80087523990208,
+          129.08446788787842
+        ]
+      },
+      "median_paired_delta_percent": -5.79047914783567
+    },
+    {
+      "mnk": [
+        1030,
+        1046,
+        1024
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 128,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 4,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5101,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          233.84473058912488,
+          236.95961634318033,
+          237.5340461730957,
+          232.8499952952067,
+          234.62287584940592,
+          236.88056733873157,
+          235.1138326856825,
+          234.02338557773166,
+          236.79542541503906,
+          234.4837188720703,
+          239.13325203789603,
+          232.15643564860025,
+          237.55134476555716,
+          232.8706052568224,
+          237.81238661872018
+        ],
+        "tiled": [
+          153.29513284895154,
+          154.00818983713785,
+          157.57619010077585,
+          153.76326772901746,
+          153.82172001732718,
+          153.8695626788669,
+          156.8308803770277,
+          155.04293971591525,
+          158.9210165871514,
+          154.59432866838245,
+          153.9614333046807,
+          158.9610973993937,
+          153.21833557552762,
+          154.46016523573132,
+          154.78021568722195
+        ]
+      },
+      "median_paired_delta_percent": -34.07033570943744
+    },
+    {
+      "mnk": [
+        16,
+        4096,
+        8192
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 2,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 1,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5101,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          581.0517734951444,
+          581.3785658942329,
+          581.1431143018934,
+          580.3298950195312,
+          580.8503362867567,
+          581.8054411146376,
+          581.1564657423231,
+          581.1353259616427,
+          581.2838872273763,
+          580.6638399759928,
+          581.2995168897841,
+          580.5536905924479,
+          580.7184113396538,
+          580.8614624871147,
+          580.5758900112577
+        ],
+        "tiled": [
+          578.6555078294542,
+          578.6387655470106,
+          579.2934629652235,
+          579.0206591288248,
+          578.4339904785156,
+          578.823036617703,
+          578.6683294508192,
+          578.6786079406738,
+          578.6622365315756,
+          578.3732732137045,
+          578.4200562371147,
+          578.4016715155708,
+          578.4635014004178,
+          578.700065612793,
+          578.2603157891167
+        ]
+      },
+      "median_paired_delta_percent": -0.41240140293801186
+    },
+    {
+      "mnk": [
+        16,
+        4096,
+        8192
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 2,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 1,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5101,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          1140.6209733751084,
+          1141.5990193684895,
+          1142.8514056735569,
+          1141.6779624091253,
+          1142.6059934828018,
+          1142.0565711127385,
+          1141.7125066121419,
+          1141.3006252712673,
+          1142.8636974758572,
+          1141.2873797946506,
+          1141.2238015068904,
+          1141.6028340657551,
+          1141.2299474080403,
+          1140.9238179524739,
+          1141.3886811998154
+        ],
+        "raw": [
+          857.8216764662001,
+          857.5884501139323,
+          858.0204115973579,
+          857.8333854675293,
+          858.3761321173774,
+          858.4351009792753,
+          858.0148484971788,
+          856.8787574768066,
+          857.2755919562446,
+          857.3646545410156,
+          858.1410513983833,
+          858.3966890970866,
+          857.0513195461698,
+          857.7832645840116,
+          856.5547731187609
+        ]
+      },
+      "median_paired_delta_percent": 33.112507527942036
+    },
+    {
+      "mnk": [
+        31,
+        1025,
+        8224
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 128,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5101,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          83.08780855602687,
+          82.5423068470425,
+          83.19746123419867,
+          82.98481835259332,
+          82.59071906407674,
+          83.34218131171332,
+          82.95030726326837,
+          83.18241437276204,
+          82.69091447194417,
+          83.15904272927179,
+          82.63634973102147,
+          83.22138918770685,
+          83.35998323228624,
+          83.17684464984471,
+          82.57624838087294
+        ],
+        "raw": [
+          71.979112095303,
+          72.15332984924316,
+          72.14052809609308,
+          72.24461105134752,
+          72.15555508931477,
+          72.13273313310411,
+          72.22958405812581,
+          72.17448287540013,
+          72.23014036814372,
+          72.09099663628473,
+          72.27412197324965,
+          72.05869754155476,
+          72.16836346520319,
+          72.15555508931477,
+          72.17950291103786
+        ]
+      },
+      "median_paired_delta_percent": 15.2518328622675
+    },
+    {
+      "mnk": [
+        31,
+        1025,
+        8224
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 128,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5101,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          67.0618216196696,
+          69.81213887532552,
+          71.15138901604547,
+          66.43951601452297,
+          70.80906629562378,
+          70.686055554284,
+          71.01334465874567,
+          68.09048520194159,
+          71.45420710245769,
+          68.14002990722656,
+          71.34176625145807,
+          71.61896096335516,
+          70.92094421386719,
+          67.87727938758002,
+          71.41913970311482
+        ],
+        "raw": [
+          50.61058203379313,
+          50.357318586773346,
+          50.9701669216156,
+          50.65457026163737,
+          50.9629315800137,
+          50.791485442055595,
+          51.5418185128106,
+          51.1477357811398,
+          52.185846699608696,
+          50.92230439186096,
+          51.01916525099012,
+          51.594167947769165,
+          51.14216605822245,
+          51.1070986588796,
+          51.09597245852152
+        ]
+      },
+      "median_paired_delta_percent": 38.63355086118923
+    },
+    {
+      "mnk": [
+        17,
+        1046,
+        8224
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 8,
+        "right_cache_modifier": 1,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5101,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          74.93036323123509,
+          77.48419708675807,
+          77.55543126000299,
+          73.37236404418945,
+          76.09261406792535,
+          76.48280594083998,
+          78.4070955382453,
+          74.20841852823894,
+          77.70238982306586,
+          73.70077901416356,
+          76.34755637910631,
+          78.60357231563991,
+          76.77948474884033,
+          73.67626163694594,
+          76.52178075578477
+        ],
+        "raw": [
+          45.20402683152093,
+          44.78155573209127,
+          46.95629080136617,
+          44.696374071968926,
+          45.022553867763946,
+          44.93351446257697,
+          47.33145899242825,
+          45.37268148528205,
+          47.95433415306939,
+          44.76205507914225,
+          44.67077718840705,
+          47.274139192369255,
+          45.24076316091749,
+          44.51826214790344,
+          44.67355542712741
+        ]
+      },
+      "median_paired_delta_percent": 65.76037243431128
+    },
+    {
+      "mnk": [
+        17,
+        1046,
+        8224
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 8,
+        "right_cache_modifier": 1,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5101,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          95.41884395811293,
+          95.41606903076172,
+          95.30695941713121,
+          95.1538880666097,
+          95.24740113152399,
+          95.30974758995904,
+          95.07318337758382,
+          95.21791670057509,
+          95.11102570427789,
+          95.16169627507527,
+          95.05203035142686,
+          95.37988901138306,
+          95.15500068664551,
+          95.31587362289429,
+          95.32699982325236
+        ],
+        "tiled": [
+          102.73130734761556,
+          102.46135791142781,
+          102.58269309997559,
+          102.64726479848225,
+          102.54205597771539,
+          102.69068347083197,
+          102.59327623579237,
+          102.3511224322849,
+          102.40290562311809,
+          102.61942942937215,
+          102.77471939722697,
+          102.74077786339654,
+          102.14349958631728,
+          102.64058245552911,
+          102.49029265509711
+        ]
+      },
+      "median_paired_delta_percent": 7.666703060812674
+    },
+    {
+      "mnk": [
+        16,
+        4096,
+        8192
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 2,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 1,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5202,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          581.3495847913954,
+          581.7520353529188,
+          581.906795501709,
+          582.3153919643827,
+          582.5842221577963,
+          582.4055671691895,
+          582.402229309082,
+          582.082642449273,
+          581.7649099561903,
+          582.6382107204862,
+          582.461780971951,
+          581.6034211052788,
+          582.0042292277018,
+          582.5714535183378,
+          581.9145838419596
+        ],
+        "tiled": [
+          579.3886184692383,
+          580.5569224887423,
+          579.6446800231934,
+          579.9123975965712,
+          580.1606708102755,
+          579.8940128750272,
+          579.5656310187446,
+          579.8756811353895,
+          579.5016288757324,
+          579.9485312567817,
+          580.4711977640787,
+          579.7648959689669,
+          580.2998012966581,
+          580.1127751668295,
+          579.7609753078885
+        ]
+      },
+      "median_paired_delta_percent": -0.38874189062618747
+    },
+    {
+      "mnk": [
+        16,
+        4096,
+        8192
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 2,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 1,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5202,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          1141.932487487793,
+          1140.564176771376,
+          1140.8185958862305,
+          1141.8595843844944,
+          1141.6250864664714,
+          1141.3680182562932,
+          1140.8664915296768,
+          1141.553348965115,
+          1141.9479582044814,
+          1141.8266296386719,
+          1140.240775214301,
+          1141.6284773084853,
+          1141.7080561319988,
+          1141.671922471788,
+          1141.0411198933919
+        ],
+        "raw": [
+          857.1420775519478,
+          857.9936557345919,
+          857.5806617736816,
+          858.1335279676649,
+          857.7304416232638,
+          857.2505315144857,
+          857.2795655992296,
+          857.513321770562,
+          856.6466437445747,
+          858.0198817782931,
+          857.9636679755317,
+          858.4757381015353,
+          858.1901656256782,
+          857.6001591152616,
+          857.7203750610352
+        ]
+      },
+      "median_paired_delta_percent": 33.07694307411313
+    },
+    {
+      "mnk": [
+        16,
+        1024,
+        8192
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 32,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 2,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5202,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          52.61222190327115,
+          51.910873916414054,
+          51.92980501386854,
+          51.900847090615166,
+          51.912556091944374,
+          52.242639991972176,
+          52.29605568779839,
+          52.29439006911384,
+          52.305526203579376,
+          50.84770917892456,
+          50.7508483197954,
+          50.56884553697375,
+          50.632860925462516,
+          50.44860972298516,
+          50.455848375956215
+        ],
+        "raw": [
+          51.338109705183236,
+          51.26574966642591,
+          51.07093188497755,
+          51.49786008728875,
+          51.314721504847206,
+          52.09901266627841,
+          52.064514822430084,
+          52.041692866219414,
+          52.01051301426358,
+          50.57495832443237,
+          50.217611922158135,
+          50.095707178115845,
+          50.15191766950819,
+          50.082902113596596,
+          50.091250075234306
+        ]
+      },
+      "median_paired_delta_percent": 0.782531551103971
+    },
+    {
+      "mnk": [
+        16,
+        1024,
+        8192
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 32,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 2,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5202,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          61.732636557685005,
+          61.30793359544543,
+          62.08052900102404,
+          62.87151575088501,
+          62.73290183809069,
+          62.943875789642334,
+          63.36357196172078,
+          62.619904677073166,
+          63.16429376602173,
+          63.19212251239353,
+          63.311808639102516,
+          62.62548764546712,
+          63.37134705649482,
+          62.887635495927604,
+          63.22273280885485
+        ],
+        "tiled": [
+          62.31598721610175,
+          61.187141471438935,
+          60.69897280799018,
+          59.9875979953342,
+          59.734887546963165,
+          58.450169033474396,
+          57.183292176988395,
+          57.021306620703804,
+          56.5932657983568,
+          57.285706202189125,
+          56.976775328318276,
+          57.37087461683485,
+          57.12094571855334,
+          56.41069677140978,
+          57.162695460849335
+        ]
+      },
+      "median_paired_delta_percent": -8.94060456533905
+    },
+    {
+      "mnk": [
+        32,
+        1024,
+        8192
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5202,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          61.22720903820462,
+          62.07329034805298,
+          63.207149505615234,
+          62.9538893699646,
+          61.92244423760308,
+          61.64579259024726,
+          63.11530537075466,
+          59.53560935126411,
+          58.67338842815823,
+          55.85572454664442,
+          55.810636944241,
+          55.83958493338691,
+          56.56263563368055,
+          56.46412240134345,
+          56.52869409985013
+        ],
+        "raw": [
+          60.08111106024848,
+          61.15931934780545,
+          61.688668198055694,
+          61.288442876603874,
+          61.039626598358154,
+          60.69564157062106,
+          61.598499615987144,
+          61.44040160708957,
+          57.03744623396131,
+          55.42100138134427,
+          54.945084783766,
+          55.54568105273776,
+          55.400957663853966,
+          55.407083696789215,
+          55.229514837265015
+        ]
+      },
+      "median_paired_delta_percent": 1.907584526535877
+    },
+    {
+      "mnk": [
+        32,
+        1024,
+        8192
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5202,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          101.75443357891506,
+          101.30631923675537,
+          95.45169274012248,
+          95.37431928846571,
+          95.41551272074382,
+          95.3431526819865,
+          95.3715443611145,
+          95.21345959769354,
+          95.40215465757582,
+          95.24127509858873,
+          95.37709421581691,
+          95.4283078511556,
+          95.54743104510838,
+          95.22459904352824,
+          95.37208080291748
+        ],
+        "tiled": [
+          109.22163724899292,
+          98.82876608106825,
+          97.10655609766643,
+          97.21065229839748,
+          97.23569287194147,
+          97.21452660030788,
+          97.35259744856093,
+          97.42440117730035,
+          97.5290404425727,
+          97.52959675259059,
+          97.434401512146,
+          97.20842705832587,
+          97.33977582719591,
+          97.16610776053534,
+          97.41826189888849
+        ]
+      },
+      "median_paired_delta_percent": 2.0388730816494283
+    },
+    {
+      "mnk": [
+        17,
+        77,
+        96
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 32,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5202,
+      "gemms_per_graph": 32,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          3.0141587679584823,
+          3.017288943131765,
+          3.0052863682309785,
+          3.013742156326771,
+          2.9945364221930504,
+          3.005911596119404,
+          3.0181249603629112,
+          3.017393251260122,
+          3.0074790120124817,
+          3.0202136064569154,
+          3.0152006074786186,
+          3.016140622397264,
+          3.0135313669840493,
+          3.0037214358647666,
+          3.020630218088627
+        ],
+        "tiled": [
+          4.079343751072884,
+          4.088942582408587,
+          4.113992055257161,
+          4.098023287951946,
+          4.11451297501723,
+          4.117018232742946,
+          4.112322814762592,
+          4.113471445937951,
+          4.11451297501723,
+          4.1102344791094465,
+          4.107520915567875,
+          4.114932380616665,
+          4.114721280833085,
+          4.098440210024516,
+          4.115452989935875
+        ]
+      },
+      "median_paired_delta_percent": 36.32533459866678
+    },
+    {
+      "mnk": [
+        17,
+        77,
+        96
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 32,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5202,
+      "gemms_per_graph": 32,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          3.340726407865683,
+          3.3439636851350465,
+          3.339786392947038,
+          3.338117152452469,
+          3.3393697813153267,
+          3.34083071599404,
+          3.3214191595713296,
+          3.32601306339105,
+          3.327262898286184,
+          3.3187055960297585,
+          3.3390546838442483,
+          3.3367605259021125,
+          3.341039021809896,
+          3.341143329938253,
+          3.345005214214325
+        ],
+        "raw": [
+          2.8207655996084213,
+          2.8219114368160567,
+          2.8182603418827057,
+          2.817948038379351,
+          2.8181535502274833,
+          2.820658807953199,
+          2.8185701618591943,
+          2.826817644139131,
+          2.822224050760269,
+          2.804275912543138,
+          2.8161720062295594,
+          2.8210782135526338,
+          2.8174243246515593,
+          2.8046900406479836,
+          2.8140833601355553
+        ]
+      },
+      "median_paired_delta_percent": 18.459144987367317
+    },
+    {
+      "mnk": [
+        31,
+        1025,
+        8224
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 128,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5202,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          91.4578636487325,
+          92.0762750837538,
+          92.92680687374538,
+          92.38576226764256,
+          92.59617990917629,
+          84.86680852042304,
+          83.35387706756592,
+          82.93529351552327,
+          82.77609613206651,
+          82.89241790771484,
+          82.95866515901353,
+          83.37890439563328,
+          83.20636219448512,
+          82.85568157831828,
+          83.33381679322984
+        ],
+        "raw": [
+          80.22003041373358,
+          79.93113994598389,
+          80.74827988942464,
+          81.33998844358656,
+          79.99849981731838,
+          72.03978962368434,
+          72.30251365237767,
+          71.9111959139506,
+          72.12105724546645,
+          72.1594426367018,
+          72.09209601084392,
+          72.05702861150105,
+          72.16336329778035,
+          72.13161389033,
+          72.02529244952733
+        ]
+      },
+      "median_paired_delta_percent": 15.194497596277735
+    },
+    {
+      "mnk": [
+        31,
+        1025,
+        8224
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 128,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5202,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          50.25934841897753,
+          49.90699887275696,
+          50.61559544669257,
+          50.21538999345568,
+          50.22539032830132,
+          51.039195723003814,
+          50.336721870634285,
+          50.091250075234306,
+          51.60027742385864,
+          50.16751421822442,
+          51.6286657916175,
+          50.08623666233487,
+          50.3712362713284,
+          51.59359839227465,
+          50.17808410856458
+        ],
+        "tiled": [
+          71.5688599480523,
+          70.7700981034173,
+          67.6796833674113,
+          71.51097059249878,
+          70.91426187091405,
+          71.44586245218913,
+          66.85363584094578,
+          71.4564323425293,
+          71.6902216275533,
+          66.7467779583401,
+          71.12467951244777,
+          70.43333186043634,
+          66.0787887043423,
+          71.20706637700398,
+          71.45475016699896
+        ]
+      },
+      "median_paired_delta_percent": 39.982343844003495
+    },
+    {
+      "mnk": [
+        17,
+        1046,
+        8224
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 8,
+        "right_cache_modifier": 1,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5202,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          47.61701491143969,
+          49.91256859567431,
+          51.04420913590325,
+          53.12433176570468,
+          54.96286021338569,
+          58.46409665213691,
+          46.26606901486715,
+          43.889264265696205,
+          44.39245661099752,
+          43.423361248440216,
+          44.73924967977735,
+          43.66327656639947,
+          43.3816115061442,
+          44.71697078810798,
+          43.34376255671183
+        ],
+        "tiled": [
+          82.44989977942572,
+          86.36913696924846,
+          83.82532993952434,
+          88.92950084474352,
+          91.07434749603271,
+          98.92172283596462,
+          90.30730856789484,
+          73.9156272676256,
+          74.72941610548231,
+          72.8307498825921,
+          74.97712638643053,
+          74.58858357535468,
+          73.03614086574977,
+          75.70576667785645,
+          73.96516535017226
+        ]
+      },
+      "median_paired_delta_percent": 68.41391284245783
+    },
+    {
+      "mnk": [
+        17,
+        1046,
+        8224
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 8,
+        "right_cache_modifier": 1,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5202,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          104.58433628082275,
+          104.54704364140828,
+          104.5492755042182,
+          104.25482193628947,
+          104.82591390609741,
+          104.22027773327297,
+          104.0956113073561,
+          104.10563813315497,
+          102.84988747702704,
+          102.50977675120036,
+          102.84876161151463,
+          102.86713971032037,
+          103.1593614154392,
+          102.50644551383124,
+          103.37645477718776
+        ],
+        "raw": [
+          97.30692704518636,
+          97.67431683010524,
+          98.84826342264812,
+          96.91619210773045,
+          97.542405128479,
+          97.21955325868394,
+          96.83436155319214,
+          97.07927703857422,
+          95.69883346557617,
+          95.1533317565918,
+          96.15916675991481,
+          95.73501348495483,
+          96.38126691182454,
+          95.36596139272054,
+          96.66180610656738
+        ]
+      },
+      "median_paired_delta_percent": 7.4498618277067274
+    },
+    {
+      "mnk": [
+        1030,
+        1046,
+        1024
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 128,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 4,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5202,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          156.91767798529733,
+          158.60484706030954,
+          150.90550316704642,
+          127.52421696980795,
+          129.2336384455363,
+          127.54927741156685,
+          128.42708163791232,
+          131.19465774959988,
+          130.11535008748373,
+          129.56927882300485,
+          126.38090716467964,
+          129.71234321594238,
+          128.67588467068143,
+          128.54062186347116,
+          129.64276472727457
+        ],
+        "tiled": [
+          147.85296387142606,
+          145.71772681342233,
+          148.99906847212048,
+          121.08344501919215,
+          118.49399407704671,
+          120.4833984375,
+          119.4380521774292,
+          123.18864133622911,
+          121.22482723659938,
+          121.15357981787787,
+          118.46896012624104,
+          119.14190981123183,
+          118.5719304614597,
+          119.16975180308025,
+          118.90090836419
+        ]
+      },
+      "median_paired_delta_percent": -6.832800930026139
+    },
+    {
+      "mnk": [
+        1030,
+        1046,
+        1024
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 128,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 4,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5202,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          158.51856602562796,
+          158.3176188998752,
+          157.45540459950766,
+          156.69171015421549,
+          154.2436546749539,
+          157.37691190507678,
+          155.4042100906372,
+          153.5172330008613,
+          157.26280212402344,
+          153.03407775031198,
+          156.2246878941854,
+          153.23613749610055,
+          153.94194920857748,
+          156.1556657155355,
+          151.98760562472873
+        ],
+        "raw": [
+          221.57767083909778,
+          220.56126594543457,
+          217.2726657655504,
+          220.31577428181967,
+          220.0613949033949,
+          217.1702649858263,
+          217.01663070254855,
+          218.60749191708035,
+          218.08869308895535,
+          210.8842134475708,
+          215.2632342444526,
+          214.16442924075656,
+          209.84443028767905,
+          214.68377113342285,
+          214.44331275092233
+        ]
+      },
+      "median_paired_delta_percent": -28.220570270465362
+    },
+    {
+      "mnk": [
+        17,
+        1046,
+        8224
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 8,
+        "right_cache_modifier": 1,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5303,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          113.78990279303656,
+          117.40856700473363,
+          117.2811057832506,
+          111.67526245117188,
+          102.5275985399882,
+          102.78252760569255,
+          102.69011391533746,
+          102.31995582580566,
+          102.52091619703505,
+          102.54484415054321,
+          102.66062286165025,
+          102.28877597384984,
+          102.64782110850017,
+          102.42238971922133,
+          102.50309440824721
+        ],
+        "raw": [
+          107.65416754616632,
+          110.44344637129042,
+          109.66748661465114,
+          110.66887776056926,
+          95.14109955893622,
+          95.29083304935033,
+          95.07484568489923,
+          95.3865581088596,
+          95.3604049152798,
+          95.14054324891832,
+          95.2913761138916,
+          95.14611297183568,
+          95.4706139034695,
+          95.25241454442342,
+          95.15834516949123
+        ]
+      },
+      "median_paired_delta_percent": 7.5177134738942275
+    },
+    {
+      "mnk": [
+        17,
+        1046,
+        8224
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 8,
+        "right_cache_modifier": 1,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5303,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          73.06843333774144,
+          73.5315548049079,
+          73.96350304285686,
+          74.65093003378973,
+          74.36427805158827,
+          72.89308309555054,
+          74.86134767532349,
+          74.3837489022149,
+          72.98439078860814,
+          73.69297080569798,
+          75.3589736090766,
+          72.88919554816351,
+          73.82433282004462,
+          73.92676671346028,
+          73.97463586595323
+        ],
+        "raw": [
+          43.44061017036438,
+          43.59202914767795,
+          43.43951410717435,
+          45.004195637173126,
+          43.56419377856784,
+          43.451749616199066,
+          44.98359560966492,
+          43.53467954529656,
+          43.518539932039054,
+          43.59702931510078,
+          44.800473584069145,
+          43.62987478574117,
+          43.439500861697724,
+          43.480681048499214,
+          44.755389293034874
+        ]
+      },
+      "median_paired_delta_percent": 68.21021650064414
+    },
+    {
+      "mnk": [
+        32,
+        1024,
+        8192
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5303,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          113.1870879067315,
+          112.81691657172308,
+          112.40000194973415,
+          104.39842939376831,
+          97.57023387485081,
+          97.58471118079291,
+          97.7054966820611,
+          97.70548343658447,
+          97.72553046544392,
+          97.57412804497613,
+          97.60362572140163,
+          97.3498026529948,
+          97.62756692038641,
+          97.54684898588393,
+          97.67265452278986
+        ],
+        "raw": [
+          107.62298769421047,
+          107.57288667890761,
+          104.58544227812025,
+          104.99345593982274,
+          95.44890456729466,
+          95.50958209567601,
+          95.32866875330608,
+          95.44946087731256,
+          95.55690156088934,
+          95.52070829603407,
+          95.49178017510309,
+          95.4427652888828,
+          95.54576211505467,
+          95.82184420691596,
+          95.35651074515448
+        ]
+      },
+      "median_paired_delta_percent": 2.2224763261275093
+    },
+    {
+      "mnk": [
+        32,
+        1024,
+        8192
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5303,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          57.85402986738416,
+          57.21000168058607,
+          57.102580865224205,
+          56.88048733605279,
+          54.75248561965095,
+          55.13043204943339,
+          54.7547075483534,
+          54.69291739993625,
+          54.93449833658007,
+          54.573790894614326,
+          55.07143007384406,
+          54.90888820754157,
+          54.73480621973673,
+          54.75304192966885,
+          54.770847161610924
+        ],
+        "tiled": [
+          58.52977434794108,
+          58.63276455137464,
+          58.382279343075226,
+          58.78527959187826,
+          56.299918227725556,
+          56.35613865322537,
+          56.41068352593316,
+          55.867956744299995,
+          56.10232220755683,
+          55.71823649936252,
+          55.96093336741129,
+          55.48054311010572,
+          55.768887201944985,
+          55.89301056332059,
+          55.969834327697754
+        ]
+      },
+      "median_paired_delta_percent": 2.1484305468135734
+    },
+    {
+      "mnk": [
+        31,
+        1025,
+        8224
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 128,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5303,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          80.2929467625088,
+          80.53898811340332,
+          82.04799890518188,
+          80.79334762361314,
+          79.89719178941515,
+          74.12881983651056,
+          72.1872780058119,
+          72.26687669754028,
+          72.25908173455133,
+          72.26687669754028,
+          72.3531511094835,
+          72.34313752916124,
+          72.13218344582452,
+          72.50512308544582,
+          72.15831677118938
+        ],
+        "tiled": [
+          92.49097108840942,
+          92.6262338956197,
+          92.24716822306316,
+          91.9259852833218,
+          91.9955571492513,
+          83.06776152716742,
+          83.11172326405843,
+          82.92916748258803,
+          82.8028056356642,
+          83.2703775829739,
+          83.13734663857355,
+          83.46463574303522,
+          83.50026607513428,
+          83.1868913438585,
+          83.09448427624172
+        ]
+      },
+      "median_paired_delta_percent": 15.007943438768901
+    },
+    {
+      "mnk": [
+        31,
+        1025,
+        8224
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 32,
+        "group_tile_n": 128,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5303,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          71.47536012861464,
+          72.05981678432887,
+          72.01862335205078,
+          72.60308000776503,
+          71.88724809222752,
+          71.26884990268285,
+          72.20843103196886,
+          71.86500231424968,
+          71.03061013751561,
+          71.48648632897272,
+          72.22180234061346,
+          71.05397515826756,
+          72.07818163765802,
+          71.6261929935879,
+          72.15444246927898
+        ],
+        "raw": [
+          51.68042911423577,
+          51.780637767579826,
+          52.035013834635414,
+          53.151054514778984,
+          51.86690224541558,
+          51.90030402607388,
+          52.666776710086395,
+          51.76670683754815,
+          51.547388235727944,
+          51.90141664610969,
+          52.843792570961845,
+          51.67430639266968,
+          51.66874991522895,
+          51.49841639730665,
+          52.21480462286207
+        ]
+      },
+      "median_paired_delta_percent": 38.18770938709288
+    },
+    {
+      "mnk": [
+        16,
+        1024,
+        8192
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 32,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 2,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5303,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          69.62134440739949,
+          68.31090317832098,
+          67.19764073689778,
+          66.53524769677057,
+          66.70501497056749,
+          66.46233134799535,
+          66.48572285970052,
+          66.35434759987726,
+          63.19490406248304,
+          62.85926368501452,
+          60.516390535566536,
+          61.01904312769572,
+          59.81949965159098,
+          57.36808644400703,
+          55.57629134919909
+        ],
+        "raw": [
+          66.9354730182224,
+          66.76347388161554,
+          66.92044602500067,
+          66.01145532396104,
+          67.22715165879991,
+          66.87257024976942,
+          67.57448779212103,
+          67.47094127866957,
+          62.44011057747735,
+          62.95053826438056,
+          62.84645530912611,
+          68.20846928490533,
+          68.493472205268,
+          62.69172165128919,
+          62.50468227598402
+        ]
+      },
+      "median_paired_delta_percent": -0.7766753095273748
+    },
+    {
+      "mnk": [
+        16,
+        1024,
+        8192
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 32,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 2,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5303,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          55.22059732013278,
+          54.73355452219645,
+          54.41237489382426,
+          53.87801263067457,
+          53.763902849621246,
+          53.59413888719347,
+          53.005221817228524,
+          52.8449018796285,
+          52.63561010360718,
+          52.43300067053901,
+          51.93702710999383,
+          51.81401305728488,
+          51.59248577223884,
+          51.26129256354438,
+          50.94233155250549
+        ],
+        "tiled": [
+          55.394278632269966,
+          54.944515228271484,
+          54.7057224644555,
+          54.41905392540826,
+          54.35727702246772,
+          53.64534589979383,
+          53.34086219469706,
+          53.328623374303184,
+          52.81706982188754,
+          52.6105695300632,
+          52.50758263799879,
+          52.177498737970986,
+          51.76894532309638,
+          51.57577660348681,
+          51.5117777718438
+        ]
+      },
+      "median_paired_delta_percent": 0.6134922164761747
+    },
+    {
+      "mnk": [
+        1030,
+        1046,
+        1024
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 128,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 4,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5303,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          190.97073872884116,
+          203.8489580154419,
+          154.48411305745444,
+          153.07194656795926,
+          150.7068077723185,
+          154.93721432156033,
+          150.9795586268107,
+          152.6199314329359,
+          153.9753410551283,
+          151.13484859466553,
+          151.5645848380195,
+          152.91886859469943,
+          150.5275699827406,
+          152.2998942269219,
+          151.4204078250461
+        ],
+        "raw": [
+          275.61706966824,
+          224.1849104563395,
+          211.7614613638984,
+          210.83410580952963,
+          211.8271456824409,
+          210.77454090118408,
+          208.79128244188098,
+          211.6523716184828,
+          212.49122089809842,
+          213.46141232384574,
+          208.7033192316691,
+          212.8992345598009,
+          211.33006943596732,
+          211.4302714665731,
+          209.43975448608398
+        ]
+      },
+      "median_paired_delta_percent": -27.70216514214493
+    },
+    {
+      "mnk": [
+        1030,
+        1046,
+        1024
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 128,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 4,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5303,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          119.39573287963867,
+          122.31638696458604,
+          118.02530288696289,
+          122.71659904056126,
+          121.24097347259521,
+          118.21623643239339,
+          119.38293774922688,
+          121.20868100060358,
+          121.33226129743788,
+          120.0998756620619,
+          118.60422293345134,
+          121.97350131140814,
+          119.11129951477051,
+          121.64398034413655,
+          117.50821272532146
+        ],
+        "raw": [
+          131.86817699008517,
+          130.61687681410046,
+          130.8823823928833,
+          128.5879611968994,
+          130.40312131245932,
+          129.2352941301134,
+          128.242293993632,
+          130.2661895751953,
+          128.64751285976834,
+          130.52724467383493,
+          127.07168526119655,
+          129.3705701828003,
+          129.08444139692517,
+          127.3077064090305,
+          127.5292370054457
+        ]
+      },
+      "median_paired_delta_percent": -6.95307708326215
+    },
+    {
+      "mnk": [
+        17,
+        77,
+        96
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 32,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5303,
+      "gemms_per_graph": 32,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          2.8150233750542006,
+          2.8174243246515593,
+          2.8127264231443405,
+          2.825249917805195,
+          2.8169009213646254,
+          2.8059426695108414,
+          2.8154399866859117,
+          2.8167969236771264,
+          2.816382795572281,
+          2.808971330523491,
+          2.819197873274485,
+          2.8174243246515593,
+          2.81805203606685,
+          2.8202421963214874,
+          2.8259816269079843
+        ],
+        "tiled": [
+          3.3534610023101172,
+          3.34824218104283,
+          3.3516821761926017,
+          3.351268358528614,
+          3.345528617501259,
+          3.347718777755896,
+          3.3433359737197557,
+          3.3444842944542565,
+          3.35638007769982,
+          3.3446926002701125,
+          3.339161475499471,
+          3.3491821959614754,
+          3.350119727353255,
+          3.3499114215373993,
+          3.350744644800822
+        ]
+      },
+      "median_paired_delta_percent": 18.84053643417445
+    },
+    {
+      "mnk": [
+        17,
+        77,
+        96
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 32,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5303,
+      "gemms_per_graph": 32,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          4.099901144703229,
+          4.100736851493518,
+          4.100007936358452,
+          4.103661514818668,
+          4.051268100738525,
+          4.107937527199586,
+          4.105539061129093,
+          4.10334641734759,
+          4.099275916814804,
+          4.1037630289793015,
+          4.101677176853021,
+          4.1035547231634455,
+          4.106580590208371,
+          4.107940010726452,
+          4.094997420907021
+        ],
+        "raw": [
+          3.0150962993502617,
+          3.0082082375884056,
+          3.0114452044169107,
+          3.0138464644551277,
+          3.0181249603629112,
+          3.0185415719946227,
+          3.0191667998830476,
+          3.0202136064569154,
+          3.0181249603629112,
+          3.009148562947909,
+          3.0074790120124817,
+          3.010611981153488,
+          3.0181224768360457,
+          3.0129061390956244,
+          3.013947978615761
+        ]
+      },
+      "median_paired_delta_percent": 36.09014251491991
+    },
+    {
+      "mnk": [
+        16,
+        4096,
+        8192
+      ],
+      "route": "lds",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 2,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 1,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "seed": 5303,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "tiled",
+        "raw"
+      ],
+      "batch_orders": [
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ]
+      ],
+      "us_per_matmul": {
+        "tiled": [
+          578.6176787482368,
+          578.6143408881294,
+          579.0701972113716,
+          578.7870089213053,
+          579.2655415005155,
+          578.2781177096896,
+          578.62212922838,
+          579.0389908684624,
+          579.2305734422472,
+          579.0707800123427,
+          578.3365567525228,
+          578.7735515170626,
+          578.7590344746908,
+          578.8024266560873,
+          578.867064581977
+        ],
+        "raw": [
+          579.7715716891818,
+          580.589771270752,
+          580.9427367316353,
+          580.8631049262153,
+          580.4935031467013,
+          580.6544091966417,
+          580.4823769463433,
+          581.0746616787382,
+          580.7957649230957,
+          580.7128482394747,
+          581.139776441786,
+          581.1442269219292,
+          581.0467931959364,
+          580.6560516357422,
+          580.6132422553169
+        ]
+      },
+      "median_paired_delta_percent": -0.3223277273072589
+    },
+    {
+      "mnk": [
+        16,
+        4096,
+        8192
+      ],
+      "route": "register",
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 2,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 1,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": true
+      },
+      "seed": 5303,
+      "gemms_per_graph": 6,
+      "capture_order": [
+        "raw",
+        "tiled"
+      ],
+      "batch_orders": [
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "raw",
+          "tiled"
+        ],
+        [
+          "tiled",
+          "raw"
+        ]
+      ],
+      "us_per_matmul": {
+        "raw": [
+          857.3780589633517,
+          856.745719909668,
+          857.3100831773546,
+          856.9722705417208,
+          857.3881255255806,
+          856.3705550299751,
+          856.9400045606825,
+          857.5856420728895,
+          856.965594821506,
+          857.1014404296875,
+          856.8258815341525,
+          856.223053402371,
+          857.1526209513346,
+          857.5211101108126,
+          857.2878837585449
+        ],
+        "tiled": [
+          1141.0334904988606,
+          1140.7785415649414,
+          1140.255292256673,
+          1140.1969061957464,
+          1140.494664510091,
+          1140.6916512383357,
+          1141.1120096842449,
+          1142.0387691921658,
+          1141.545507642958,
+          1141.8878767225478,
+          1140.398343404134,
+          1140.6649483574763,
+          1141.5717866685654,
+          1140.3543684217666,
+          1140.6950420803494
+        ]
+      },
+      "median_paired_delta_percent": 33.15252297790536
+    }
+  ],
+  "summary_method": "Latency columns are medians of the three seed medians. Each change is the median of the three within-seed median paired tiled/raw latency ratios, expressed as a percentage. Positive values are slower.",
+  "summary": [
+    {
+      "mnk": [
+        16,
+        1024,
+        8192
+      ],
+      "b_staging": "lds",
+      "median_raw_us": 51.266,
+      "median_tiled_us": 51.911,
+      "median_paired_change_pct": 0.77,
+      "round_paired_change_pct": [
+        0.77,
+        0.78,
+        0.61
+      ]
+    },
+    {
+      "mnk": [
+        16,
+        1024,
+        8192
+      ],
+      "b_staging": "register",
+      "median_raw_us": 62.888,
+      "median_tiled_us": 57.875,
+      "median_paired_change_pct": -7.26,
+      "round_paired_change_pct": [
+        -7.26,
+        -8.94,
+        -0.78
+      ]
+    },
+    {
+      "mnk": [
+        16,
+        4096,
+        8192
+      ],
+      "b_staging": "lds",
+      "median_raw_us": 581.052,
+      "median_tiled_us": 578.787,
+      "median_paired_change_pct": -0.39,
+      "round_paired_change_pct": [
+        -0.41,
+        -0.39,
+        -0.32
+      ]
+    },
+    {
+      "mnk": [
+        16,
+        4096,
+        8192
+      ],
+      "b_staging": "register",
+      "median_raw_us": 857.72,
+      "median_tiled_us": 1141.599,
+      "median_paired_change_pct": 33.11,
+      "round_paired_change_pct": [
+        33.11,
+        33.08,
+        33.15
+      ]
+    },
+    {
+      "mnk": [
+        17,
+        77,
+        96
+      ],
+      "b_staging": "lds",
+      "median_raw_us": 3.014,
+      "median_tiled_us": 4.103,
+      "median_paired_change_pct": 36.33,
+      "round_paired_change_pct": [
+        36.33,
+        36.33,
+        36.09
+      ]
+    },
+    {
+      "mnk": [
+        17,
+        77,
+        96
+      ],
+      "b_staging": "register",
+      "median_raw_us": 2.817,
+      "median_tiled_us": 3.339,
+      "median_paired_change_pct": 18.57,
+      "round_paired_change_pct": [
+        18.57,
+        18.46,
+        18.84
+      ]
+    },
+    {
+      "mnk": [
+        17,
+        1046,
+        8224
+      ],
+      "b_staging": "lds",
+      "median_raw_us": 44.739,
+      "median_tiled_us": 75.706,
+      "median_paired_change_pct": 68.21,
+      "round_paired_change_pct": [
+        65.76,
+        68.41,
+        68.21
+      ]
+    },
+    {
+      "mnk": [
+        17,
+        1046,
+        8224
+      ],
+      "b_staging": "register",
+      "median_raw_us": 95.291,
+      "median_tiled_us": 102.648,
+      "median_paired_change_pct": 7.52,
+      "round_paired_change_pct": [
+        7.67,
+        7.45,
+        7.52
+      ]
+    },
+    {
+      "mnk": [
+        31,
+        1025,
+        8224
+      ],
+      "b_staging": "lds",
+      "median_raw_us": 72.159,
+      "median_tiled_us": 83.27,
+      "median_paired_change_pct": 15.19,
+      "round_paired_change_pct": [
+        15.25,
+        15.19,
+        15.01
+      ]
+    },
+    {
+      "mnk": [
+        31,
+        1025,
+        8224
+      ],
+      "b_staging": "register",
+      "median_raw_us": 51.019,
+      "median_tiled_us": 71.125,
+      "median_paired_change_pct": 38.63,
+      "round_paired_change_pct": [
+        38.63,
+        39.98,
+        38.19
+      ]
+    },
+    {
+      "mnk": [
+        32,
+        1024,
+        8192
+      ],
+      "b_staging": "lds",
+      "median_raw_us": 54.909,
+      "median_tiled_us": 56.102,
+      "median_paired_change_pct": 2.15,
+      "round_paired_change_pct": [
+        2.42,
+        1.91,
+        2.15
+      ]
+    },
+    {
+      "mnk": [
+        32,
+        1024,
+        8192
+      ],
+      "b_staging": "register",
+      "median_raw_us": 95.413,
+      "median_tiled_us": 97.353,
+      "median_paired_change_pct": 2.04,
+      "round_paired_change_pct": [
+        1.66,
+        2.04,
+        2.22
+      ]
+    },
+    {
+      "mnk": [
+        1030,
+        1046,
+        1024
+      ],
+      "b_staging": "lds",
+      "median_raw_us": 129.235,
+      "median_tiled_us": 120.1,
+      "median_paired_change_pct": -6.83,
+      "round_paired_change_pct": [
+        -5.79,
+        -6.83,
+        -6.95
+      ]
+    },
+    {
+      "mnk": [
+        1030,
+        1046,
+        1024
+      ],
+      "b_staging": "register",
+      "median_raw_us": 217.17,
+      "median_tiled_us": 154.46,
+      "median_paired_change_pct": -28.22,
+      "round_paired_change_pct": [
+        -34.07,
+        -28.22,
+        -27.7
+      ]
+    }
+  ],
+  "isa": {
+    "17-77-96": {
+      "tiled": {
+        "buffer_load_b32": 16,
+        "buffer_load_u8": 16,
+        "v_perm_b32": 32,
+        "s_cbranch_execz": 42,
+        "s_and_saveexec_b32": 42,
+        "private_segment_fixed_size": 0,
+        "sgpr_count": 27,
+        "vgpr_count": 109
+      },
+      "raw": {
+        "buffer_load_b32": 16,
+        "buffer_load_u8": 16,
+        "v_perm_b32": 32,
+        "s_cbranch_execz": 16,
+        "s_and_saveexec_b32": 16,
+        "private_segment_fixed_size": 0,
+        "sgpr_count": 30,
+        "vgpr_count": 155
+      }
+    },
+    "17-1046-8224": {
+      "tiled": {
+        "buffer_load_b32": 36,
+        "buffer_load_u8": 36,
+        "v_perm_b32": 72,
+        "s_cbranch_execz": 93,
+        "s_and_saveexec_b32": 92,
+        "private_segment_fixed_size": 0,
+        "sgpr_count": 38,
+        "vgpr_count": 213
+      },
+      "raw": {
+        "buffer_load_b32": 36,
+        "buffer_load_u8": 36,
+        "v_perm_b32": 72,
+        "s_cbranch_execz": 33,
+        "s_and_saveexec_b32": 32,
+        "private_segment_fixed_size": 0,
+        "sgpr_count": 33,
+        "vgpr_count": 184
+      }
+    }
+  },
+  "isa_note": "Static ISA instruction sites for the default LDS route. Counts are not dynamic instruction counts."
+}

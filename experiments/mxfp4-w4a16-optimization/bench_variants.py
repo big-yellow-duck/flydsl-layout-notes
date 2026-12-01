@@ -50,7 +50,8 @@ def _measure(callback, *, batches, replays, graph_gemms, seed):
 
 
 def run(shape, *, batches=7, replays=20, graph_gemms=8):
-    module = runpy.run_path(str(LESSON / "04-lut-decode/solution.py"))
+    module = runpy.run_path(str(LESSON / "benchmark_fused_arithmetic.py"))
+    decode_control = runpy.run_path(str(LESSON / "benchmark_flat_decode.py"))
     fused = vars(fused_matmul)
     operand_paths = runpy.run_path(
         str(LESSON.parents[1] / "13-matmul/12-operand-paths/solution.py")
@@ -83,13 +84,12 @@ def run(shape, *, batches=7, replays=20, graph_gemms=8):
     config = config_from_archive(operand_paths["Config"], config_values)
 
     def baseline_unpack():
-        module["_launch_matmul_mxfp4_w4a16"](
+        decode_control["_launch_dequantize_register_control"](
             b_packed.view(torch.int32),
             b_scales.view(torch.int64),
             dense_baseline,
             k,
             n,
-            True,
             stream=module["fx"].Stream(torch.cuda.current_stream()),
         )
 

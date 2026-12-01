@@ -19,15 +19,15 @@ QUANTIZED = HERE.parents[1] / "14-quantized-matmul"
 KERNELS = {
     "bf16": HERE / "solution.py",
     "mxfp4-scalar": QUANTIZED / "01-mxfp4-w4a16/benchmark_flat_decode.py",
-    "mxfp4-arithmetic": QUANTIZED / "01-mxfp4-w4a16/03-fused-staging/solution.py",
-    "mxfp4-lut": QUANTIZED / "01-mxfp4-w4a16/04-lut-decode/solution.py",
+    "mxfp4-arithmetic": QUANTIZED / "01-mxfp4-w4a16/benchmark_fused_arithmetic.py",
+    "mxfp4-lut": QUANTIZED / "01-mxfp4-w4a16/03-fused-dequant-matmul/solution.py",
     "mxfp8": QUANTIZED / "02-mxfp8-blockscale/solution.py",
     "nvfp4-scalar": QUANTIZED / "03-nvfp4-w4a16/02-scalar-dequant/solution.py",
     "nvfp4-arithmetic": QUANTIZED / "03-nvfp4-w4a16/03-fused-staging/solution.py",
     "nvfp4-lut": QUANTIZED / "03-nvfp4-w4a16/04-lut-decode/solution.py",
     "nvfp4-reuse": QUANTIZED / "03-nvfp4-w4a16/05-scale-reuse/solution.py",
 }
-SHAPES = ((16, 1, 4096), (16, 7, 4097), (128, 16, 4096))
+SHAPES = ((16, 1, 4096), (16, 7, 4128), (128, 16, 4096))
 GRAPH_GEMMS = 16
 VERIFY_SEEDS = (4101, 4202, 4303)
 ROUTES = ("lds", "registers")
@@ -53,7 +53,8 @@ def make_case(name, modules, shape):
             inputs = (dense_a, dense_b)
             flip_mask = None
         else:
-            packed, scales, dense_b = modules["mxfp4-lut"]["quantize_mxfp4"](dense_b)
+            encoder = modules["mxfp4-lut" if name == "mxfp4-lut" else "mxfp4-arithmetic"]
+            packed, scales, dense_b = encoder["quantize_mxfp4"](dense_b)
             inputs = (dense_a, packed, scales)
             flip_mask = 0x88
     expected = (dense_a.float() @ dense_b.float()).bfloat16().cuda()
@@ -250,7 +251,7 @@ def main():
 
     torch.set_num_threads(1)
     kernels = args.kernel or KERNELS
-    dependencies = set(kernels) | {"bf16", "mxfp4-lut", "nvfp4-reuse"}
+    dependencies = set(kernels) | {"bf16", "mxfp4-arithmetic", "nvfp4-reuse"}
     modules = {
         name: runpy.run_path(str(path)) for name, path in KERNELS.items()
         if name in dependencies and name != "bf16"

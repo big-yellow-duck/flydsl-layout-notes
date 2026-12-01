@@ -1,114 +1,73 @@
 ---
 name: create-flydsl-lesson
-description: Create or extend illustrated FlyDSL lessons in this repository, including standalone teaching READMEs, reproducible diagrams, native GPU practice/solution pairs, course navigation, and validation. Use when adding a lesson or restructuring a tutorial to follow this course's established format.
+description: Create or extend FlyDSL lessons in this repository with numbered lesson directories, illustrated README walkthroughs, and runnable practice and solution scripts.
 ---
 
 # Create a FlyDSL lesson
 
-Produce a lesson that teaches one concept through a small, traceable example. Preserve the course's teaching voice, visual explanations, and native GPU exercises. A lesson is complete when its prose, diagrams, runnable solution, practice scaffold, and checker describe the same operation.
+Teach one concept through a small worked example. Use the same inputs, names, and expected result in the README, diagrams, practice, and solution.
 
-## Establish the local pattern
+## Set up the lesson directory
 
-All repository paths below are relative to the repository root. Resolve them there even when invoked from a lesson subdirectory. Read [CONTRIBUTING.md](../../../CONTRIBUTING.md), the relevant section index, and the neighboring lesson before choosing a location. Check the working tree so existing learner edits remain intact.
-
-Choose the closest reference rather than reading every lesson:
-
-| New lesson concerns | Reference to inspect, including its practice and solution |
-| --- | --- |
-| Layout mappings and algebra | `lessons/00-layout-algebra/03-composition/` |
-| Dividing and slicing a data view | `lessons/00-layout-algebra/05-logical-divide/01-logical/` |
-| Block selection | `lessons/00-layout-algebra/06-select-block-tile/` |
-| Explaining ownership visually | `lessons/00-layout-algebra/07-thread-value-layouts/` |
-| Copy plans and atoms | `lessons/01-gpu-programming/08-tiled-copy/` |
-| Per-thread temporary storage | `lessons/01-gpu-programming/09-register-fragments/` |
-| Runtime bounds branches | `lessons/01-gpu-programming/10-predicates-and-tails/` |
-| Controlled performance experiments | `lessons/01-gpu-programming/12-inspect-and-tune/` |
-
-Read [authoring-patterns.md](references/authoring-patterns.md) when drafting the README or adapting an exercise. It explains the teaching sequence, program contract, and checks for each exercise type. Existing lesson code and the installed package take precedence over stale API examples.
-
-## Define one teachable example
-
-State the learning question and prerequisites. Pick the smallest domain that exposes the concept and can be checked completely. Decide which coordinate, thread, or block the walkthrough will follow. Work out its coordinates, offsets, ownership, and actual loaded values before writing the kernel.
-
-Use `lessons/<section>/<number>-<topic>/` with `README.md`, `practice.py`, and `solution.py`. Continue the existing numbering and section organization. Focused subtopics can live under an established lesson, as in lesson 05. Do not renumber existing lessons just to add one.
-
-## Build the solution and checker together
-
-Use the pinned environment in `pixi.toml` and `pixi.lock`; verify unfamiliar APIs against the installed FlyDSL source. The currently documented baseline is FlyDSL 0.4.1 / ROCm 10 on `gfx1152`; record the environment actually tested rather than assuming it is unchanged.
-
-Use the same integer division style in lesson code and matching walkthrough snippets. Use `math.ceil(a / b)` in host Python for packed sizes and group counts, and `fx.ceildiv` in FlyDSL kernels and launch bridges. Use `//` for integer floor division in both contexts. For a static `fx.ceildiv` result that must be a Python integer, such as a shape or range extent, read `.value`.
-
-Keep the established boundary: a private module-level `@flyc.kernel` implements the example; a private `@flyc.jit` bridge defines its launch; one public Python launcher validates arguments, infers dimensions, allocates optional output and required scratch, and returns output. `solve()` supplies fixtures, synchronizes, checks, and returns a readable checkpoint. Use names such as `_matmul_bf16`, `_launch_matmul_bf16`, and `matmul_bf16`. Pass tuning parameters explicitly as `fx.Constexpr`; avoid `build` factories and `run`/`launch_for` aliases. Unsupported calls raise descriptive errors. Split-K scratch is allocated only when needed and isolated by config, shape, device, stream, and capture. Expected tables or PyTorch arithmetic provide independent checks, not a replacement Python layout implementation.
-
-For memory lessons, make the access path visible:
+Resolve these paths from the repository root.
 
 ```text
-create or reuse data views → select work → assign ownership
-→ partition if needed → load → compute → store
+lessons/<section>/
+  README.md                  # Section index
+  <number>-<topic>/
+    README.md                # Lesson walkthrough and practice guide
+    practice.py              # Runnable starter with numbered TODOs
+    solution.py              # Worked implementation with correctness checks
+
+assets/<section>/<number>-<topic>/
+  <diagram-name>.svg         # Embedded in the lesson README
+  <diagram-name>.png         # Matching preview
 ```
 
-Name intermediate views. Reuse incoming views when their layouts already fit. Mapping-only lessons can evaluate layouts and record offsets without inventing input storage or a data movement step.
+Use a two-digit sequence number and a short lowercase, hyphenated topic slug, such as `03-register-lut`. Assign the next available number when appending to a sequence and preserve existing lesson paths. For a group of lessons, put each exercise in `lessons/<section>/<number>-<group>/<number>-<topic>/` and use the group’s `README.md` as its index. Mirror any nested lesson path under `assets/`.
 
-- Keep `slice → flat_divide → slice` explicit when it shows how a block tile becomes a wave group's view. Repeat the sequence for data and coordinates so readers can compare the selected axes and trace which lane owns each access.
-- For grouped traversal with a short final group, give the full groups and the tail disjoint block-ID ranges. Subtract the first tail ID before decoding with the tail's actual row count. Use one worked comment with checked dimensions and ID ranges. For example, five tile rows, two columns, two K splits and a group width of three give full IDs 0–11 and tail IDs 12–19. When checking the decoder, also exercise a later full group and a tail after multiple full groups.
-- Put each guard where its condition is shared. For split-K loads, clear both staging destinations, then guard both loads with one stage-exists check in `load_stage`. Keep row and vector-width bounds in the copy helper so it also works for output stores. Empty stages publish zeros and partial stages still mask individual accesses.
+## Write the README guide
 
-Preserve these distinctions in the prose, diagrams, and code:
+1. **Introduce the concept.** Use a title that names what the reader will learn. Explain why the operation is needed and link to any prerequisites.
+2. **Set up a concrete example.** Give the input values, shapes, layouts, and launch dimensions that the reader needs. Identify the coordinate, thread, or block to follow.
+3. **Walk through the operation.** Follow that example from inputs to the result with short FlyDSL snippets and diagrams beside the steps they explain. For memory operations, introduce views before work selection and ownership, then show loads, computation, and stores. Label coordinates, offsets, units, and values explicitly.
+4. **Guide the practice.** List each numbered TODO in code order using its exact variable name. Explain what to compute, what the scaffold supplies, the expected checkpoint, and what the checker covers. Link `practice.py` and `solution.py` and give commands for both from the repository root.
+5. **Help the reader review and continue.** Include one revision question with a collapsible answer, links to relevant upstream sources, and previous, next, and parent links where applicable.
 
-- A scalar logical coordinate, tuple coordinate, element offset, byte displacement, and stored value have different meanings. Show parentheses and units explicitly.
-- Shape describes a coordinate domain; strides describe its mapping. A tile shape and a thread/value domain can differ.
-- Explain the direction of each ownership map. Early lessons invert a compact coordinate-to-thread layout with `idx2crd`; lesson 07 maps `(thread_id, value_id)` forward to tile positions.
-- A layout has no pointer. Slicing a memory view carries the selected base offset; local accesses must not add that base a second time.
-- View creation, division, slicing, and partitioning describe accesses. Loads, stores, copies, and arithmetic operate on values. Allocating a fragment does not initialize it.
-- A coordinate-only view produces indices without loading memory. Its padded domain does not enlarge any input allocation.
-- Runtime predicates guard input reads as well as output writes, for each owned value. Python tracing-time control flow cannot replace a GPU runtime branch; follow the pinned API pattern in lesson 10.
+Use the [worked example and diagram guidance](references/authoring-patterns.md) for numerical traces and figures. Keep figure generators in `tools/`, regenerate the SVG/PNG pairs, and inspect the rendered labels against the walkthrough. For performance lessons, include the tested workload, baseline, device, measured gain, and any measured trade-offs. [Performance walkthrough guidance](references/authoring-patterns.md#explain-where-the-gains-come-from)
 
-Use thread-dependent coordinates to check the full small domain. Choose input data that differs from offsets, such as `100 + index`, when teaching actual reads. Keep benchmarks separate from correctness and avoid assertions that an optimization must win.
+## Build the solution and practice
 
-## Write a standalone teaching walkthrough
+Write `solution.py` first. Define a private module-level `@flyc.kernel` named `_<operation>`, a private `@flyc.jit` bridge named `_launch_<operation>`, and one public Python launcher named for the operation. The public launcher validates inputs, infers dimensions, allocates output when omitted, and returns it. In `solve()`, supply fixtures, synchronize, check the complete example against an independent reference, and return a readable checkpoint.
 
-Write for a public reader who has not seen the conversation. Introduce the concept, follow a concrete example, and explain why each step leads to the next. Avoid conversational replies, private-discussion references, edit history, and unexplained terms.
+Define each operand’s initial global-memory view with the exact rank, axis order, extents, and element strides of the tensor passed to the kernel. Reuse the incoming view when its layout already supplies that information. For example, checkpoint MXFP4 weights and scales arrive as `(N, K // 2)` and `(N, K // 32)`. Derive tile, lane, or transposed views from the matching global view and show the coordinate mapping where the access changes.
 
-Use the sequence in the reference as a guide, adapting headings to the topic. Introduce data and coordinate meanings before ownership and accesses. Place diagrams near the explanation they support; follow each with a short instruction about what to trace. Explain one likely confusion through the example rather than accumulating warnings.
+Use `fx.copy` with standard copy atoms for lesson data transfers. Choose `fx.UniversalCopy*` for ordinary view-to-view copies and `fx.rocdl.BufferCopy*` for buffer-backed loads and stores. Raw-pointer buffer loads and stores are prohibited in lesson code. [Copy atoms and lane ownership](references/authoring-patterns.md#copy-atoms-and-lane-ownership)
 
-For a performance lesson, explain the work or resource the change saves and where that saving pays off. Put the measured gain and its shape, hardware, and baseline in the lesson README. Include measured ties or regressions that constrain the tuning decision. Use the [performance walkthrough guidance](references/authoring-patterns.md#explain-where-the-gains-come-from).
+Derive `practice.py` from the solution. Replace the expressions that teach the concept with numbered TODOs, leaving the launch, fixtures, stores, and checker supplied. Each script includes its own implementation and runs independently.
 
-Include the native API expressions being taught, the expected practice checkpoint and what it represents, root-relative run commands, a linked worked solution, one revision question with a collapsible answer, and previous/next navigation. Distinguish API fragments and conceptual pseudocode from complete runnable programs. Link relevant authoritative sources and state any version-specific limits.
+```python
+# TODO 1. Fill in element_offset. See the lesson README.
+element_offset = None
+if element_offset is None:
+    raise NotImplementedError("Fill in element_offset.")
+```
 
-## Draw reproducible illustrations
+Keep the TODO assignment and guard together. Use the same assignment target in the solution so the style checker can fill the starter in a temporary copy. Leave the repository starter unfinished and preserve existing learner edits. The starter reports `Practice not finished: ...` until filled. Completed exercises report `Exercise passed: ...` with the checkpoint.
 
-Create exact diagrams with the drawing helpers in `tools/`; these mappings benefit from precise grids, labels, and arrows. Reuse `Figure` from `tools/draw_divide_comparison.py` or `Diagram` from `tools/draw_lesson_visuals.py` when suitable. Add a focused generator if the existing ones no longer fit.
+Use the environment pinned in `pixi.toml` and `pixi.lock`. Follow the [repository conventions](../../../CONTRIBUTING.md) for launchers, naming, and integer division. See the [native exercise guidance](references/authoring-patterns.md#program-contract) for implementation details and the [checks by lesson type](references/authoring-patterns.md#checks-by-lesson-type) for fixtures and assertions.
 
-Save each SVG and matching PNG under `assets/<section>/<lesson>/`, mirroring lesson subdirectories. Shared figures stay with the lesson that introduces them. Generators must create missing parent directories. Follow [assets/README.md](../../../assets/README.md).
+## Link and verify the lesson
 
-Label what the numbers represent. Use consistent owner colors within an explanation, plus text labels so color is not the only cue. Include a clear title, readable text, SVG accessibility information, and descriptive Markdown alt text. Show both memory order and per-thread grouping when that distinction is the lesson's point. Do not illustrate a different shape or input from the walkthrough without explaining the change.
+Update the section index, affected previous and next links, and course overview and roadmap where the learning path changes. Update the cheatsheet for new operations and record sources and the tested FlyDSL version and GPU target in `SOURCES.md`.
 
-Regenerate the affected figures and inspect rendered images. Check small-screen readability, labels, arrows, missing glyphs, overlaps, and the highlighted numeric trace. A successful generator alone is not visual validation.
-
-## Derive the practice scaffold
-
-Keep each lesson's practice and solution independently runnable. Do not use `runpy` in either file or import or execute one exercise from the other. Define the kernel, launcher, fixture, and checker that each script needs in that script.
-
-Start from the verified solution. Replace only the expressions that teach this lesson with numbered `None` TODOs and `NotImplementedError` guards, following a nearby exercise. Keep the same inputs, launch, stores, and host checker in both files. The README must use the same variable names and TODO order.
-
-Keep the new starter unfinished and its solution runnable. Do not reset or overwrite completed exercises elsewhere. The CLI should report `Practice not finished: ...` for an incomplete starter and `Exercise passed: ...` with a readable checkpoint for a completed program.
-
-## Integrate and verify
-
-Update the section index, course overview, previous/next links, and `ROADMAP.md` where the new lesson changes the learning path. Add a concise reference to `CHEATSHEET.md` when introducing an operation that belongs there. Record sources, tested versions, GPU target, and the scope of the checks in `SOURCES.md`. Update documented lesson counts where necessary.
-
-`examples/layout_walkthrough.py` discovers `lessons/**/solution.py` recursively. A new standard lesson is included automatically; do not add a second manual registry. Add an extra cross-check to `examples/gpu_layout_check.py` only when the concept needs coverage beyond its own checker.
-
-Run from the repository root, substituting the new lesson's actual path:
+Run from the repository root with the actual lesson path.
 
 ```bash
-pixi run python lessons/<section>/<lesson>/solution.py
-pixi run python lessons/<section>/<lesson>/practice.py
+pixi run python lessons/<section>/<number>-<topic>/solution.py
+pixi run python lessons/<section>/<number>-<topic>/practice.py
+pixi run python tools/check_lesson_style.py --practices
 pixi run gpu-check
 ```
 
-The starter command should exit with its intended unfinished-practice message. Verify the completed practice path in a temporary copy by filling the intended expressions and running its checker; leave the repository's starter unfinished. Confirm the full GPU check includes the new solution. Use targeted Ruff checks for changed Python files, check local links and SVG/PNG pairs, and run `git diff --check`.
-
-If GPU execution is unavailable, finish the documentation, diagrams, code, and static checks that can be completed; report the unverified commands explicitly and do not label native execution as passed. For prose-only revisions, rerun relevant link/visual checks; do not claim a new GPU validation run.
-
-Before delivery, trace the chosen example across the README, image labels, solution, and expected table. Report the lesson location, learning outcome, visual additions, and actual validation results.
+Confirm the solution passes and the starter reports the unfinished TODO. The style checker tests temporary practice completions. The GPU walkthrough discovers `solution.py` recursively. Check README links, inspect regenerated figures, run targeted Ruff checks for changed Python files, and run `git diff --check`. Report which GPU checks ran and which remain unverified.

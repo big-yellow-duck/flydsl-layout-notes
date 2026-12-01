@@ -1,6 +1,6 @@
 # 14.2 · Fuse block-scaled FP8 matmul
 
-Give both A and B E4M3FN values and E8M0 block scales. A scale follows one row along K. B's scale follows one column along K. The kernel loads the two compact operands, decodes each tile into BF16 LDS, and accumulates the product in FP32 with the same gfx11 WMMA path as [fused MXFP4 W4A16](../01-mxfp4-w4a16/04-lut-decode/README.md). Both input tensors remain compact in global memory.
+Give both A and B E4M3FN values and E8M0 block scales. A scale follows one row along K. B's scale follows one column along K. The kernel loads the two compact operands, decodes each tile into BF16 LDS, and accumulates the product in FP32 with the same gfx11 WMMA path as [fused MXFP4 W4A16](../01-mxfp4-w4a16/03-fused-dequant-matmul/README.md). Both input tensors remain compact in global memory.
 
 ## Trace one pair of scales
 
@@ -59,4 +59,4 @@ A reads along K within one output row and a single 32-element MX block. B reads 
 
 </details>
 
-[Previous · Fused MXFP4 W4A16](../01-mxfp4-w4a16/04-lut-decode/README.md) · [Quantized matmul](../README.md) · [Course overview](../../../../README.md) · [Next · Read an NVFP4 weight](../03-nvfp4-w4a16/01-nvfp4-format/README.md)
+[Previous · Fused MXFP4 W4A16](../01-mxfp4-w4a16/03-fused-dequant-matmul/README.md) · [Quantized matmul](../README.md) · [Course overview](../../../../README.md) · [Next · Read an NVFP4 weight](../03-nvfp4-w4a16/01-nvfp4-format/README.md)

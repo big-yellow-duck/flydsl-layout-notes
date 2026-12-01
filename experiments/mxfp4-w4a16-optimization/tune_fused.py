@@ -68,7 +68,7 @@ def _configs(module, shape, base):
 
 
 def tune_shape(shape, *, batches, replays, graph_gemms):
-    lesson = runpy.run_path(str(LESSON / "04-lut-decode/solution.py"))
+    lesson = runpy.run_path(str(LESSON / "benchmark_fused_arithmetic.py"))
     fused = vars(fused_matmul)
     m, n, k = shape
     generator = torch.Generator().manual_seed(13)

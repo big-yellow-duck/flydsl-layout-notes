@@ -17,7 +17,7 @@ import torch.nn.functional as F
 
 ROOT = Path(__file__).resolve().parents[2]
 QUANTIZED = ROOT / "lessons/01-gpu-programming/14-quantized-matmul"
-LESSON = QUANTIZED / "01-mxfp4-w4a16/04-lut-decode/solution.py"
+LESSON = QUANTIZED / "01-mxfp4-w4a16/03-fused-dequant-matmul/solution.py"
 PROJECTIONS = {
     "mlp_gate_up": (34816, 5120),
     "mlp_down": (5120, 17408),
@@ -67,16 +67,7 @@ def inputs(weights, projection, n, k):
             torch.where(codes & 8 != 0, -magnitude, magnitude).view(-1, k // 32, 32)
             * scale.unsqueeze(-1)
         ).view(-1, k)
-    # vLLM packs along K. The FlyDSL lesson interleaves adjacent N values.
-    k_major = interleaved.T.contiguous()
-    packed_fly = (k_major[:, ::2] | (k_major[:, 1::2] << 4)).contiguous().view(-1)
-    return (
-        packed.cuda(),
-        scales.cuda(),
-        packed_fly.cuda(),
-        scales.T.contiguous().cuda(),
-        dense,
-    )
+    return packed.cuda(), scales.cuda(), dense
 
 
 def activation(m, k, seed):
@@ -430,11 +421,11 @@ def main():
         remaining = [m for m in rows if (m, n, k) not in completed]
         if not remaining:
             continue
-        packed_v, scale_v, packed_f, scale_f, dense = inputs(
+        packed, scales, dense = inputs(
             args.weights, projection, n, k
         )
         reference = reference_for(dense.float())
-        vllm, qdq, dispatch = quark_linear(manifest, projection, packed_v, scale_v)
+        vllm, qdq, dispatch = quark_linear(manifest, projection, packed, scales)
 
         for m in remaining:
             shape = m, n, k
@@ -452,7 +443,7 @@ def main():
                     lesson,
                     measure,
                     shape,
-                    (packed_f, scale_f),
+                    (packed, scales),
                     reference,
                     qdq,
                     args.search,
@@ -468,7 +459,7 @@ def main():
                 graphs = {
                     "vllm": capture(
                         partial(vllm, a),
-                        partial(packed_v.bitwise_xor_, 0x88),
+                        partial(packed.bitwise_xor_, 0x88),
                         expected,
                         gemms,
                     )
@@ -476,11 +467,11 @@ def main():
                 for name, config in configs.items():
                     linear = partial(
                         lesson["matmul_mxfp4_w4a16"],
-                        packed_weights=packed_f,
-                        scales=scale_f,
+                        packed_weights=packed,
+                        scales=scales,
                         config=config,
                     )
-                    flip = partial(packed_f.bitwise_xor_, 0x88)
+                    flip = partial(packed.bitwise_xor_, 0x88)
                     graphs[name] = capture(
                         lambda linear=linear, a=a, qdq=qdq: linear(qdq(a)),
                         flip,

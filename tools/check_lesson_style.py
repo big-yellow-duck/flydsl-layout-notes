@@ -56,10 +56,9 @@ def unfinished(source):
                         break
                     for target in assignment.targets:
                         if isinstance(target, ast.Name) and target.id in names:
-                            if (
-                                isinstance(assignment.value, ast.Constant)
-                                and assignment.value.value is None
-                            ):
+                            if isinstance(
+                                assignment.value, ast.Constant
+                            ) and assignment.value.value in (None, Ellipsis):
                                 found.append(assignment)
                             names.remove(target.id)
     return sorted(found, key=lambda node: node.lineno)
@@ -239,7 +238,7 @@ def public_api_checks():
             inputs = module["trace_inputs"]()
             args = tuple(tensor.cuda() for tensor in inputs)
             reference = module["reference"](*inputs)
-        elif operation in ("dequantize_mxfp4", "dequantize_lut"):
+        elif operation == "dequantize_mxfp4":
             # K=1, N=3. Each packed byte has one valid low nibble.
             packed = torch.tensor(
                 [[0xF1], [0xF3], [0xF9]], dtype=torch.uint8, device="cuda"
@@ -249,6 +248,23 @@ def public_api_checks():
             )
             args = (packed, scales, 1)
             reference = torch.tensor([[1.0], [1.5], [-0.25]], dtype=torch.bfloat16)
+        elif operation in ("dequantize_lut", "dequantize_scale_reuse"):
+            # A complete tile in both standalone LUT decoders.
+            k = 1024
+            packed = torch.tensor(
+                [[0x11], [0x33], [0x99]], dtype=torch.uint8, device="cuda"
+            ).repeat(1, k // 2)
+            scales = torch.tensor(
+                [[128], [127], [126]], dtype=torch.uint8, device="cuda"
+            ).repeat(1, k // 32)
+            args = (
+                (packed, scales, k)
+                if operation == "dequantize_lut"
+                else (packed, scales)
+            )
+            reference = torch.tensor(
+                [[1.0], [1.5], [-0.25]], dtype=torch.bfloat16
+            ).repeat(1, k)
         elif operation == "matmul_mxfp4_w4a16":
             shape = (32, 1024, 8192)
             m, n, k = shape

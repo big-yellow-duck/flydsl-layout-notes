@@ -1,4 +1,4 @@
-"""Draw the MXFP4 block scales, scalar decode, fused suffix, and register lookup."""
+"""Draw MXFP4 block scales, decode paths, and lane ownership."""
 
 from draw_lesson_visuals import BLUE, GOLD, TEAL, Diagram
 from draw_wave_tiles import describe, down_arrow
@@ -7,37 +7,18 @@ BASE = "01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16"
 
 
 def block_scales():
-    d = Diagram(380, "One scale per column in each K block")
-    describe(
-        d,
-        "B has 33 rows and 3 columns. Each group of up to 32 K rows has "
-        "one scale per column. In column 1, scale bytes 127 and 126 "
-        "decode to multipliers 1 and 0.5.",
-    )
-    d.text(
-        32,
-        70,
-        "B has shape (33, 3). The cells show E8M0 bytes and their multipliers.",
-        21,
-    )
-    for column in range(3):
-        d.text(334 + column * 194, 124, f"Column {column}", 21)
-    for block, (label, values) in enumerate(
-        (
-            ("K rows 0–31", ("128 to 2", "127 to 1", "126 to 0.5")),
-            ("K row 32", ("129 to 4", "126 to 0.5", "125 to 0.25")),
-        )
-    ):
-        y = 180 + block * 64
-        d.text(32, y + 7, label, 22)
-        for column, value in enumerate(values):
-            d.cell(310 + column * 194, y, value, GOLD if column == 1 else BLUE, 178)
-    d.text(
-        32,
-        319,
-        "In column 1, code 0x1 (0.5) gives 0.5 in block 0 and 0.25 in block 1.",
-        21,
-    )
+    d = Diagram(400, "One scale per 32 weights along a channel")
+    describe(d, "W has 3 channels and 64 K positions. Its scale matrix has shape (3, 2).")
+    d.text(32, 70, "W has shape (3, 64). Each cell shows an E8M0 byte and its multiplier.", 21)
+    d.text(310, 120, "K positions 0–31", 21)
+    d.text(585, 120, "K positions 32–63", 21)
+    rows = (("128 to 2", "129 to 4"), ("127 to 1", "126 to 0.5"), ("126 to 0.5", "125 to 0.25"))
+    for channel, scales in enumerate(rows):
+        y = 157 + 57 * channel
+        d.text(32, y + 7, f"Channel {channel}", 22)
+        for group, scale in enumerate(scales):
+            d.cell(300 + group * 275, y, scale, GOLD if channel == 1 else BLUE, 220)
+    d.text(32, 339, "In channel 1, code 0x1 gives 0.5 in group 0 and 0.25 in group 1.", 21)
     d.save(f"{BASE}/01-mxfp4-format/block-scales")
 
 
@@ -76,7 +57,7 @@ def unfused_decode():
         "Read W (2, 33) and activations A (2, 33) to produce C (2, 2).",
         BLUE,
     )
-    d.save(f"{BASE}/02-scalar-dequant/scalar-decode")
+    d.save(f"{BASE}/02-dequant-matmul/dequant-then-matmul")
 
 
 def draw():
@@ -158,7 +139,7 @@ def register_lookup():
         "Interleave even and odd results, then apply each original sign and scale.",
         21,
     )
-    d.save(f"{BASE}/04-lut-decode/register-lookup")
+    d.save(f"{BASE}/03-fused-dequant-matmul/register-lookup")
 
 
 def lut_word_ownership():
@@ -196,9 +177,51 @@ def lut_word_ownership():
     d.save(f"{BASE}/01-mxfp4-format/03-register-lut/word-ownership")
 
 
+def lut_scale_reuse():
+    d = Diagram(480, "One lane owns all four words in a scale group")
+    describe(
+        d,
+        "Inside a selected tile, scale slot 1 covers K slots 32 through 63. "
+        "The register LUT assigns the four words to lanes 4 through 7. "
+        "The scale-reuse decoder assigns all four to lane 1, which loads the "
+        "scale once. The words start at packed byte offsets 16, 20, 24, and 28.",
+    )
+    d.text(32, 70, "Follow scale slot 1 within one selected tile.", 22)
+    d.text(32, 127, "Register LUT", 20)
+    for word in range(4):
+        d.cell(234 + word * 174, 118, f"Lane {word + 4}", BLUE, 174)
+    d.text(32, 182, "Scale reuse", 20)
+    d.box(234, 173, 693, 43, GOLD)
+    d.text(244, 182, "Lane 1 loads scale slot 1 once", 20)
+
+    rows = (
+        ("Word in group", [str(word) for word in range(4)], GOLD),
+        (
+            "Packed byte offsets",
+            [f"{16 + 4 * word}–{19 + 4 * word}" for word in range(4)],
+            BLUE,
+        ),
+        (
+            "Decoded K slots",
+            [f"{32 + 8 * word}–{39 + 8 * word}" for word in range(4)],
+            TEAL,
+        ),
+    )
+    for row, (label, values, color) in enumerate(rows):
+        y = 250 + row * 52
+        d.text(32, y + 9, label, 20)
+        for word, value in enumerate(values):
+            d.cell(234 + word * 174, y, value, color, 174)
+    d.text(
+        32, 427, "Every word runs the eight-weight lookup with the same exponent.", 21
+    )
+    d.save(f"{BASE}/01-mxfp4-format/05-scale-reuse/scale-group-ownership")
+
+
 if __name__ == "__main__":
     block_scales()
     unfused_decode()
     draw()
     register_lookup()
     lut_word_ownership()
+    lut_scale_reuse()

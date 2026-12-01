@@ -1,6 +1,6 @@
 # Lesson authoring patterns
 
-Use these patterns while drafting a new lesson. They describe the repository's teaching contract; adapt the headings and amount of explanation to the concept. Repository paths in this reference are relative to the repository root.
+Use this reference for worked examples, native GPU exercises, and figures. Repository paths in this reference are relative to the repository root.
 
 ## Plan the walkthrough before drafting
 
@@ -19,21 +19,13 @@ Choose a learning question that has an observable answer, such as “How does a 
 
 Use these facts consistently in the diagram, prose, kernel, and host checker. The small trace explains the operation; the complete check establishes that the other positions work too.
 
-## README sequence
-
-Use `# <number> · <learning action or concept>` for the title. The outline below is a writing guide, not a set of headings to copy verbatim.
-
-1. **Introduce the concept and outcome.** Explain what the operation does and why it is needed using terms already taught. Name prerequisites when they matter.
-2. **Establish the example and show it.** State the domain, layouts, input values, and launch dimensions as applicable. Embed the first diagram early enough to orient the reader.
-3. **Walk through the operation.** Use short sections and focused code fragments in execution or mapping order. Explain each intermediate before using it. Follow one coordinate or thread through to the result.
-4. **Explain the important distinction.** For example, show why the number of values owned by a thread does not require those positions to be neighbors, or why slicing retains the original row stride.
-5. **Define the practice.** Name the expressions to implement and what the supplied scaffold already does. Explain the output shape, expected checkpoint, and complete checker coverage.
-6. **Ask a revision question.** Include an answer in `<details><summary>Answer</summary>`, with blank lines around its Markdown content. A small variation is useful when it reinforces the same concept.
-7. **Provide run commands and continuation.** Give commands from the repository root for both programs, explain unfinished versus passing output, and link the worked solution and adjacent lessons. Put the question near the end of the teaching content; run instructions and navigation can follow it.
+## Narrate the walkthrough
 
 Use natural teaching prose: “Follow thread 2. Its local coordinate is `(1,2)`, so the relative offset is 10. The selected view already carries base offset 20, giving original offset 30.” Avoid reply-style openings such as “Yes, exactly,” and references such as “as discussed earlier” when they rely on a private conversation. Public links to preceding lessons provide the necessary context.
 
 A diagram caption should explain how to read it: “Read the gold window first. The cells show original storage offsets; selecting the window preserves the row stride of 8.” Repeating the image title adds little guidance.
+
+Explain one common point of confusion through the trace. For example, show how slicing retains the original row stride by calculating the first offset in the second row. Label conceptual pseudocode, API fragments, and complete runnable examples. Use a small variation for the revision question and put the answer in `<details><summary>Answer</summary>`, with blank lines around its Markdown content.
 
 ## Explain where the gains come from
 
@@ -43,33 +35,27 @@ Put a compact result in the teaching README and link the full report. Give exact
 
 ## Program contract
 
-Adapt a nearby working lesson rather than inventing a new FlyDSL harness. The common structure is:
+Use `flydsl.compiler as flyc`, `flydsl.expr as fx`, and PyTorch host allocation. ROCm PyTorch uses `device="cuda"` here. Check unfamiliar APIs against the installed FlyDSL source.
 
-| Program part | Responsibility |
-| --- | --- |
-| Module docstring | Identify the lesson and its root-relative run command |
-| Private module-level `@flyc.kernel _<operation>(...)` | Describe indexing, ownership, and native GPU operations; include numbered conceptual comments and explicit constexpr tuning parameters |
-| Private `@flyc.jit _launch_<operation>(...)` | Launch with grid and block dimensions matching the example |
-| Public Python `<operation>(..., out=None, ...)` | Validate arguments, infer dimensions, allocate optional output and necessary scratch, launch the bridge, and return output |
-| Host `solve()` | Prepare fixtures, call the public operation, synchronize, check every result, and return a readable checkpoint |
-| CLI entry point | Print `Exercise passed:` or turn an unfinished expression into `Practice not finished:` |
+Use the same integer division in code and walkthrough snippets. Use `math.ceil(a / b)` for host-side round-up, `fx.ceildiv` for round-up in kernels and launch bridges, and `//` for floor division in both. Read `.value` from a static `fx.ceildiv` result when Python needs an integer for a shape or range.
 
-Use `flydsl.compiler as flyc`, `flydsl.expr as fx`, and PyTorch host allocation as in the neighboring lessons. ROCm PyTorch uses `device="cuda"` here. Preserve the launch and type conventions that the example needs; optional stream parameters are not required for every lesson.
+Pass tunable values as explicit `fx.Constexpr` arguments. Use `matmul_bf16` for BF16 matrix products and descriptive operation names for other lessons. Raise specific errors for unsupported calls and use native FlyDSL for the operation. Allocate Split-K partials and counters only for `split_k > 1`, with separate scratch per config, shape, device, stream, and graph capture. Keep benchmarks separate from correctness checks.
 
-Use `matmul_bf16` for matrix-product entry points and descriptive operation names for layout/copy/vector lessons. Kernels stay outside factories. Public launchers raise useful errors instead of falling back to Torch; `solve()` remains the checker rather than a second launch API. Split-K partials/counters are created only when `split_k > 1`, with separate cached storage per stream and graph capture. The structural and GPU entry-point checks live in `tools/check_lesson_style.py`.
+Keep practice and solution independent. Supply incidental mechanics such as the structured GPU branch when the learning objective is the condition it tests. Use focused lint suppression only for unused variables introduced by the unfinished scaffold.
 
-A practice expression follows this pattern inside the kernel:
+## Explain memory views and ownership
 
-```python
-# TODO 1: Fill in element_offset; see README.md.
-element_offset = None
-if element_offset is None:
-    raise NotImplementedError("Fill in element_offset.")
-```
+- Name intermediate views and reuse input views whose layouts already fit. Keep `slice → flat_divide → slice` explicit when it shows how a block tile becomes a wave group's view. Use the same steps for data and coordinate views so readers can compare the selected axes.
+- Explain each map's direction. Some exercises invert a compact coordinate-to-thread layout with `idx2crd`. A thread/value layout maps `(thread_id, value_id)` to tile positions. Show the tile shape and thread/value domain explicitly.
+- Show the selected view's base and relative offsets separately. A memory view carries its base after slicing. A coordinate-only view yields indices, and padding its domain leaves the input allocation size unchanged. Fragment allocation leaves its values uninitialized until a load, fill, or store writes them.
+- For grouped traversal, assign disjoint block-ID ranges to full groups and the tail. Subtract the first tail ID before decoding with the tail's actual row count. Five tile rows, two columns, two K splits, and a group width of three give full IDs 0–11 and tail IDs 12–19. Also check a later full group and a tail after multiple full groups.
+- For Split-K loads, clear both staging destinations, then guard both loads with one stage-exists check in `load_stage`. Keep row and vector-width bounds in the copy helper so output stores can reuse it. Empty stages publish zeros and partial stages mask individual accesses. Use a GPU runtime branch for runtime predicates.
 
-The corresponding solution assigns the native expression directly, with a comment explaining its role. Supply the surrounding data setup, output stores, launch, and independent host assertions in both files. Leave incidental mechanics supplied when they are not the learning objective, such as the structured GPU branch in the bounds lesson.
+### Copy atoms and lane ownership
 
-Only use a focused lint suppression when the unfinished scaffold creates an unavoidable unused variable. Do not turn off unrelated checks or leave placeholder scaffolding in the solution.
+For a tiled buffer load, wrap the matching global view with `fx.rocdl.make_buffer_tensor`. Create the transfer atom with `fx.make_copy_atom` and describe lane ownership with `fx.make_tiled_copy`. Select the lane with `get_slice`, partition the tile with `partition_S`, and use `fx.copy` to load its register fragment. For a tiled store, use `partition_D` on the destination.
+
+In fused MXFP4 staging, a `BufferCopy32b` atom over `fx.Uint8` loads four adjacent packed bytes for eight K weights in one channel. A `BufferCopy8b` atom loads the E8M0 scale shared by 32 weights. This replaces the old sequence of extracting a resource with `fx.rocdl.get_buffer_rsrc`, computing a byte offset, and calling `fx.rocdl.raw_ptr_buffer_load`. Keep edge handling on the tiled copy. Apply the same rule to stores and avoid `fx.rocdl.raw_ptr_buffer_store`.
 
 ## Checks by lesson type
 

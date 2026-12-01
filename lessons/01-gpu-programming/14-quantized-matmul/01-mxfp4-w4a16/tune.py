@@ -18,10 +18,10 @@ import torch
 from flydsl.compiler.diagnostics import DSLCompileError
 from flydsl.compiler.external_llvm import ExternalLLVMError
 
-_LUT_SOLUTION = Path(__file__).with_name("04-lut-decode") / "solution.py"
+_LUT_SOLUTION = Path(__file__).with_name("03-fused-dequant-matmul") / "solution.py"
 lesson = SimpleNamespace(**runpy.run_path(str(_LUT_SOLUTION)))
 arithmetic_lesson = SimpleNamespace(
-    **runpy.run_path(str(Path(__file__).with_name("03-fused-staging") / "solution.py"))
+    **runpy.run_path(str(Path(__file__).with_name("benchmark_fused_arithmetic.py")))
 )
 
 _BENCHMARK = runpy.run_path(str(Path(__file__).resolve().parents[1] / "benchmark.py"))
@@ -33,6 +33,11 @@ TORCH_EMULATION = "TorchInductor MXFP4 decode to BF16, followed by torch.matmul"
 torch_decode = torch.compile(
     lesson.torch_dequantize_mxfp4, fullgraph=True, dynamic=False
 )
+
+
+@lru_cache(maxsize=1)
+def _flat_decode_controls():
+    return runpy.run_path(str(Path(__file__).with_name("benchmark_flat_decode.py")))
 
 
 @lru_cache(maxsize=1)
@@ -52,12 +57,19 @@ def inputs(shape, seed):
     a = torch.randn((m, k), generator=generator).bfloat16()
     b = torch.randn((k, n), generator=generator).bfloat16()
     b_packed, b_scales, dense = lesson.quantize_mxfp4(b)
+    # The arithmetic and separate-decode controls consume flat K-major nibbles.
+    codes = torch.stack((b_packed & 15, b_packed >> 4), dim=-1).reshape(n, k)
+    pairs = codes.T.contiguous().view(-1, 2)
+    flat_packed = pairs[:, 0] | (pairs[:, 1] << 4)
+    flat_scales = b_scales.T.contiguous()
     expected = (a.float() @ dense.float()).bfloat16()
     storage = torch.full((m * n + 16,), -99, dtype=torch.bfloat16, device="cuda")
     return (
         a.cuda(),
         b_packed.cuda(),
         b_scales.cuda(),
+        flat_packed.cuda(),
+        flat_scales.cuda(),
         dense.cuda(),
         storage,
         expected.cuda(),
@@ -91,18 +103,20 @@ def verify(
     use_lut=True,
 ):
     m, n, k = shape
-    a, b_packed, b_scales, dense, storage, expected = data
+    a, b_packed, b_scales, flat_packed, flat_scales, dense, storage, expected = data
     output = storage[:-16].view(m, n)
 
     def flip_weights():
         # Both E2M1 nibbles have a sign bit. Replay must decode the new bytes.
         b_packed.bitwise_xor_(0x88)
+        flat_packed.bitwise_xor_(0x88)
         dense.neg_()
 
     def native(config):
         module = lesson if use_lut else arithmetic_lesson
+        weights = (b_packed, b_scales) if use_lut else (flat_packed, flat_scales)
         return lambda: module.matmul_mxfp4_w4a16(
-            a, b_packed, b_scales, out=output, config=config
+            a, *weights, out=output, config=config
         )
 
     callbacks = {name: native(config) for name, config in configs.items()}
@@ -116,27 +130,31 @@ def verify(
     if legacy is not None and shape in lesson.ALIGNED_SHAPES:
         legacy_config = legacy["CONFIGS_BY_SHAPE"][shape]
         callbacks["legacy_fused"] = lambda: legacy["matmul_mxfp4_w4a16"](
-            a, b_packed, b_scales, out=output, config=legacy_config
+            a, flat_packed, flat_scales, out=output, config=legacy_config
         )
 
     if include_scalar and shape in lesson.ALIGNED_SHAPES:
         decoded = torch.empty_like(dense)
+        decoders = _flat_decode_controls()
 
-        def separate(register_unpack):
+        def separate(decode):
             stream = torch.cuda.current_stream(a.device)
-            lesson._launch_matmul_mxfp4_w4a16(
-                b_packed.view(torch.int32),
-                b_scales.view(torch.int64),
+            decode(
+                flat_packed.view(torch.int32),
+                flat_scales.view(torch.int64),
                 decoded,
                 k,
                 n,
-                register_unpack,
                 stream=lesson.fx.Stream(stream),
             )
             _dense_baseline()["matmul_bf16"](a, decoded, out=output, stream=stream)
 
-        callbacks["register_unpack_plus_matmul"] = lambda: separate(True)
-        callbacks["scalar_unpack_plus_matmul"] = lambda: separate(False)
+        callbacks["register_unpack_plus_matmul"] = lambda: separate(
+            decoders["_launch_dequantize_register_control"]
+        )
+        callbacks["scalar_unpack_plus_matmul"] = lambda: separate(
+            decoders["_launch_dequantize_scalar_control"]
+        )
 
     graphs = {
         name: capture(
@@ -358,9 +376,7 @@ def tune_shape(
 
 def tune_lessons(shape, *, tuning_batches=3, tuning_replays=5):
     """Search each teaching path, then time the winners in the same replay batches."""
-    flat_decoder = runpy.run_path(
-        str(Path(__file__).with_name("benchmark_flat_decode.py"))
-    )
+    flat_decoder = _flat_decode_controls()
     dequantize = flat_decoder["dequantize_mxfp4"]
     dense_lesson = _dense_baseline()
     matmul = dense_lesson["matmul_bf16"]
@@ -384,27 +400,25 @@ def tune_lessons(shape, *, tuning_batches=3, tuning_replays=5):
         return fields
 
     def timer(data):
-        a, b_packed, b_scales, dense, storage, expected = data
+        a, b_packed, b_scales, flat_packed, flat_scales, dense, storage, expected = data
         c = storage[:-16].view(m, n)
         decoded = torch.empty_like(dense)
 
-        def flip():
-            b_packed.bitwise_xor_(0x88)
-
         def graph(candidate, gemms):
             path, cfg = candidate
+            packed, scales = (b_packed, b_scales) if path == "lut" else (flat_packed, flat_scales)
             if path == "separate":
                 cfg = dense_lesson["Config"](**config_fields(path, cfg))
 
             def launch():
                 if path == "separate":
-                    dequantize(b_packed, b_scales, k, out=decoded)
+                    dequantize(packed, scales, k, out=decoded)
                     matmul(a, decoded, out=c, config=cfg)
                 else:
                     module = lesson if path == "lut" else arithmetic_lesson
-                    module.matmul_mxfp4_w4a16(a, b_packed, b_scales, out=c, config=cfg)
+                    module.matmul_mxfp4_w4a16(a, packed, scales, out=c, config=cfg)
 
-            return capture(launch, flip, c, storage[-16:], expected, gemms)
+            return capture(launch, lambda: packed.bitwise_xor_(0x88), c, storage[-16:], expected, gemms)
 
         return graph
 
@@ -569,7 +583,7 @@ def main():
         "torch_emulation": TORCH_EMULATION,
         "native_kernel_sha256": hashlib.sha256(
             inspect.getsource(
-                lesson._matmul_mxfp4_w4a16_fused_impl._original_func
+                lesson._matmul_mxfp4_w4a16._original_func
             ).encode()
         ).hexdigest(),
         "legacy_source_sha256": hashlib.sha256(
