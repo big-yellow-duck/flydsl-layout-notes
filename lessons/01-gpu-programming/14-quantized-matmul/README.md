@@ -4,7 +4,7 @@ Start with the MXFP4 format and decode the weights into BF16 for the [stage 15 m
 
 | Lesson | What to trace |
 | --- | --- |
-| [01 · MXFP4 W4A16](01-mxfp4-w4a16/README.md) | Read the four-bit format, use the register LUT for a separate BF16 linear call, then fuse the lookup into checkpoint-native B staging. Then [pair two K words in one buffer copy](01-mxfp4-w4a16/05-paired-k-b-staging/README.md). |
+| [01 · MXFP4 W4A16](01-mxfp4-w4a16/README.md) | Read the four-bit format, use the register LUT for a separate BF16 linear call, then fuse the lookup into checkpoint-native B staging. |
 | [02 · MXFP8 block-scale matmul](02-mxfp8-blockscale/README.md) | E4M3FN values on both operands. Follow the two E8M0 scale addresses for the same K coordinate. |
 | [03 · NVFP4 W4A16](03-nvfp4-w4a16/README.md) | Decode 16-weight E4M3 blocks with a tensor-wide FP32 multiplier, then stage the weights with arithmetic, register lookup, and decoded-scale reuse. |
 

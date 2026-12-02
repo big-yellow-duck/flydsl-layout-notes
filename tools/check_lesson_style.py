@@ -265,9 +265,7 @@ def public_api_checks():
             reference = torch.tensor(
                 [[1.0], [1.5], [-0.25]], dtype=torch.bfloat16
             ).repeat(1, k)
-        elif operation in (
-            "matmul_mxfp4_w4a16", "matmul_mxfp4_paired_k"
-        ):
+        elif operation == "matmul_mxfp4_w4a16":
             shape = (32, 1024, 8192)
             m, n, k = shape
             kwargs["config"] = module["default_config"](shape)
@@ -275,10 +273,7 @@ def public_api_checks():
             b_cpu = ((torch.arange(k * n).reshape(k, n) % 7) - 3).bfloat16()
             packed_cpu, scales_cpu, dense_cpu = module["quantize_mxfp4"](b_cpu)
             packed, scales = packed_cpu.cuda(), scales_cpu.cuda()
-            if operation == "matmul_mxfp4_paired_k":
-                args = (a_cpu.cuda(), module["prepare_paired_k_weights"](packed, scales))
-            else:
-                args = (a_cpu.cuda(), packed, scales)
+            args = (a_cpu.cuda(), packed, scales)
             reference = (a_cpu.float() @ dense_cpu.float()).bfloat16()
         elif operation in ("dequantize_nvfp4", "matmul_nvfp4_w4a16"):
             a, b_packed, b_scales, b_tensor_scale = module["_trace_inputs"]()

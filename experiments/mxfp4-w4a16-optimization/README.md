@@ -2,6 +2,8 @@
 
 Experiment archive for profiler-guided changes to lesson 14. The fused B-staging kernel was promoted into the lesson after it passed the correctness checks and repeated shape comparisons. The lesson contains the runnable public implementation and its retuned defaults; this directory preserves the copied research harness, profiler traces, and original experiment measurements.
 
+The [paired-K staging archive](paired-k-b-staging/README.md) preserves former lesson 05, its exercise, and its prepared-weight implementation. With both kernels independently tuned and the repack included, checkpoint-native lesson 03 won all nine tested shapes. [Checkpoint-to-output timings](README.md#independently-tuned-checkpoint-native-and-cooperative-fused-kernels) · [Prepared-weight timings](results/paired-k-b-staging-gfx1151.json)
+
 `profile_pipeline.py` uses `rocprofv3` ROCTx-selected regions to separate the MXFP4 unpack kernel from the lesson-12 BF16 WMMA kernel. Counter passes are diagnostic and instrumented; use CUDA-graph timing for throughput comparisons.
 
 ## AMD Quark Qwen3.8-27B MXFP4 against vLLM on gfx1151
@@ -138,6 +140,32 @@ Lesson 03 won six of nine shapes. The fused paired-K variant won down M=64, 128 
 ```bash
 pixi run python experiments/mxfp4-w4a16-optimization/benchmark_fused_repack.py \
   --sweep 03_native --weights /tmp/qwen38-quark-weights --output /tmp/mxfp4-03-vs-05.json
+```
+
+### Independently tuned checkpoint-native and cooperative fused kernels
+
+Both kernels start with the same GPU-resident Quark weights, E8M0 scales and BF16 activations and end at BF16 output on the Radeon 8060S. Lesson 03 uses its checkpoint-native decode. The fused lesson 05 experiment uses the cooperative 64-channel register repack with its midpoint boundary enabled. Kernel source hashes match the previous nine-shape comparison.
+
+Each kernel ran the strategy pass and cache-refinement pass from AITER PR 8835 at `fefed2a`, restricted by its own validator. Each history selected its own cache finalists. Every candidate that compiled was checked against independently decoded weights, a replay with flipped signs in the original checkpoint, and an output sentinel. The eight fastest screen results and the previously used schedule competed over three selection seeds. Seven fresh activation seeds compared the selected winners in seven shuffled rounds of six single-GEMM replays. GPU timing excludes compilation, graph capture and host transfers. CPU compilation finished before GPU timing for each phase.
+
+| Projection | M | Lesson 03 (ms) | Fused lesson 05 (ms) | Paired change for 05 | Seeds won by 05 |
+|---|---:|---:|---:|---:|---:|
+| Down | 1 | 0.428 | 0.579 | +35.9% | 0/7 |
+| Down | 8 | 0.458 | 0.594 | +29.3% | 0/7 |
+| Down | 16 | 0.453 | 0.609 | +34.6% | 0/7 |
+| Down | 32 | 0.499 | 0.653 | +30.3% | 0/7 |
+| Down | 64 | 0.547 | 0.718 | +30.6% | 0/7 |
+| Down | 128 | 0.895 | 0.992 | +12.3% | 0/7 |
+| Down | 512 | 3.396 | 4.307 | +27.9% | 0/7 |
+| Gate/up | 16 | 1.030 | 1.431 | +38.6% | 0/7 |
+| Gate/up | 64 | 1.121 | 1.523 | +36.0% | 0/7 |
+
+Lesson 03 won all nine shapes and all 63 held-out seed comparisons. Tuning both kernels reversed the previous down M=64, 128 and 512 results. All 9,150 screened kernel, shape and config combinations passed correctness checks. All 18 selected schedules came from the PR search. Negative paired changes indicate lower latency for lesson 05. The PR limits both the strategy grid and the number of cache finalists, so these are the best schedules found in this run. [Winning configs and held-out samples](results/tuned-checkpoint-03-vs-05-gfx1151.json) · [Every screened config](results/tuned-checkpoint-03-vs-05-gfx1151.trials.tar.gz) · [Tuning harness](tune_checkpoint_kernels.py)
+
+```bash
+pixi run python experiments/mxfp4-w4a16-optimization/tune_checkpoint_kernels.py \
+  --aiter /path/to/aiter --weights /path/to/weights --work /var/tmp/mx-checkpoint-pruned \
+  --output /tmp/tuned-checkpoint-03-vs-05.json
 ```
 
 ## Tune the paired-K WMMA scheduling boundary

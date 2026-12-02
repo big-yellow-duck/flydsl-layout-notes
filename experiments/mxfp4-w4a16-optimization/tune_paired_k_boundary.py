@@ -20,6 +20,7 @@ from benchmark_qwen38_vllm import (
     inputs,
     reference_for,
 )
+from pruned_paired_build import LESSON_PATHS
 
 
 def geometries(config, default, shape, width, aiter):
@@ -84,7 +85,7 @@ def ratios(sample, name, baseline):
 
 def run(args):
     torch.set_num_threads(4)
-    path = QUANTIZED / "01-mxfp4-w4a16/05-paired-k-b-staging/solution.py"
+    path = LESSON_PATHS[5]
     lesson = runpy.run_path(str(path))
     bench = runpy.run_path(str(QUANTIZED / "benchmark.py"))
     m, width = args.m, args.pack_channels

@@ -19,6 +19,7 @@ from benchmark_qwen38_vllm import (
     inputs,
     reference_for,
 )
+from pruned_paired_build import LESSON_PATHS
 
 
 def measure_seed(bench, variants, expected_for, m, n, k, seed):
@@ -62,10 +63,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     torch.set_num_threads(4)
-    files = [
-        Path(__file__).with_name("channel_packed_baseline.py"),
-        QUANTIZED / "01-mxfp4-w4a16/05-paired-k-b-staging/solution.py",
-    ]
+    files = [LESSON_PATHS[4], LESSON_PATHS[5]]
     baseline, paired = (runpy.run_path(str(path)) for path in files)
     bench = runpy.run_path(str(QUANTIZED / "benchmark.py"))
     n, k = PROJECTIONS["mlp_down"]

@@ -1,6 +1,8 @@
-# 14.1.5 · Paired-K B staging
+# Archived experiment · Paired-K B staging
 
-This layout illustration groups eight adjacent channels at each K position and places two of those words together during preparation. One eight-byte buffer copy then brings sixteen weights into a lane. Each word uses the same register LUT and shares eight scale bytes with the other word. [Checkpoint-native fused matmul](../03-fused-dequant-matmul/README.md) · [Register LUT](../01-mxfp4-format/03-register-lut/README.md)
+Former MXFP4 lesson 05. On the Radeon 8060S, building paired words inside the kernel increased checkpoint-to-output latency by 12.3–38.6% across the nine independently tuned shapes. The exercise below uses prepared words to illustrate the layout. [Tuned comparison](../README.md#independently-tuned-checkpoint-native-and-cooperative-fused-kernels)
+
+This layout illustration groups eight adjacent channels at each K position and places two of those words together during preparation. One eight-byte buffer copy then brings sixteen weights into a lane. Each word uses the same register LUT and shares eight scale bytes with the other word. [Checkpoint-native fused matmul](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/03-fused-dequant-matmul/README.md) · [Register LUT](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/03-register-lut/README.md)
 
 ## Prepare two K words for one lane
 
@@ -28,7 +30,7 @@ Take **(M, N, K) = (32, 128, 64)** with default packing. A is BF16 with shape (3
 2. **Copy the pair.** The lane view begins at byte 24. Its copy plan partitions a (1, 8) source, then `BufferCopy64b` loads the record into registers. A second copy with the same atom reads scale bytes 24…31 in scale row 0. Both owned pairs reuse that scale register. At K=32 the lane fetches the next scale row.
 3. **Decode and publish.** Reinterpret the eight packed bytes as two uint32 words. Each word goes through two `perm_b32` lookups for the even and odd nibbles. The decoder restores the sign and applies each channel’s scale. A 128-bit copy writes the eight resulting BF16 elements to their K row in LDS.
 
-![Lane 3 reads bytes 24 through 31. The highlighted bytes contain channel 27 at K=0 and K=4.](../../../../../assets/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/05-paired-k-b-staging/paired-words.svg)
+![Lane 3 reads bytes 24 through 31. The highlighted bytes contain channel 27 at K=0 and K=4.](paired-words.svg)
 
 ```python
 pair_source = b_thread_load.partition_S(pair_view)
@@ -50,11 +52,11 @@ if fx.const_expr(MIDPOINT_BOUNDARY and at_midpoint):
     fx.rocdl.sched_barrier(0)
 ```
 
-The scheduler can issue the next stage’s weight load early enough to overlap the current WMMA work. The existing LDS barriers still order reads and writes between participating lanes. In the M=32 profiler experiment, adding the compiler boundary moved the first B load from after six WMMA instructions to before the first. Both steady-state loop bodies had four hardware barriers. At M=128, reducing K unroll from four to one with 64-channel packing shortened the compiled loop and reduced VGPR use from 256 to 248. At M=512, 128-channel packing worked best with split-K one, which also eliminated workspace reduction. These observations come from the profiled variants. [Profiler runs, controls, and ISA](../../../../../experiments/mxfp4-w4a16-optimization/results/paired-k-scheduling-gfx1151.md)
+The scheduler can issue the next stage’s weight load early enough to overlap the current WMMA work. The existing LDS barriers still order reads and writes between participating lanes. In the M=32 profiler experiment, adding the compiler boundary moved the first B load from after six WMMA instructions to before the first. Both steady-state loop bodies had four hardware barriers. At M=128, reducing K unroll from four to one with 64-channel packing shortened the compiled loop and reduced VGPR use from 256 to 248. At M=512, 128-channel packing worked best with split-K one, which also eliminated workspace reduction. These observations come from the profiled variants. [Profiler runs, controls, and ISA](../results/paired-k-scheduling-gfx1151.md)
 
 ## Checkpoint-to-output timings
 
-The exercise prepares paired words to illustrate lane ownership. The cooperative fused experiment builds the same words in registers while reading checkpoint weights inside matmul. On the Radeon 8060S, lesson 03 took 1.424 ms at down M=32 and the fused paired-K variant took 3.562 ms. At down M=128 the times were 5.701 ms and 1.194 ms respectively. Both paths start with the same Quark weights, scales and activations. [All nine shapes and timing method](../../../../../experiments/mxfp4-w4a16-optimization/README.md#checkpoint-native-lesson-03-versus-fused-paired-k-lesson-05)
+The exercise prepares paired words to illustrate lane ownership. The cooperative fused experiment builds the same words in registers while reading checkpoint weights inside matmul. On the Radeon 8060S, the AITER pruned tuner independently selected schedules for both checkpoint-input kernels. Lesson 03 and the cooperative fused variant took 0.499 and 0.653 ms at down M=32, and 0.895 and 0.992 ms at down M=128. Both start with the same Quark weights, scales and activations. [All nine shapes, winning configs and timing method](../README.md#independently-tuned-checkpoint-native-and-cooperative-fused-kernels)
 
 ## Practice
 
@@ -66,17 +68,18 @@ The exercise prepares paired words to illustrate lane ownership. The cooperative
 The starter supplies the copy atoms, LUT, WMMA, split-K reduction, and output checker. The solution checks all output elements against a dense reference decoded from the original checkpoint bytes. Edge checks cover both packings, padded N, partial M tiles, empty split-K stages, and output sentinels. [Practice](practice.py) · [Solution](solution.py)
 
 ```bash
-lesson=lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/05-paired-k-b-staging
-pixi run python "$lesson/practice.py"
-pixi run python "$lesson/solution.py" --edge-checks
-pixi run python "$lesson/solution.py" --pack-channels 128 --shape 33 129 96
+experiment=experiments/mxfp4-w4a16-optimization/paired-k-b-staging
+pixi run python "$experiment/practice.py"
+pixi run python "$experiment/solution.py" --edge-checks
+pixi run python "$experiment/solution.py" --pack-channels 128 --shape 33 129 96
 ```
 
-To repeat the checkpoint-to-output comparison, use the layer-zero Quark weight dumps. [Checkpoint fetcher](../../../../../experiments/mxfp4-w4a16-optimization/fetch_qwen38_quark_linears.py) · [Upstream kernel sources](../../../../../SOURCES.md#channel-packed-mxfp4-b-staging)
+To repeat the tuning and held-out checkpoint-to-output comparison, use the layer-zero Quark weight dumps and AITER PR 8835 at commit `fefed2a`. [Checkpoint fetcher](../fetch_qwen38_quark_linears.py) · [Upstream kernel sources](../../../SOURCES.md#channel-packed-mxfp4-b-staging)
 
 ```bash
-pixi run python experiments/mxfp4-w4a16-optimization/benchmark_fused_repack.py \
-    --sweep 03_native --weights /path/to/quark-dumps --output /tmp/paired-k.json
+pixi run python experiments/mxfp4-w4a16-optimization/tune_checkpoint_kernels.py \
+    --aiter /path/to/aiter --weights /path/to/quark-dumps \
+    --work /var/tmp/mx-checkpoint-pruned --output /tmp/tuned-03-vs-05.json
 ```
 
 Which K rows does wave 2, lane 3 read in its first record of the worked example?
@@ -87,4 +90,4 @@ Wave 2 selects channel tile 0 and pair 1. Its lane 3 still owns channels 24…31
 
 </details>
 
-[Previous · Fused dequant matmul](../03-fused-dequant-matmul/README.md) · [MXFP4 W4A16](../README.md) · [Next · MXFP8 block-scale matmul](../../02-mxfp8-blockscale/README.md)
+[MXFP4 optimization experiments](../README.md)

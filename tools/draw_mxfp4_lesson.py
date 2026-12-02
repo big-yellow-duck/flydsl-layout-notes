@@ -1,5 +1,7 @@
 """Draw MXFP4 block scales, decode paths, and lane ownership."""
 
+from pathlib import Path
+
 from draw_lesson_visuals import BLUE, GOLD, TEAL, Diagram
 from draw_wave_tiles import describe, down_arrow
 
@@ -235,7 +237,8 @@ def paired_k_staging():
         d.cell(x, 222, value, GOLD if byte in (1, 5) else color, 76)
     d.text(32, 290, "Channel 27 reads codes 4 and 3. Scale byte 128 doubles both values.", 21)
     d.text(32, 329, "BF16 values 4 and 3 reach LDS rows 0 and 4. Their dot product with (1, 1) is 7.", 20)
-    d.save(f"{BASE}/05-paired-k-b-staging/paired-words")
+    archive = Path(__file__).resolve().parents[1] / "experiments/mxfp4-w4a16-optimization/paired-k-b-staging"
+    d.save(archive / "paired-words")
 
 
 if __name__ == "__main__":

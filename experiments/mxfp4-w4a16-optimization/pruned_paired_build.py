@@ -8,17 +8,15 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-_LESSONS = (4, 5)
+_LESSONS = (3, 4, 5)
 _PACKS = (64, 128)
 
 
-_ROOT = Path(__file__).resolve().parents[2]
-_LESSON_DIR = _ROOT / "lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16"
-
+_EXPERIMENT = Path(__file__).resolve().parent
 
 LESSON_PATHS = {
-    4: Path(__file__).with_name("channel_packed_baseline.py"),
-    5: _LESSON_DIR / "05-paired-k-b-staging/solution.py",
+    4: _EXPERIMENT / "channel_packed_baseline.py",
+    5: _EXPERIMENT / "paired-k-b-staging/solution.py",
 }
 
 
@@ -27,11 +25,18 @@ def load_lesson(lesson_id):
     return runpy.run_path(str(LESSON_PATHS[lesson_id]))
 
 
+@lru_cache(maxsize=2)
+def _load_checkpoint_kernel(path):
+    return runpy.run_path(str(path))
+
+
 def prebuild(
     lesson_id: int,
     shape: tuple[int, int, int],
     pack_channels: int,
     config_dict: dict[str, Any],
+    *,
+    checkpoint_kernel: Path | None = None,
 ) -> dict[str, Any]:
     """Compile one specialization into the inherited FlyDSL disk cache.
 
@@ -40,8 +45,14 @@ def prebuild(
     ``COMPILE_ONLY=1`` locally and returns a small serializable status record;
     it never creates a CUDA device or launches a GPU kernel.
     """
-    if lesson_id not in _LESSONS:
-        raise ValueError(f"lesson_id must be 4 or 5, got {lesson_id!r}")
+    if (
+        lesson_id not in _LESSONS
+        or (lesson_id == 3 and checkpoint_kernel is None)
+        or (lesson_id == 4 and checkpoint_kernel is not None)
+    ):
+        raise ValueError(
+            f"Unsupported lesson or checkpoint kernel: {lesson_id}, {checkpoint_kernel}"
+        )
     if pack_channels not in _PACKS:
         raise ValueError(f"pack_channels must be 64 or 128, got {pack_channels!r}")
     if len(shape) != 3 or any(type(x) is not int or x <= 0 for x in shape):
@@ -54,12 +65,19 @@ def prebuild(
     from flydsl.compiler.diagnostics import DSLCompileError
     from flydsl.compiler.external_llvm import ExternalLLVMError
 
-    lesson = load_lesson(lesson_id)
+    lesson = (
+        _load_checkpoint_kernel(checkpoint_kernel)
+        if checkpoint_kernel
+        else load_lesson(lesson_id)
+    )
     config = lesson["Config"](**config_dict)
     m, n, k = shape
     meta = torch.device("meta")
     a = torch.empty((m, k), dtype=torch.bfloat16, device=meta)
-    if lesson_id == 4:
+    if checkpoint_kernel:
+        packed = torch.empty((n, k // 2), dtype=torch.uint8, device=meta)
+        scales = torch.empty((n, k // 32), dtype=torch.uint8, device=meta)
+    elif lesson_id == 4:
         padded_n = n + (-n) % 8
         packed = torch.empty((k, padded_n // 2), dtype=torch.uint8, device=meta)
         scales = torch.empty((k // 32, padded_n), dtype=torch.uint8, device=meta)
@@ -94,9 +112,11 @@ def prebuild(
     os.environ.setdefault("FLYDSL_RUNTIME_RUN_ONLY", "0")
     try:
         bridge = lesson[
-            "_launch_matmul_mxfp4_channel_packed"
-            if lesson_id == 4
-            else "_launch_matmul_mxfp4_paired_k"
+            {
+                3: "_launch_matmul_mxfp4_w4a16",
+                4: "_launch_matmul_mxfp4_channel_packed",
+                5: "_launch_matmul_mxfp4_paired_k",
+            }[lesson_id]
         ]
         kwargs = {
             "GROUP_TILE_M": config.group_tile_m,
@@ -113,7 +133,7 @@ def prebuild(
             "GROUP_M": config.traversal_group_m,
             "SPLIT_K": config.split_k,
         }
-        if lesson_id == 4:
+        if lesson_id in (3, 4):
             kwargs["RIGHT_IN_REGISTERS"] = config.right_in_registers
         else:
             kwargs.update(

@@ -2,6 +2,8 @@
 
 The [two-launch lesson](../02-dequant-matmul/README.md) writes a full BF16 weight matrix to global memory, then reads it for linear. This lesson runs the same register LUT during B staging. Packed weights and E8M0 scales come from global memory. Each stage expands just the B tile that the BF16 WMMA pipeline will consume. [Mixed-width BF16 staging](../../../13-matmul/15-edge-load-widths/README.md)
 
+Lesson 03 is the course’s performance baseline for checkpoint-native MXFP4 on Radeon 8060S (gfx1151). With each kernel independently tuned, it beat fused paired-K staging on all nine tested Quark down and gate/up projection shapes. At down projection `(M, N, K) = (32, 5120, 17408)`, checkpoint-to-output GPU latency was 0.499 ms for lesson 03 and 0.653 ms for paired-K. [Timings and winning configs](../../../../../experiments/mxfp4-w4a16-optimization/README.md#independently-tuned-checkpoint-native-and-cooperative-fused-kernels)
+
 ## Follow one word through LDS
 
 The fused kernel takes the same two checkpoint tensors as the standalone register LUT. For activations `A[M, K]` and weights `W[N, K]`, the result is `C = A @ W.T`. K must be a positive multiple of 32.
@@ -52,4 +54,4 @@ The LDS route publishes an eight-value slice from each lane to the group's LDS t
 
 </details>
 
-[Previous · Decode MXFP4, then run BF16 matmul](../02-dequant-matmul/README.md) · [MXFP4 W4A16](../README.md) · [Next · Paired-K B staging](../05-paired-k-b-staging/README.md)
+[Previous · Decode MXFP4, then run BF16 matmul](../02-dequant-matmul/README.md) · [MXFP4 W4A16](../README.md) · [Next · MXFP8 block-scale matmul](../../02-mxfp8-blockscale/README.md)
