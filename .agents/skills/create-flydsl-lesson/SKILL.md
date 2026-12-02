@@ -36,6 +36,8 @@ Use a two-digit sequence number and a short lowercase, hyphenated topic slug, su
 
 Use the [worked example and diagram guidance](references/authoring-patterns.md) for numerical traces and figures. Keep figure generators in `tools/`, regenerate the SVG/PNG pairs, and inspect the rendered labels against the walkthrough. For performance lessons, include the tested workload, baseline, device, measured gain, and any measured trade-offs. [Performance walkthrough guidance](references/authoring-patterns.md#explain-where-the-gains-come-from)
 
+For performance claims, start every variant from the same original input tensors and time through the final output. In a fused-kernel lesson, perform required repacking, transposes, padding, scale conversion, and other layout preparation inside the timed kernel. Reserve separately prepared inputs for illustrations. If a comparison uses a separate preparation pass, capture it on every replay of the timed graph and label the result as a multi-kernel baseline. A timing that starts from preprocessed inputs cannot establish a lesson speedup.
+
 ## Build the solution and practice
 
 Write `solution.py` first. Define a private module-level `@flyc.kernel` named `_<operation>`, a private `@flyc.jit` bridge named `_launch_<operation>`, and one public Python launcher named for the operation. The public launcher validates inputs, infers dimensions, allocates output when omitted, and returns it. In `solve()`, supply fixtures, synchronize, check the complete example against an independent reference, and return a readable checkpoint.

@@ -1,0 +1,83 @@
+--- solution.py
++++ solution.py
+@@ -475,8 +475,8 @@
+     owner_group = thread_id_in_wave_group // PACK_LANES
+     local_pack_tile = owner_group % PACK_TILES_PER_GROUP
+     first_pair = owner_group // PACK_TILES_PER_GROUP
+-    channel_word = owner_lane % (PACK_CHANNELS // 8)
+-    k_lane = owner_lane // (PACK_CHANNELS // 8)
++    channel_word = owner_lane // 4
++    k_lane = owner_lane % 4
+     tile_word = local_pack_tile * (PACK_CHANNELS // 8) + channel_word
+     first_channel = output_group_col * GROUP_TILE_N + tile_word * 8
+ 
+@@ -596,36 +596,51 @@
+             fx.get_iter(buffer) + offset, fx.make_layout((1, width), (width, 1))
+         )
+ 
++    def read_lane(value, lane):
++        return fx.Uint32(fx.rocdl.ds_bpermute(fx.Int32.ir_type, fx.Int32(lane * 4), value))
++
++    def transpose_channel_bytes(value):
++        # Four neighboring lanes own channel pairs. Transpose their four K bytes
++        # so each lane receives all eight channel nibbles for one K position.
++        neighbor = read_lane(value, owner_lane ^ 1)
++        byte_order = ((k_lane & 1) == 0).select(fx.Uint32(0x06020400), fx.Uint32(0x03070105))
++        pairs = fx.Uint32(fx.rocdl.perm_b32(neighbor, value, byte_order))
++        neighbor = read_lane(pairs, owner_lane ^ 2)
++        half_order = (k_lane < 2).select(fx.Uint32(0x05040100), fx.Uint32(0x03020706))
++        return fx.Uint32(fx.rocdl.perm_b32(neighbor, pairs, half_order))
++
+     def prefetch_b_for_lds(stage_first_k):
+-        # Gather eight channel scales from the original (N, K/32) rows.
+-        scale_word = fx.Uint64(0)
+-        for i in fx.range_constexpr(8):
+-            view = checkpoint_view(b_scales_buffer, first_channel + i, k // MX_BLOCK_K,
++        channel = first_channel + k_lane * 2
++        scale_pair = fx.Uint32(0)
++        for i in fx.range_constexpr(2):
++            view = checkpoint_view(b_scales_buffer, channel + i, k // MX_BLOCK_K,
+                                    stage_first_k // MX_BLOCK_K, 1)
+             source = scale_copy.partition_S(view)
+             reg = fx.make_fragment_like(source)
+             fx.copy(scale_load, source, reg)
+-            scale_word = scale_word | (fx.Uint8(reg[0]).to(fx.Uint64) << (8 * i))
++            scale_pair = scale_pair | (fx.Uint8(reg[0]).to(fx.Uint32) << (8 * i))
++        scale_word = fx.Uint64(0)
++        for i in fx.range_constexpr(4):
++            other = read_lane(scale_pair, channel_word * 4 + i)
++            scale_word = scale_word | (other.to(fx.Uint64) << (16 * i))
+         b_scale_staging_fragment[0] = scale_word
+ 
+-        # One checkpoint dword holds eight K values of one channel. Select the
+-        # two K nibbles owned by this lane, then pack each across eight channels.
+         for pair in fx.range_constexpr(PAIRS_PER_LANE):
+             first_k = stage_first_k + (first_pair + pair * PAIR_STEP) * 8
+-            lower = fx.Uint32(0)
+-            upper = fx.Uint32(0)
+-            for i in fx.range_constexpr(8):
+-                view = checkpoint_view(b_packed_buffer, first_channel + i, k // 2,
+-                                       first_k // 2, 4)
++            raw = fx.make_rmem_tensor(2, fx.Uint32)
++            for i in fx.range_constexpr(2):
++                view = checkpoint_view(b_packed_buffer, channel + i, k // 2, first_k // 2, 4)
+                 source = word_copy.partition_S(view)
+                 reg = fx.make_fragment_like(source)
+                 fx.copy(word_load, source, reg)
+-                raw = fx.memref_load_vec(reg).bitcast(fx.Uint32)[0]
+-                shifted = fx.Uint32(raw) >> (k_lane * 4)
+-                lower = lower | ((shifted & 15) << (4 * i))
+-                upper = upper | (((shifted >> 16) & 15) << (4 * i))
+-            b_packed_staging_fragment[2 * pair] = lower
+-            b_packed_staging_fragment[2 * pair + 1] = upper
++                raw[i] = fx.memref_load_vec(reg).bitcast(fx.Uint32)[0]
++            even_channel, odd_channel = fx.Uint32(raw[0]), fx.Uint32(raw[1])
++            even_k = (even_channel & 0x0F0F0F0F) | ((odd_channel & 0x0F0F0F0F) << 4)
++            odd_k = ((even_channel >> 4) & 0x0F0F0F0F) | (odd_channel & fx.Uint32(0xF0F0F0F0))
++            for half in fx.range_constexpr(2):
++                order = 0x05010400 if half == 0 else 0x07030602
++                four_k = fx.Uint32(fx.rocdl.perm_b32(odd_k, even_k, fx.Uint32(order)))
++                b_packed_staging_fragment[2 * pair + half] = transpose_channel_bytes(four_k)
+ 
+     def load_nonempty_stage(tile_k):
+         a_block_view = fx.slice(a_block_tiles, (None, None, block_row, tile_k))

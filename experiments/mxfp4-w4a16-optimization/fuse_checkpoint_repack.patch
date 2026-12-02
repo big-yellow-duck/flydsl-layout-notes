@@ -1,0 +1,185 @@
+--- solution.py
++++ solution.py
+@@ -374,19 +374,14 @@
+ 
+     # 1. Bound each buffer by the size of its incoming tensor.
+     a_buffer = fx.rocdl.make_buffer_tensor(a, max_size=False)
+-    pack_tiles = fx.ceildiv(n, PACK_CHANNELS).value
+-    padded_n = pack_tiles * PACK_CHANNELS
+-    PACK_K_LANES = 4 if PACK_CHANNELS == 64 else 8
+-    PACK_LANES = PACK_K_LANES * (PACK_CHANNELS // 8)
+-    PACK_PAIRS = MX_BLOCK_K // (2 * PACK_K_LANES)
+-    # The prepared tensor arrives as (scale group, channel tile, pair, lane, byte).
+-    packed_layout = fx.make_ordered_layout(
+-        (k // MX_BLOCK_K, pack_tiles, PACK_PAIRS, PACK_LANES, 8), (4, 3, 2, 1, 0)
+-    )
+-    b_packed_global_view = fx.make_view(fx.get_iter(b_packed), packed_layout)
++    PACK_K_LANES = 4
++    PACK_LANES = 32
++    PACK_PAIRS = 4
++    b_packed_global_view = fx.make_view(
++        fx.get_iter(b_packed), fx.make_layout((n, k // 2), (k // 2, 1))
++    )
+     b_scales_global_view = fx.make_view(
+-        fx.get_iter(b_scales),
+-        fx.make_layout((k // MX_BLOCK_K, padded_n), (padded_n, 1)),
++        fx.get_iter(b_scales), fx.make_layout((n, k // MX_BLOCK_K), (k // MX_BLOCK_K, 1))
+     )
+ 
+     b_packed_buffer = fx.rocdl.make_buffer_tensor(b_packed_global_view, max_size=False)
+@@ -492,8 +487,10 @@
+         tile, tv = fx.make_layout_tv(thread_layout, value_layout)
+         return fx.make_tiled_copy(atom, tv, tile).get_slice(0)
+ 
+-    b_load = fx.make_copy_atom(fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER), fx.Uint8)
+-    b_thread_load = b_thread_copy(b_load, 8)
++    word_load = fx.make_copy_atom(fx.rocdl.BufferCopy32b(RIGHT_CACHE_MODIFIER), fx.Uint8)
++    scale_load = fx.make_copy_atom(fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8)
++    word_copy = b_thread_copy(word_load, 4)
++    scale_copy = b_thread_copy(scale_load, 1)
+ 
+     # The first global A tile supplies the full-stage shape (GROUP_TILE_M, STAGE_K).
+     # load_stage selects the actual source using block_row, group_row, and tile_k.
+@@ -591,46 +588,44 @@
+ 
+     b_r_destination = b_lds2reg_thread_copy.retile(b_r_tile)
+ 
+-    def b_lane_view(buffer, offset, buffer_bytes):
+-        if fx.const_expr(padded_n % BLOCK_N != 0):
+-            # A lane past the padded row reads zero from the bounded buffer.
+-            offset = (first_channel < padded_n).select(offset, buffer_bytes)
++    def checkpoint_view(buffer, channel, row_bytes, column, width):
++        offset = channel * row_bytes + column
++        if fx.const_expr(HAS_N_TAIL):
++            offset = (channel < n).select(offset, n * row_bytes)
+         return fx.make_view(
+-            fx.get_iter(buffer) + offset,
+-            fx.make_layout((1, 8), (8, 1)),
++            fx.get_iter(buffer) + offset, fx.make_layout((1, width), (width, 1))
+         )
+ 
+     def prefetch_b_for_lds(stage_first_k):
+-        packed_stage = stage_first_k // MX_BLOCK_K
+-        first_k = stage_first_k + first_pair * 2 * PACK_K_LANES + k_lane
++        # Gather eight channel scales from the original (N, K/32) rows.
++        scale_word = fx.Uint64(0)
++        for i in fx.range_constexpr(8):
++            view = checkpoint_view(b_scales_buffer, first_channel + i, k // MX_BLOCK_K,
++                                   stage_first_k // MX_BLOCK_K, 1)
++            source = scale_copy.partition_S(view)
++            reg = fx.make_fragment_like(source)
++            fx.copy(scale_load, source, reg)
++            scale_word = scale_word | (fx.Uint8(reg[0]).to(fx.Uint64) << (8 * i))
++        b_scale_staging_fragment[0] = scale_word
++
++        # One checkpoint dword holds eight K values of one channel. Select the
++        # two K nibbles owned by this lane, then pack each across eight channels.
+         for pair in fx.range_constexpr(PAIRS_PER_LANE):
+-            tile_index = (
+-                packed_stage * pack_tiles
+-                + output_group_col * PACK_TILES_PER_GROUP
+-                + local_pack_tile
+-            )
+-            pair_offset = (
+-                (tile_index * PACK_PAIRS + pair * PAIR_STEP + first_pair) * PACK_LANES
+-                + owner_lane
+-            ) * 8
+-            pair_view = b_lane_view(b_packed_buffer, pair_offset, k * (padded_n // 2))
+-            pair_source = b_thread_load.partition_S(pair_view)
+-            pair_register = fx.make_fragment_like(pair_source)
+-            fx.copy(b_load, pair_source, pair_register)
+-            words = fx.memref_load_vec(pair_register).bitcast(fx.Uint32)
+-            for part in fx.range_constexpr(2):
+-                b_packed_staging_fragment[2 * pair + part] = words[part]
+-
+-        scale_offset = (first_k // MX_BLOCK_K) * padded_n + first_channel
+-        scale_view = b_lane_view(
+-            b_scales_buffer, scale_offset, (k // MX_BLOCK_K) * padded_n
+-        )
+-        scale_source = b_thread_load.partition_S(scale_view)
+-        scale_register = fx.make_fragment_like(scale_source)
+-        fx.copy(b_load, scale_source, scale_register)
+-        b_scale_staging_fragment[0] = fx.memref_load_vec(scale_register).bitcast(
+-            fx.Uint64
+-        )[0]
++            first_k = stage_first_k + (first_pair + pair * PAIR_STEP) * 8
++            lower = fx.Uint32(0)
++            upper = fx.Uint32(0)
++            for i in fx.range_constexpr(8):
++                view = checkpoint_view(b_packed_buffer, first_channel + i, k // 2,
++                                       first_k // 2, 4)
++                source = word_copy.partition_S(view)
++                reg = fx.make_fragment_like(source)
++                fx.copy(word_load, source, reg)
++                raw = fx.memref_load_vec(reg).bitcast(fx.Uint32)[0]
++                shifted = fx.Uint32(raw) >> (k_lane * 4)
++                lower = lower | ((shifted & 15) << (4 * i))
++                upper = upper | (((shifted >> 16) & 15) << (4 * i))
++            b_packed_staging_fragment[2 * pair] = lower
++            b_packed_staging_fragment[2 * pair + 1] = upper
+ 
+     def load_nonempty_stage(tile_k):
+         a_block_view = fx.slice(a_block_tiles, (None, None, block_row, tile_k))
+@@ -957,17 +952,17 @@
+     return identifier.value + 1  # Reserve zero for ordinary eager calls.
+ 
+ 
+-def matmul_mxfp4_paired_k(
++def matmul_checkpoint_paired_k(
+     activations,
+-    weights,
++    b_packed,
++    b_scales,
+     *,
+     out=None,
+     config=None,
+     stream=None,
+ ):
+-    """Multiply BF16 activations by prepared channel-packed MXFP4 weights."""
++    """Repack checkpoint nibbles in the paired-K matmul registers."""
+     a = activations
+-    b_packed, b_scales, n = weights.packed, weights.scales, weights.channels
+     c = out
+     for name, tensor in (
+         ("activations", a),
+@@ -1000,32 +995,18 @@
+     if a.ndim != 2:
+         raise ValueError("activations must be a 2-D row-major matrix")
+     m, k = a.shape
+-    if b_packed.ndim != 5 or b_scales.ndim != 2:
+-        raise ValueError(
+-            "expected paired bytes (K/32, tiles, pairs, lanes, 8) and scales (K/32, P)"
+-        )
+-    lanes = b_packed.shape[3]
+-    if lanes not in (32, 128):
+-        raise ValueError("expected 32 or 128 packed lane records")
+-    pack_channels = 64 if lanes == 32 else 128
++    if b_packed.ndim != 2 or b_scales.ndim != 2:
++        raise ValueError("Expected two-dimensional checkpoint tensors")
++    n = b_packed.shape[0]
++    if b_packed.shape != (n, k // 2) or b_scales.shape != (n, k // MX_BLOCK_K):
++        raise ValueError("Checkpoint shapes must match the activation K dimension")
++    if b_packed.data_ptr() % 4:
++        raise ValueError("Checkpoint dword loads require a four-byte-aligned weight pointer")
++    pack_channels = 64
+     shape = (m, n, k)
+     if config is None:
+         config = default_config(shape, pack_channels)
+     validate_config(config, shape, pack_channels)
+-    tiles = math.ceil(n / pack_channels)
+-    pairs = 4 if pack_channels == 64 else 2
+-    if b_packed.shape != (
+-        k // MX_BLOCK_K,
+-        tiles,
+-        pairs,
+-        lanes,
+-        8,
+-    ) or b_scales.shape != (k // MX_BLOCK_K, tiles * pack_channels):
+-        raise ValueError(
+-            "prepared weight dimensions do not match activations and channel count"
+-        )
+-    if b_packed.data_ptr() % 8 or b_scales.data_ptr() % 8:
+-        raise ValueError("weight pairs and scale words must be 8-byte aligned")
+     if c is not None:
+         if type(c) not in (torch.Tensor, torch.nn.Parameter):
+             raise TypeError("out must be a torch.Tensor")

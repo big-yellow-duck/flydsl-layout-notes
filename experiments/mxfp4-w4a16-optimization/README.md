@@ -74,6 +74,114 @@ These are medians over seven batches of 20 CUDA-graph replays, with eight GEMMs 
 
 The counter passes support the same diagnosis. For `(16,1024,8192)`, the separate unpack and GEMM passes issued about **168k** combined 128-byte external read requests; the fused pass issued about **40k**. The initial fused configuration used 216 VGPRs per thread; K unroll 4 reduced that to 168 and lowered the raw LDS wait counter. Counter values and profile durations are instrumented and should not be interpreted as elapsed-time equivalents.
 
+## Checkpoint-to-output timing and fused paired-K repacking
+
+On the layer-zero Quark down projection at **M=32, N=5120, K=17408**, rebuilding the prepared weights on every invocation reversed the earlier lesson 05 matmul gain. A first run on the Radeon 8060S measured preparation alone at 5.540 ms for lesson 04 and 6.428 ms for lesson 05. With prepared weights already resident, their steady-state GEMMs took 0.328 and 0.307 ms. The directly measured graphs including preparation took **5.831 and 6.761 ms**. Both channel packing widths divide N evenly on this shape. The extra work in lesson 05 includes materializing its paired byte order. [Preparation-cost samples](results/preparation-cost-down-m32.json)
+
+A second run timed all five paths together, starting from the same GPU-resident BF16 activations, packed checkpoint bytes and E8M0 scales and ending at the BF16 output. Each lesson 04 and 05 baseline calls its preparation function inside every graph replay. Both fused variants use lesson 05’s previously selected 64-channel schedule, including split-K 4 and the midpoint boundary. Lesson 03 uses its public default for this shape. [Configs, sources and raw timing samples](results/fused-repack-down-m32.json)
+
+| Path from checkpoint weights to output | Median ms |
+|---|---:|
+| Lesson 03, direct checkpoint loads and decode | **1.610** |
+| Lesson 04, separate channel repack and matmul | 5.923 |
+| Lesson 05, separate paired-K repack and matmul | 7.022 |
+| Lesson 05, each lane repacks its own words in registers | 4.773 |
+| Lesson 05, four lanes share checkpoint loads and repack in registers | **3.616** |
+
+In the first fused variant each lane loads a dword from each of eight channel rows, selects its two K nibbles from each dword and assembles two channel-packed words for the existing LUT decoder. In the cooperative variant each lane reads two channel rows. Four neighboring lanes exchange bytes to transpose their register values into the same eight-channel words and assemble the matching scales. Both feed the existing lesson 05 LDS and WMMA path directly. [Per-lane kernel patch](fuse_checkpoint_repack.patch) · [Cooperative kernel patch applied on top](cooperate_checkpoint_repack.patch)
+
+The cooperative path cut paired latency by **48.6%** against the lesson 05 full graph and took **2.25×** the time of checkpoint-native lesson 03. Both comparisons had the same direction on all seven seeds. This tests fusion at a fixed paired-K schedule on one shape. The earlier prepared-GEMM sweep below measures the compute stage only.
+
+Each seed used seven shuffled rounds of three graph replays with one GEMM per replay. The benchmark checks an independently decoded reference, flips the original checkpoint sign nibbles to verify that replay reads the raw input, and checks the output sentinel. Both fused paths also passed a (17, 69, 96) case with a partial channel tile and an empty split-K partition. [Benchmark harness](benchmark_fused_repack.py)
+
+```bash
+pixi run python experiments/mxfp4-w4a16-optimization/benchmark_fused_repack.py \
+  --weights /tmp/qwen38-quark-weights --output /tmp/fused-repack-down-m32.json
+```
+
+### Cooperative fused lesson 05 versus lesson 04 across projections
+
+Both graphs start with the original Quark weight and scale bytes on the Radeon 8060S and produce BF16 output. Every lesson 04 replay includes its channel repack. The cooperative lesson 05 path uses the previously tuned 64-channel schedule for each shape, including down M=128. The sweep reused these schedules without retuning after fusion. Down uses (N, K) = (5120, 17408) and gate/up uses (34816, 5120).
+
+| Projection | M | Lesson 04 full graph (ms) | Lesson 05 fused (ms) | Paired latency change |
+|---|---:|---:|---:|---:|
+| Down | 1 | 6.443 | 3.022 | −53.0% |
+| Down | 8 | 7.033 | 0.914 | −87.2% |
+| Down | 16 | 6.806 | 3.214 | −52.3% |
+| Down | 32 | 6.921 | 3.815 | −44.6% |
+| Down | 64 | 6.025 | 2.810 | −53.3% |
+| Down | 128 | 6.426 | 1.208 | −81.1% |
+| Down | 512 | 8.050 | 10.370 | +27.4% |
+| Gate/up | 16 | 18.399 | 1.999 | −89.1% |
+| Gate/up | 64 | 18.668 | 9.627 | −48.6% |
+
+All seven fresh seeds agreed on the faster graph at every shape. For down M=512 the fused penalty ranged from 18.1% to 34.5% across seeds. Times are medians of seed medians. Percentages pair the two variants within each shuffled timing round. Reproduce with the command above, adding `--sweep` and choosing a separate output file. [Full configs, sample orders and timings](results/fused-repack-gate-down-gfx1151.json)
+
+### Checkpoint-native lesson 03 versus fused paired-K lesson 05
+
+Both paths read the original Quark checkpoint weights and scales and produce BF16 output. The cooperative fused variant assembles words in registers inside matmul. Lesson 03 uses its public default per shape and the fused variant uses the existing 64-channel schedules. Down uses (N, K) = (5120, 17408) and gate/up uses (34816, 5120). The GPU is a Radeon 8060S (gfx1151).
+
+| Projection | M | Lesson 03 (ms) | Fused lesson 05 (ms) | Paired latency change |
+|---|---:|---:|---:|---:|
+| Down | 1 | 0.845 | 2.983 | +253.6% |
+| Down | 8 | 0.857 | 0.909 | +6.1% |
+| Down | 16 | 0.857 | 2.998 | +251.0% |
+| Down | 32 | 1.424 | 3.562 | +147.5% |
+| Down | 64 | 2.783 | 2.678 | -5.0% |
+| Down | 128 | 5.701 | 1.194 | -79.1% |
+| Down | 512 | 22.930 | 9.753 | -57.8% |
+| Gate/up | 16 | 1.599 | 2.351 | +49.1% |
+| Gate/up | 64 | 5.449 | 9.546 | +75.0% |
+
+Lesson 03 won six of nine shapes. The fused paired-K variant won down M=64, 128 and 512. All seven seeds agreed on the winner for each shape. Times are medians of seed medians, and percentages compare the two graphs within each shuffled round. The earlier channel-packed kernel is kept as an experiment baseline for reproducing its historical measurements. [GPU samples and configs](results/checkpoint-native-vs-fused-paired-k-gfx1151.json) · [Archived baseline](channel_packed_baseline.py)
+
+```bash
+pixi run python experiments/mxfp4-w4a16-optimization/benchmark_fused_repack.py \
+  --sweep 03_native --weights /tmp/qwen38-quark-weights --output /tmp/mxfp4-03-vs-05.json
+```
+
+## Tune the paired-K WMMA scheduling boundary
+
+Lesson 05 can place a compiler scheduling boundary between the two K=16 halves of its WMMA stage. The tuner searches tile and wave geometry for both boundary settings, then tries split-K, K unroll, A staging, LDS padding, traversal and B cache policy around the best candidates from each side. It measures both settings on the same candidate schedules. Three fresh activation seeds select the finalists. Five further seeds compare the two winners, the public default, and each winner with its boundary toggled.
+
+For one shape, use the checkpoint byte dumps and the AITER PR 8835 checkout containing the gfx1151 config files. Use the default 64-channel preparation or pass `--pack-channels 128` to test the other offline format.
+
+```bash
+pixi run python experiments/mxfp4-w4a16-optimization/tune_paired_k_boundary.py \
+    --weights /tmp/qwen38-quark-weights --aiter /path/to/aiter \
+    --projection mlp_down --m 64 --output /tmp/paired-k-down-m64.json
+```
+
+At M=64 with 64-channel packing, the tuned boundary-on kernels reduced paired latency by 5.2% on the down projection and 8.1% on gate/up. At M=128 on the down projection with the same packing, the tuned boundary-off kernel won. The retained rows give both winning configs and the change from toggling only the boundary on each winner. [Timings and selected configs](results/paired-k-boundary-tuning-gfx1151.json) · [All screening, selection and verification samples](results/paired-k-boundary-tuning-gfx1151-samples.json.gz)
+
+## Lessons 04 and 05 under the PR-pruned tuner
+
+The December 2 run used the strategy and cache-refinement phases from AITER PR 8835 at `fefed2a` on a Radeon 8060S (gfx1151), with FlyDSL 0.4.1 and Quark checkpoint weights. Lesson 04 used its legal PR configs. Lesson 05 used the legal intersection with its prepared layout, with the midpoint boundary enabled and LDS padding zero in the PR search. The 128-channel rows use a separate offline weight packing. Each lesson used its own measured history to select the PR's cache finalists. The sweep screened 10,265 distinct shape, layout and schedule combinations, of which 10,265 passed the correctness checks.
+
+Both latency columns include previously measured incumbents in the shortlist. The last column compares winners restricted to the PR search. Negative changes indicate lower latency for lesson 05. Each percentage is a median of five per-seed paired changes. Each time is a median of seed medians in microseconds per GEMM, excluding JIT and offline packing. [PR tuner source](https://github.com/big-yellow-duck/aiter/blob/fefed2a4dc1e533cdea5e3cc7ad6e1fc2c4c7c33/op_tests/tuners/tune_mxfp4_w4a16.py) · [Winning configs and paired timings](results/pruned-lessons-fefed2a.json) · [All trials and held-out samples](results/pruned-lessons-fefed2a-raw.tar.gz)
+
+| Projection | M | Pack channels | Lesson 04 µs | Lesson 05 on µs | Best-known change | PR-only change |
+|---|---:|---:|---:|---:|---:|---:|
+| mlp_down | 1 | 64 | 248.2 | 237.5 | -5.8% | -5.8% |
+| mlp_down | 8 | 64 | 249.4 | 228.4 | -5.7% | -5.7% |
+| mlp_down | 16 | 64 | 246.5 | 238.0 | -3.6% | -3.6% |
+| mlp_down | 32 | 64 | 318.5 | 299.8 | -6.5% | -6.5% |
+| mlp_down | 64 | 64 | 461.0 | 456.5 | -1.0% | -1.0% |
+| mlp_down | 128 | 64 | 745.9 | 773.1 | +4.0% | +4.0% |
+| mlp_down | 128 | 128 | 745.9 | 772.6 | +3.4% | +3.4% |
+| mlp_down | 512 | 64 | 2951.7 | 2904.7 | -1.6% | -1.6% |
+| mlp_down | 512 | 128 | 2951.7 | 2916.1 | -1.2% | -1.2% |
+| mlp_gate_up | 16 | 64 | 460.9 | 432.9 | -5.9% | -5.9% |
+| mlp_gate_up | 64 | 64 | 884.3 | 864.6 | -2.5% | -2.5% |
+
+To repeat one shape, use the pinned AITER checkout, the Quark byte dumps, and a work directory for the CPU build cache and resumable per-configuration timings.
+
+```bash
+pixi run python experiments/mxfp4-w4a16-optimization/tune_pruned_lessons.py \
+    --aiter ../aiter --weights /tmp/qwen38-quark-weights --work /var/tmp/mx-pruned \
+    --projection mlp_down --m 64
+```
+
 ## Artifacts
 
 - [Baseline pipeline profile](results/20261117-baseline-16x1024/summary.json)

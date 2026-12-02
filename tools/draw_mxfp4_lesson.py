@@ -218,41 +218,28 @@ def lut_scale_reuse():
     d.save(f"{BASE}/01-mxfp4-format/05-scale-reuse/scale-group-ownership")
 
 
-def channel_packed_staging():
-    d = Diagram(382, "Lane 3 owns channels 24 through 31")
-    describe(d, "One scale row serves eight different packed K rows in the stage.")
-    d.text(32, 65, "Tile N = 64, stage K = 32, one wave of 32 lanes", 20)
-    for i, label in enumerate(("24", "25", "26", "27", "28", "29", "30", "31")):
-        d.cell(215 + 85 * i, 119, label, BLUE, 80)
-        d.cell(215 + 85 * i, 170, 127 + i % 2, GOLD, 80)
-    d.text(32, 124, "Channel", 20)
-    d.text(32, 175, "E8M0 byte", 20)
-    for i, value in enumerate(("0x10", "0x32", "0x54", "0x76")):
-        d.cell(215 + 170 * i, 226, value, TEAL, 165)
-    d.text(32, 231, "Bytes at K = 4", 20)
-    d.text(32, 305, "The same eight scale bytes serve K = 0, 4, 8, 12, 16, 20, 24, 28.", 21)
-    d.save(f"{BASE}/04-channel-packed-b-staging/lane-scale-reuse")
-
-
-def channel_packed_registers():
-    d = Diagram(380, "WMMA lanes 3 and 19 gather channel 3")
-    describe(d, "Channel 3 uses the high nibble of byte 1 in each packed K row.")
-    d.text(32, 65, "Tile N = 64, stage K = 32, packed row pitch = 32 bytes", 20)
-    for k in range(8):
-        x = 215 + 85 * k
-        d.cell(x, 119, k, BLUE, 80)
-        d.cell(x, 170, 32 * k + 1, TEAL, 80)
-        d.cell(x, 221, "0x3", GOLD, 80)
-    d.text(32, 124, "K row", 20)
-    d.text(32, 175, "Byte offset", 20)
-    d.text(32, 226, "High nibble", 20)
-    d.text(32, 305, "LUT word = 0x33333333. Scale[0, 3] = 128 gives eight BF16 values of 3.0.", 20)
-    d.save(f"{BASE}/04-channel-packed-b-staging/register-column")
+def paired_k_staging():
+    d = Diagram(377, "Lane 3 reads two K words in one eight-byte copy")
+    describe(d, "Byte offsets 24 to 31 contain two words for channels 24 to 31. "
+             "Channel 27 is the high nibble in the second byte of each word.")
+    d.text(32, 71, "Wave 0, 64-channel packing, first 32-row K stage", 21)
+    d.text(32, 125, "K position", 20)
+    d.cell(217, 118, "0", BLUE, 331)
+    d.cell(557, 118, "4", TEAL, 331)
+    d.text(32, 177, "Byte offset", 20)
+    d.text(32, 229, "Packed hex", 20)
+    for byte, value in enumerate(("67", "45", "23", "01", "10", "32", "54", "76")):
+        x = 217 + 85 * byte
+        color = BLUE if byte < 4 else TEAL
+        d.cell(x, 170, 24 + byte, color, 76)
+        d.cell(x, 222, value, GOLD if byte in (1, 5) else color, 76)
+    d.text(32, 290, "Channel 27 reads codes 4 and 3. Scale byte 128 doubles both values.", 21)
+    d.text(32, 329, "BF16 values 4 and 3 reach LDS rows 0 and 4. Their dot product with (1, 1) is 7.", 20)
+    d.save(f"{BASE}/05-paired-k-b-staging/paired-words")
 
 
 if __name__ == "__main__":
-    channel_packed_registers()
-    channel_packed_staging()
+    paired_k_staging()
     block_scales()
     unfused_decode()
     draw()

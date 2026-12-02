@@ -1,0 +1,896 @@
+{
+  "model": "amd/Qwen3.8-27B-Quark-AWQ-MXFP4",
+  "device": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "flydsl": "0.4.1",
+  "torch": "2.13.0+rocm10.1.0",
+  "checkpoint_revision": "93245f7c00f1a8964b66a97c6e02e2fd09080be4",
+  "kernel_sha256": "2d544a9e6c76677e7b2bc143d95f4d20f5dc5d8f5b76f56cbc64042d200c8dbc",
+  "aiter_seed_revision": "9de41aaf5c62e95991a7dfd93c374b5235bd2c4b",
+  "experiment": "../tune_paired_k_boundary.py",
+  "raw_samples": "paired-k-boundary-tuning-gfx1151-samples.json.gz",
+  "raw_sha256": "577f8ea730e2eb3f564b320deec0b8a7184ed1113e0e673f270bd6a3941d3ffc",
+  "protocol": "Each pack width is a separate offline layout. Both boundary settings see the same geometry candidates and the union of refinements around their leaders. Stage 1 and 2 normalize shuffled batches to the public default. Three fresh seeds select one finalist per setting. Five further seeds verify both, both same-geometry toggle controls and the public default. Four GEMMs per graph, seven randomized batches of six graph replays per verification seed. Negative change means lower latency. Latencies are medians across seed medians. Percentages use within-round paired ratios. Each graph passed the checkpoint reference, sign-flip replay and output sentinel checks. Offline preparation and JIT are excluded.",
+  "cases": [
+    {
+      "projection": "mlp_down",
+      "shape": [
+        1,
+        5120,
+        17408
+      ],
+      "pack_channels": 64,
+      "candidates_per_boundary_setting": 34,
+      "default": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_off": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_on": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "midpoint_boundary": true,
+        "b_lds_padding": 0
+      },
+      "latency_us": {
+        "default": 244.3926731745402,
+        "tuned_off": 244.3926731745402,
+        "tuned_on": 238.31762870152792
+      },
+      "on_vs_off_seed_percent": [
+        -1.8167842353871366,
+        -3.0460796042915628,
+        -2.4980827816663775,
+        -0.44413298012093705,
+        -2.2702102792142687
+      ],
+      "on_vs_off_median_percent": -2.2702102792142687,
+      "on_vs_default_median_percent": -2.2702102792142687,
+      "off_vs_default_median_percent": 0.0,
+      "boundary_toggle_on_same_geometry_percent": {
+        "on_winner": -2.27,
+        "off_winner": -2.27
+      }
+    },
+    {
+      "projection": "mlp_down",
+      "shape": [
+        8,
+        5120,
+        17408
+      ],
+      "pack_channels": 64,
+      "candidates_per_boundary_setting": 34,
+      "default": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_off": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_on": {
+        "group_tile_m": 16,
+        "group_tile_n": 256,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "midpoint_boundary": true,
+        "b_lds_padding": 0
+      },
+      "latency_us": {
+        "default": 240.65391222635904,
+        "tuned_off": 240.65391222635904,
+        "tuned_on": 237.75829871495566
+      },
+      "on_vs_off_seed_percent": [
+        -0.9968362184274326,
+        3.026340728043597,
+        -1.8238241497217311,
+        4.069248045133578,
+        0.5522907273800559
+      ],
+      "on_vs_off_median_percent": 0.5522907273800559,
+      "on_vs_default_median_percent": 0.5522907273800559,
+      "off_vs_default_median_percent": 0.0,
+      "boundary_toggle_on_same_geometry_percent": {
+        "on_winner": -12.83,
+        "off_winner": -1.95
+      }
+    },
+    {
+      "projection": "mlp_down",
+      "shape": [
+        16,
+        5120,
+        17408
+      ],
+      "pack_channels": 64,
+      "candidates_per_boundary_setting": 27,
+      "default": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_off": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_on": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "midpoint_boundary": true,
+        "b_lds_padding": 0
+      },
+      "latency_us": {
+        "default": 254.63263193766278,
+        "tuned_off": 254.63263193766278,
+        "tuned_on": 249.41587448120117
+      },
+      "on_vs_off_seed_percent": [
+        -3.8514835972095263,
+        -2.357492683334128,
+        0.8355766932811814,
+        -5.122099485127263,
+        -4.916329403821596
+      ],
+      "on_vs_off_median_percent": -3.8514835972095263,
+      "on_vs_default_median_percent": -3.8514835972095263,
+      "off_vs_default_median_percent": 0.0,
+      "boundary_toggle_on_same_geometry_percent": {
+        "on_winner": -3.85,
+        "off_winner": -3.85
+      }
+    },
+    {
+      "projection": "mlp_down",
+      "shape": [
+        32,
+        5120,
+        17408
+      ],
+      "pack_channels": 64,
+      "candidates_per_boundary_setting": 34,
+      "default": {
+        "group_tile_m": 32,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": true,
+        "b_lds_padding": 0
+      },
+      "tuned_off": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_on": {
+        "group_tile_m": 32,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "midpoint_boundary": true,
+        "b_lds_padding": 8
+      },
+      "latency_us": {
+        "default": 313.65833679835004,
+        "tuned_off": 283.3096186319987,
+        "tuned_on": 280.9600830078125
+      },
+      "on_vs_off_seed_percent": [
+        -0.8075068090521276,
+        -0.2772220050786034,
+        -0.10297567941700558,
+        -0.5625055494459463,
+        -0.45849879071750976
+      ],
+      "on_vs_off_median_percent": -0.45849879071750976,
+      "on_vs_default_median_percent": -10.701946205174783,
+      "off_vs_default_median_percent": -10.183805592405381,
+      "boundary_toggle_on_same_geometry_percent": {
+        "on_winner": -2.69,
+        "off_winner": 0.41
+      }
+    },
+    {
+      "projection": "mlp_down",
+      "shape": [
+        64,
+        5120,
+        17408
+      ],
+      "pack_channels": 64,
+      "candidates_per_boundary_setting": 38,
+      "default": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_off": {
+        "group_tile_m": 64,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 2,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_on": {
+        "group_tile_m": 64,
+        "group_tile_n": 256,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 4,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": true,
+        "b_lds_padding": 0
+      },
+      "latency_us": {
+        "default": 917.7154699961344,
+        "tuned_off": 516.332228978475,
+        "tuned_on": 485.77813307444256
+      },
+      "on_vs_off_seed_percent": [
+        -4.748776659827925,
+        -8.432137792234762,
+        -5.60338332840451,
+        -5.233529556434224,
+        -4.373716201227717
+      ],
+      "on_vs_off_median_percent": -5.233529556434224,
+      "on_vs_default_median_percent": -46.843072036343145,
+      "off_vs_default_median_percent": -44.51627397314499,
+      "boundary_toggle_on_same_geometry_percent": {
+        "on_winner": -7.54,
+        "off_winner": 4.05
+      }
+    },
+    {
+      "projection": "mlp_down",
+      "shape": [
+        128,
+        5120,
+        17408
+      ],
+      "pack_channels": 64,
+      "candidates_per_boundary_setting": 44,
+      "default": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 2,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_off": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 2,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_on": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 2,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": true,
+        "b_lds_padding": 8
+      },
+      "latency_us": {
+        "default": 781.5120220184326,
+        "tuned_off": 781.5120220184326,
+        "tuned_on": 800.2815246582031
+      },
+      "on_vs_off_seed_percent": [
+        2.554003975112984,
+        2.356008841325319,
+        2.2130573933775155,
+        2.7720119359201822,
+        3.0467354883574327
+      ],
+      "on_vs_off_median_percent": 2.554003975112984,
+      "on_vs_default_median_percent": 2.554003975112984,
+      "off_vs_default_median_percent": 0.0,
+      "boundary_toggle_on_same_geometry_percent": {
+        "on_winner": -7.15,
+        "off_winner": 3.38
+      }
+    },
+    {
+      "projection": "mlp_down",
+      "shape": [
+        512,
+        5120,
+        17408
+      ],
+      "pack_channels": 64,
+      "candidates_per_boundary_setting": 47,
+      "default": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 4,
+        "split_k": 2,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 4,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": false,
+        "b_lds_padding": 8
+      },
+      "tuned_off": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 2,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 4,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": false,
+        "b_lds_padding": 8
+      },
+      "tuned_on": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 2,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 4,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": true,
+        "b_lds_padding": 8
+      },
+      "latency_us": {
+        "default": 3108.2019805908203,
+        "tuned_off": 3092.672030131022,
+        "tuned_on": 3063.331921895345
+      },
+      "on_vs_off_seed_percent": [
+        -0.8945199221950695,
+        -0.7191397770054397,
+        -1.1852553859943327,
+        -0.92162828330975,
+        -1.064804474319958
+      ],
+      "on_vs_off_median_percent": -0.92162828330975,
+      "on_vs_default_median_percent": -1.4195099980767623,
+      "off_vs_default_median_percent": -0.4421400307689005,
+      "boundary_toggle_on_same_geometry_percent": {
+        "on_winner": -0.92,
+        "off_winner": -0.92
+      }
+    },
+    {
+      "projection": "mlp_down",
+      "shape": [
+        128,
+        5120,
+        17408
+      ],
+      "pack_channels": 128,
+      "candidates_per_boundary_setting": 36,
+      "default": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 2,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_off": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_on": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 2,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": true,
+        "b_lds_padding": 0
+      },
+      "latency_us": {
+        "default": 786.5230242411295,
+        "tuned_off": 777.2150039672852,
+        "tuned_on": 760.3706518809
+      },
+      "on_vs_off_seed_percent": [
+        -2.0286244799417763,
+        -2.2130056234809237,
+        -2.1706577621129153,
+        -1.678388021405064,
+        -1.8093013116601608
+      ],
+      "on_vs_off_median_percent": -2.0286244799417763,
+      "on_vs_default_median_percent": -2.8254974660607,
+      "off_vs_default_median_percent": -0.44268067800035116,
+      "boundary_toggle_on_same_geometry_percent": {
+        "on_winner": -3.97,
+        "off_winner": 0.64
+      }
+    },
+    {
+      "projection": "mlp_down",
+      "shape": [
+        512,
+        5120,
+        17408
+      ],
+      "pack_channels": 128,
+      "candidates_per_boundary_setting": 37,
+      "default": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 4,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 4,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_off": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 4,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_on": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 2,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": true,
+        "b_lds_padding": 0
+      },
+      "latency_us": {
+        "default": 3044.475237528483,
+        "tuned_off": 3028.107007344564,
+        "tuned_on": 3036.6719563802085
+      },
+      "on_vs_off_seed_percent": [
+        -0.2215476526523652,
+        -0.030525796565128438,
+        0.40838554146547246,
+        0.26128849658810793,
+        0.16595726177766057
+      ],
+      "on_vs_off_median_percent": 0.16595726177766057,
+      "on_vs_default_median_percent": -0.33585230409645117,
+      "off_vs_default_median_percent": -0.3657881927978557,
+      "boundary_toggle_on_same_geometry_percent": {
+        "on_winner": -8.94,
+        "off_winner": 15.65
+      }
+    },
+    {
+      "projection": "mlp_gate_up",
+      "shape": [
+        16,
+        34816,
+        5120
+      ],
+      "pack_channels": 64,
+      "candidates_per_boundary_setting": 36,
+      "default": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_off": {
+        "group_tile_m": 16,
+        "group_tile_n": 256,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 4,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_on": {
+        "group_tile_m": 16,
+        "group_tile_n": 256,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 4,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "midpoint_boundary": true,
+        "b_lds_padding": 0
+      },
+      "latency_us": {
+        "default": 521.0361083348593,
+        "tuned_off": 427.8908967971802,
+        "tuned_on": 438.3729298909505
+      },
+      "on_vs_off_seed_percent": [
+        0.3956291766516129,
+        0.12625583074403757,
+        4.150551877820163,
+        1.3276930361887818,
+        1.7686400892136023
+      ],
+      "on_vs_off_median_percent": 1.3276930361887818,
+      "on_vs_default_median_percent": -15.98957773283024,
+      "off_vs_default_median_percent": -17.914616817410835,
+      "boundary_toggle_on_same_geometry_percent": {
+        "on_winner": 1.33,
+        "off_winner": 1.33
+      }
+    },
+    {
+      "projection": "mlp_gate_up",
+      "shape": [
+        64,
+        34816,
+        5120
+      ],
+      "pack_channels": 64,
+      "candidates_per_boundary_setting": 55,
+      "default": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "midpoint_boundary": false,
+        "b_lds_padding": 0
+      },
+      "tuned_off": {
+        "group_tile_m": 64,
+        "group_tile_n": 256,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": false,
+        "b_lds_padding": 8
+      },
+      "tuned_on": {
+        "group_tile_m": 64,
+        "group_tile_n": 256,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 4,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "midpoint_boundary": true,
+        "b_lds_padding": 0
+      },
+      "latency_us": {
+        "default": 1986.5965843200684,
+        "tuned_off": 970.4375267028809,
+        "tuned_on": 893.6621348063151
+      },
+      "on_vs_off_seed_percent": [
+        -7.860630337544617,
+        -9.177656936381595,
+        -8.183334265311027,
+        -8.075439539121799,
+        -7.604106137914835
+      ],
+      "on_vs_off_median_percent": -8.075439539121799,
+      "on_vs_default_median_percent": -55.31441721229886,
+      "off_vs_default_median_percent": -51.072165760287966,
+      "boundary_toggle_on_same_geometry_percent": {
+        "on_winner": -16.78,
+        "off_winner": -5.91
+      }
+    }
+  ]
+}

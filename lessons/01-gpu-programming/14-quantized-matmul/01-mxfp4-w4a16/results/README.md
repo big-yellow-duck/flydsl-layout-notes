@@ -1,6 +1,8 @@
 # MXFP4 W4A16 results
 
-[Channel-packed B staging](../04-channel-packed-b-staging/README.md#measured-gain) compares lessons 03 and 04 on six tuned Quark projection shapes and measures the one-time repack. [B load-width experiments](channel-packed-b-load-widths-gfx1151.json) · [LDS versus register-only B timings](channel-packed-right-registers-gfx1151.json) · [Lane-address timings and AITER comparison](channel-packed-lane-addresses-gfx1151.json) · [Original row-wide copy timings](channel-packed-b-staging-gfx1151.json)
+The [historical channel-packed experiment](../../../../../experiments/mxfp4-w4a16-optimization/benchmark_channel_packed.py) compares the checkpoint-native and prepared paths on six tuned Quark projection shapes and measures the one-time repack. [B load-width experiments](channel-packed-b-load-widths-gfx1151.json) · [LDS versus register-only B timings](channel-packed-right-registers-gfx1151.json) · [Lane-address timings and AITER comparison](channel-packed-lane-addresses-gfx1151.json) · [Original row-wide copy timings](channel-packed-b-staging-gfx1151.json)
+
+[Checkpoint-to-output timings](../05-paired-k-b-staging/README.md#checkpoint-to-output-timings) compare checkpoint-native lesson 03 with the cooperative fused paired-K experiment across nine projection shapes. [Full GPU timings and configs](../../../../../experiments/mxfp4-w4a16-optimization/results/checkpoint-native-vs-fused-paired-k-gfx1151.json) · [Historical prepared-weight timings](paired-k-b-staging-gfx1151.json)
 
 The archived schedule sweeps use the earlier flat-packed weights. The current fused lesson reads checkpoint tensors shaped `(N, K // 2)` and `(N, K // 32)`.
 

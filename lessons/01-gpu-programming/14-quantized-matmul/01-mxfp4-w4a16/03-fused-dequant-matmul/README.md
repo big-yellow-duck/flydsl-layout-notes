@@ -52,4 +52,4 @@ The LDS route publishes an eight-value slice from each lane to the group's LDS t
 
 </details>
 
-[Previous · Decode MXFP4, then run BF16 matmul](../02-dequant-matmul/README.md) · [MXFP4 W4A16](../README.md) · [Next · Channel-packed B staging](../04-channel-packed-b-staging/README.md)
+[Previous · Decode MXFP4, then run BF16 matmul](../02-dequant-matmul/README.md) · [MXFP4 W4A16](../README.md) · [Next · Paired-K B staging](../05-paired-k-b-staging/README.md)

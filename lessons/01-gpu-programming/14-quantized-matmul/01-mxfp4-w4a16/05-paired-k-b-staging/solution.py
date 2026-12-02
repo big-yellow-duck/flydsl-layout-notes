@@ -1,4 +1,4 @@
-"""Stage eight MXFP4 output channels per lane and reuse their scales across K."""
+"""Load two eight-channel MXFP4 words per lane and schedule B staging around WMMA."""
 
 import argparse
 import ctypes
@@ -13,36 +13,36 @@ from flydsl._mlir import ir
 from flydsl._mlir.dialects import gpu, llvm, scf
 
 MX_BLOCK_K = 32
-ALIGNED_SHAPES = ((16, 1024, 8192), (32, 1024, 8192), (16, 4096, 8192))
-EDGE_SHAPES = ((17, 77, 96), (17, 1046, 8224), (31, 1025, 8224), (1030, 1046, 1024))
-SHAPES = (*ALIGNED_SHAPES, *EDGE_SHAPES)
+TRACE_SHAPE = (32, 128, 64)
+SHAPES = (TRACE_SHAPE, (1, 65, 32), (17, 131, 96), (128, 193, 128))
 
 
 @dataclass(frozen=True)
 class Config:
     group_tile_m: int = 16
     group_tile_n: int = 64
-    stage_k: int = 64
+    stage_k: int = 32
     waves_per_group_m: int = 1
-    waves_per_group_n: int = 2
+    waves_per_group_n: int = 1
     traversal_group_m: int = 1
     split_k: int = 4
     wave_groups_m: int = 1
     wave_groups_n: int = 1
-    k_unroll: int = 8
+    k_unroll: int = 2
     right_cache_modifier: int = 2
     left_cache_modifier: int = 0
     left_in_registers: bool = True
-    right_in_registers: bool = False
+    midpoint_boundary: bool = False
+    b_lds_padding: int = 0
 
     @property
     def name(self):
         return (
-            f"15_tile{self.group_tile_m}x{self.group_tile_n}_stagek{self.stage_k}"
+            f"paired_tile{self.group_tile_m}x{self.group_tile_n}_stagek{self.stage_k}"
             f"_waves{self.waves_per_group_m}x{self.waves_per_group_n}_groups{self.wave_groups_m}x{self.wave_groups_n}"
             f"_traversalm{self.traversal_group_m}_splitk{self.split_k}"
             f"_u{self.k_unroll}_ac{self.left_cache_modifier}_bc{self.right_cache_modifier}_ar{int(self.left_in_registers)}"
-            + ("_br1" if self.right_in_registers else "")
+            + f"_mid{int(self.midpoint_boundary)}_pad{self.b_lds_padding}"
         )
 
     @property
@@ -70,13 +70,11 @@ class Config:
         left_values = (
             0 if self.left_in_registers else self.group_tile_m * (self.stage_k + 8)
         )
-        right_values = (
-            0 if self.right_in_registers else self.stage_k * self.group_tile_n
-        )
+        right_values = self.stage_k * (self.group_tile_n + self.b_lds_padding)
         return 2 * self.wave_groups * (left_values + right_values)
 
 
-def validate_config(config, shape=(16, 1024, 8192)):
+def validate_config(config, shape, pack_channels):
     bm, bn, bk = config.group_tile_m, config.group_tile_n, config.stage_k
     if any(value <= 0 for value in (bm, bn, bk)):
         raise ValueError("Group tile dimensions and stage_k must be positive")
@@ -119,12 +117,19 @@ def validate_config(config, shape=(16, 1024, 8192)):
             raise ValueError("A staging threads must cover whole K rows")
         if bm % (config.compute_threads // chunks_per_row):
             raise ValueError("Every A staging thread must own complete chunks")
-    channel_words = bn // 8
-    if not config.right_in_registers and (
-        config.compute_threads % channel_words
-        or bk % (config.compute_threads // channel_words)
+    if bk != MX_BLOCK_K or bn % pack_channels:
+        raise ValueError("Use a 32-row K stage and whole prepared channel tiles")
+    pack_lanes = 32 if pack_channels == 64 else 128
+    lanes_per_pair = (bn // pack_channels) * pack_lanes
+    if (
+        config.compute_threads % lanes_per_pair
+        or (bk * bn // 16) % config.compute_threads
     ):
-        raise ValueError("B staging lanes must cover whole rows of eight-channel words")
+        raise ValueError(
+            "Each lane must own complete pairs in the prepared channel tiles"
+        )
+    if config.b_lds_padding not in (0, 8):
+        raise ValueError("Use an LDS row padding of zero or eight BF16 elements")
     if config.traversal_group_m < 1:
         raise ValueError("traversal_group_m must be positive")
     if config.lds_bytes > 65536:
@@ -132,65 +137,78 @@ def validate_config(config, shape=(16, 1024, 8192)):
     return config
 
 
-# The aligned shapes use the schedules measured in the LUT sweep.
-CONFIGS_BY_SHAPE = {
-    (16, 1024, 8192): Config(
-        group_tile_n=32,
-        waves_per_group_n=1,
-        k_unroll=2,
-        right_cache_modifier=0,
-        left_cache_modifier=2,
-    ),
-    (32, 1024, 8192): Config(
-        group_tile_m=32,
-        k_unroll=2,
-    ),
-    (16, 4096, 8192): Config(
-        stage_k=32,
-        traversal_group_m=2,
-        k_unroll=2,
-        right_cache_modifier=1,
-    ),
-    (17, 77, 96): Config(
-        group_tile_n=32,
-        waves_per_group_n=1,
-        split_k=1,
-        k_unroll=2,
-        right_cache_modifier=0,
-    ),
-    (17, 1046, 8224): Config(
-        group_tile_m=32,
-        stage_k=32,
-        right_cache_modifier=1,
-    ),
-    (31, 1025, 8224): Config(
+@dataclass(frozen=True)
+class PairedKWeights:
+    packed: torch.Tensor
+    scales: torch.Tensor
+    channels: int
+
+
+def prepare_paired_k_weights(packed, scales, *, pack_channels=64):
+    """Prepare contiguous pairs for 64- or 128-channel tiles once per weight matrix."""
+    if pack_channels not in (64, 128):
+        raise ValueError("pack_channels must be 64 or 128")
+    if packed.dtype != torch.uint8 or scales.dtype != torch.uint8:
+        raise TypeError("packed weights and scales must be uint8")
+    if packed.ndim != 2 or scales.device != packed.device:
+        raise ValueError("expected checkpoint tensors on the same device")
+    n, packed_k = packed.shape
+    k = 2 * packed_k
+    assert k % MX_BLOCK_K == 0, "MXFP4 requires complete 32-weight groups along K"
+    if min(n, k) <= 0 or scales.shape != (n, k // MX_BLOCK_K):
+        raise ValueError("expected checkpoint weights (N,K/2) and scales (N,K/32)")
+    padding = (-n) % pack_channels
+    if padding:
+        packed = torch.nn.functional.pad(packed, (0, 0, 0, padding))
+        scales = torch.nn.functional.pad(scales, (0, 0, 0, padding))
+    even_channel, odd_channel = packed[0::2].T, packed[1::2].T
+    across_n = packed.new_empty((k, (n + padding) // 2))
+    across_n[0::2] = (even_channel & 15) | (odd_channel << 4)
+    across_n[1::2] = (even_channel >> 4) | (odd_channel & 0xF0)
+    k_lanes = 4 if pack_channels == 64 else 8
+    tiles = (n + padding) // pack_channels
+    pairs = MX_BLOCK_K // (2 * k_lanes)
+    words = pack_channels // 8
+    byte_axes = across_n.view(k // MX_BLOCK_K, pairs, 2, k_lanes, tiles, words, 4)
+    pair_axes = (0, 4, 1, 3, 5, 2, 6)
+    pair_bytes = byte_axes.permute(pair_axes).contiguous()
+    return PairedKWeights(
+        pair_bytes.view(k // MX_BLOCK_K, tiles, pairs, k_lanes * words, 8),
+        scales.T.contiguous(),
+        n,
+    )
+
+
+def default_config(shape, pack_channels=64):
+    m, n, k = shape
+    small = Config(split_k=4 if k >= 256 else 1)
+    wide = Config(
         group_tile_m=32,
         group_tile_n=128,
         waves_per_group_n=4,
-        k_unroll=2,
-        right_cache_modifier=0,
-    ),
-    (1030, 1046, 1024): Config(
-        group_tile_m=128,
-        stage_k=32,
-        waves_per_group_m=2,
-        traversal_group_m=4,
-        split_k=1,
-        k_unroll=2,
-        right_cache_modifier=0,
-    ),
-}
-
-
-def default_config(shape):
-    if shape in CONFIGS_BY_SHAPE:
-        return CONFIGS_BY_SHAPE[shape]
-    return Config(
-        stage_k=32,
-        waves_per_group_n=1,
-        split_k=4 if shape[2] >= 256 else 1,
-        k_unroll=2,
+        left_in_registers=False,
+        split_k=small.split_k,
     )
+    if (n, k) == (5120, 17408) and m in (128, 512):
+        large = replace(
+            wide,
+            group_tile_m=128,
+            waves_per_group_m=2,
+            waves_per_group_n=2,
+            split_k=2,
+            k_unroll=4,
+        )
+        if m == 128:
+            return replace(large, k_unroll=1 if pack_channels == 64 else 2)
+        return replace(
+            large,
+            traversal_group_m=4,
+            split_k=2 if pack_channels == 64 else 1,
+            b_lds_padding=8 if pack_channels == 64 else 0,
+        )
+    if m == 32 or pack_channels == 128:
+        return replace(wide, midpoint_boundary=m == 32 and pack_channels == 64)
+    return replace(small, right_cache_modifier=0 if m == 1 else 2)
 
 
 def _copy_valid_columns(atom, source, destination, coordinates, extent, width):
@@ -225,29 +243,27 @@ def _create_staging_views(
     WAVE_GROUPS_N,
     group_row,
     group_col,
-    RIGHT_IN_REGISTERS,
+    B_LDS_PADDING,
 ):
     WAVE_GROUPS = WAVE_GROUPS_M * WAVE_GROUPS_N
 
     @fx.struct
     class BSharedStorage:
-        b: fx.Array[fx.BFloat16, WAVE_GROUPS * STAGE_K * GROUP_TILE_N, 16]
-
-    @fx.struct
-    class ASharedStorage:
-        a: fx.Array[fx.BFloat16, WAVE_GROUPS * GROUP_TILE_M * (STAGE_K + 8), 16]
+        b: fx.Array[
+            fx.BFloat16, WAVE_GROUPS * STAGE_K * (GROUP_TILE_N + B_LDS_PADDING), 16
+        ]
 
     @fx.struct
     class BothSharedStorage:
         a: fx.Array[fx.BFloat16, WAVE_GROUPS * GROUP_TILE_M * (STAGE_K + 8), 16]
-        b: fx.Array[fx.BFloat16, WAVE_GROUPS * STAGE_K * GROUP_TILE_N, 16]
+        b: fx.Array[
+            fx.BFloat16, WAVE_GROUPS * STAGE_K * (GROUP_TILE_N + B_LDS_PADDING), 16
+        ]
 
-    if fx.const_expr(not LEFT_IN_REGISTERS and not RIGHT_IN_REGISTERS):
-        lds = fx.SharedAllocator().allocate(BothSharedStorage).peek()
-    elif fx.const_expr(not LEFT_IN_REGISTERS):
-        lds = fx.SharedAllocator().allocate(ASharedStorage).peek()
-    elif fx.const_expr(not RIGHT_IN_REGISTERS):
+    if fx.const_expr(LEFT_IN_REGISTERS):
         lds = fx.SharedAllocator().allocate(BSharedStorage).peek()
+    else:
+        lds = fx.SharedAllocator().allocate(BothSharedStorage).peek()
 
     a_group_staging_view = a_group_global_view
     if fx.const_expr(not LEFT_IN_REGISTERS):
@@ -263,27 +279,25 @@ def _create_staging_views(
             )
         )
         a_group_staging_view = fx.slice(a_lds_all, (group_row, group_col, None, None))
-    b_group_staging_view = None
-    if fx.const_expr(not RIGHT_IN_REGISTERS):
-        b_lds_all = lds.b.view(
-            fx.make_layout(
-                (WAVE_GROUPS_M, WAVE_GROUPS_N, GROUP_TILE_N, STAGE_K),
-                (
-                    WAVE_GROUPS_N * STAGE_K * GROUP_TILE_N,
-                    STAGE_K * GROUP_TILE_N,
-                    1,
-                    GROUP_TILE_N,
-                ),
-            )
+    b_lds_all = lds.b.view(
+        fx.make_layout(
+            (WAVE_GROUPS_M, WAVE_GROUPS_N, GROUP_TILE_N, STAGE_K),
+            (
+                WAVE_GROUPS_N * STAGE_K * (GROUP_TILE_N + B_LDS_PADDING),
+                STAGE_K * (GROUP_TILE_N + B_LDS_PADDING),
+                1,
+                GROUP_TILE_N + B_LDS_PADDING,
+            ),
         )
-        # Slice both group axes to select this group's disjoint B tile.
-        b_group_staging_view = fx.slice(b_lds_all, (group_row, group_col, None, None))
+    )
+    # Slice both group axes to select this group's disjoint B tile.
+    b_group_staging_view = fx.slice(b_lds_all, (group_row, group_col, None, None))
 
     return a_group_staging_view, b_group_staging_view
 
 
-def _decode_mxfp4_word(b_packed_word, scale_word, *, shared_scale=False):
-    """Decode eight nibbles with one shared scale byte or eight channel scales."""
+def _decode_mxfp4_word(b_packed_word, scale_word):
+    """Decode eight channel nibbles with their eight E8M0 scale bytes."""
     # The eight little-endian byte entries are twice the E2M1 magnitudes.
     # Each perm_b32 looks up the four even or four odd nibbles in parallel.
     low, high = fx.Uint32(0x03020100), fx.Uint32(0x0C080604)
@@ -298,11 +312,7 @@ def _decode_mxfp4_word(b_packed_word, scale_word, *, shared_scale=False):
         doubled_magnitude = (magnitudes >> (8 * (value_id // 2))) & 255
         # Subtracting 128 applies the E8M0 scale and cancels the table's factor of two.
         value = doubled_magnitude.to(fx.Int32).to(fx.Float32)
-        scale_byte = (
-            scale_word
-            if shared_scale
-            else ((scale_word >> (8 * value_id)) & 255).to(fx.Int32)
-        )
+        scale_byte = ((scale_word >> (8 * value_id)) & 255).to(fx.Int32)
         power = scale_byte - 128
         scaled = fx.Float32(
             llvm.intr_ldexp(fx.Float32.ir_type, value.ir_value(), power.ir_value())
@@ -316,7 +326,7 @@ def _decode_mxfp4_word(b_packed_word, scale_word, *, shared_scale=False):
 
 
 @flyc.kernel
-def _matmul_mxfp4_channel_packed(
+def _matmul_mxfp4_paired_k(
     a: fx.Tensor,
     b_packed: fx.Tensor,
     b_scales: fx.Tensor,
@@ -340,7 +350,9 @@ def _matmul_mxfp4_channel_packed(
     LEFT_IN_REGISTERS: fx.Constexpr,
     GROUP_M: fx.Constexpr,
     SPLIT_K: fx.Constexpr,
-    RIGHT_IN_REGISTERS: fx.Constexpr = False,
+    PACK_CHANNELS: fx.Constexpr,
+    MIDPOINT_BOUNDARY: fx.Constexpr,
+    B_LDS_PADDING: fx.Constexpr,
 ):
     MMA_M, MMA_N, MMA_K = 16, 16, 16
     WAVE_GROUPS = WAVE_GROUPS_M * WAVE_GROUPS_N
@@ -358,17 +370,20 @@ def _matmul_mxfp4_channel_packed(
 
     def lds_barrier():
         # LDS-only ordering; global split-K publication keeps its agent atomics.
-        if fx.const_expr(not LEFT_IN_REGISTERS or not RIGHT_IN_REGISTERS):
-            fx.barrier(address_spaces=lds_address_spaces, scope=barrier_scope)
+        fx.barrier(address_spaces=lds_address_spaces, scope=barrier_scope)
 
     # 1. Bound each buffer by the size of its incoming tensor.
     a_buffer = fx.rocdl.make_buffer_tensor(a, max_size=False)
-    # Preparation pads the last group of eight channels, so every word is aligned.
-    padded_n = fx.ceildiv(n, 8).value * 8
-    packed_width = padded_n // 2
-    b_packed_global_view = fx.make_view(
-        fx.get_iter(b_packed), fx.make_layout((k, packed_width), (packed_width, 1))
+    pack_tiles = fx.ceildiv(n, PACK_CHANNELS).value
+    padded_n = pack_tiles * PACK_CHANNELS
+    PACK_K_LANES = 4 if PACK_CHANNELS == 64 else 8
+    PACK_LANES = PACK_K_LANES * (PACK_CHANNELS // 8)
+    PACK_PAIRS = MX_BLOCK_K // (2 * PACK_K_LANES)
+    # The prepared tensor arrives as (scale group, channel tile, pair, lane, byte).
+    packed_layout = fx.make_ordered_layout(
+        (k // MX_BLOCK_K, pack_tiles, PACK_PAIRS, PACK_LANES, 8), (4, 3, 2, 1, 0)
     )
+    b_packed_global_view = fx.make_view(fx.get_iter(b_packed), packed_layout)
     b_scales_global_view = fx.make_view(
         fx.get_iter(b_scales),
         fx.make_layout((k // MX_BLOCK_K, padded_n), (padded_n, 1)),
@@ -388,13 +403,7 @@ def _matmul_mxfp4_channel_packed(
     # Coordinate views are needed only where a contiguous axis can cross rows.
     REAL_K_STAGES = fx.ceildiv(k, STAGE_K).value
     HAS_EMPTY_K_STAGES = REAL_K_STAGES % SPLIT_K != 0
-    HAS_K_TAIL = k % STAGE_K != 0
     HAS_N_TAIL = n % BLOCK_N != 0
-    if fx.const_expr(HAS_K_TAIL):
-        a_coordinates = fx.make_view(
-            fx.make_int_tuple((0, 0)), fx.make_identity_layout((m, k))
-        )
-        a_coordinate_tiles = fx.flat_divide(a_coordinates, (BLOCK_M, STAGE_K))
     if fx.const_expr(HAS_N_TAIL):
         c_coordinates = fx.make_view(
             fx.make_int_tuple((0, 0)), fx.make_identity_layout((m, n))
@@ -464,20 +473,17 @@ def _matmul_mxfp4_channel_packed(
     copy_128b = fx.make_copy_atom(fx.UniversalCopy128b(), fx.BFloat16)
     copy_16b = fx.make_copy_atom(fx.UniversalCopy16b(), fx.BFloat16)
 
-    if fx.const_expr(not RIGHT_IN_REGISTERS):
-        WORDS_PER_ROW = GROUP_TILE_N // 8
-        K_LANES = THREADS_PER_GROUP // WORDS_PER_ROW
-        ROWS_PER_LANE = STAGE_K // K_LANES
-        # A stage starting between 32-weight boundaries can still share a 16-row span.
-        scale_span = MX_BLOCK_K if STAGE_K % MX_BLOCK_K == 0 else MMA_K
-        ROWS_PER_SCALE = max(1, scale_span // K_LANES)
-        # TODO 1. Select the lane’s eight-channel word within a row.
-        b_channel_word = None
-        if b_channel_word is None:
-            raise NotImplementedError("Fill in b_channel_word.")
-        b_k_lane = thread_id_in_wave_group // WORDS_PER_ROW
-
-        first_channel = output_group_col * GROUP_TILE_N + b_channel_word * 8
+    PACK_TILES_PER_GROUP = GROUP_TILE_N // PACK_CHANNELS
+    PAIR_STEP = THREADS_PER_GROUP // (PACK_LANES * PACK_TILES_PER_GROUP)
+    PAIRS_PER_LANE = PACK_PAIRS // PAIR_STEP
+    owner_lane = thread_id_in_wave_group % PACK_LANES
+    owner_group = thread_id_in_wave_group // PACK_LANES
+    local_pack_tile = owner_group % PACK_TILES_PER_GROUP
+    first_pair = owner_group // PACK_TILES_PER_GROUP
+    channel_word = owner_lane % (PACK_CHANNELS // 8)
+    k_lane = owner_lane // (PACK_CHANNELS // 8)
+    tile_word = local_pack_tile * (PACK_CHANNELS // 8) + channel_word
+    first_channel = output_group_col * GROUP_TILE_N + tile_word * 8
 
     def b_thread_copy(atom, width):
         # The source view starts at this lane’s word, so its local thread is zero.
@@ -486,20 +492,8 @@ def _matmul_mxfp4_channel_packed(
         tile, tv = fx.make_layout_tv(thread_layout, value_layout)
         return fx.make_tiled_copy(atom, tv, tile).get_slice(0)
 
-    if fx.const_expr(not RIGHT_IN_REGISTERS):
-        b_packed_load = fx.make_copy_atom(
-            fx.rocdl.BufferCopy32b(RIGHT_CACHE_MODIFIER), fx.Uint8
-        )
-        b_scale_load = fx.make_copy_atom(
-            fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER), fx.Uint8
-        )
-        b_packed_thread_copy = b_thread_copy(b_packed_load, 4)
-        b_scale_thread_copy = b_thread_copy(b_scale_load, 8)
-    else:
-        b_byte_load = fx.make_copy_atom(
-            fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8
-        )
-        b_byte_thread_copy = b_thread_copy(b_byte_load, 1)
+    b_load = fx.make_copy_atom(fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER), fx.Uint8)
+    b_thread_load = b_thread_copy(b_load, 8)
 
     # The first global A tile supplies the full-stage shape (GROUP_TILE_M, STAGE_K).
     # load_stage selects the actual source using block_row, group_row, and tile_k.
@@ -518,7 +512,7 @@ def _matmul_mxfp4_channel_packed(
         WAVE_GROUPS_N,
         group_row,
         group_col,
-        RIGHT_IN_REGISTERS,
+        B_LDS_PADDING,
     )
 
     thread_mma = mma.thr_slice(thread_id_in_wave_group)
@@ -559,29 +553,8 @@ def _matmul_mxfp4_channel_packed(
         ).get_slice(thread_id_in_wave_group)
     a_global_destination = a_global_thread_copy.retile(a_staging_fragment)
 
-    if fx.const_expr(not RIGHT_IN_REGISTERS):
-        b_packed_staging_fragment = fx.make_rmem_tensor(ROWS_PER_LANE, fx.Uint32)
-        b_scale_staging_fragment = fx.make_rmem_tensor(
-            ROWS_PER_LANE // ROWS_PER_SCALE, fx.Uint64
-        )
-    else:
-        B_COLUMNS_PER_THREAD = GROUP_TILE_N // (MMA_N * WAVES_N)
-        WORDS_PER_COLUMN = STAGE_K // 8
-        ROWS_PER_SCALE_SLOT = MX_BLOCK_K if STAGE_K % MX_BLOCK_K == 0 else MMA_K
-        SCALE_SLOTS_PER_COLUMN = STAGE_K // ROWS_PER_SCALE_SLOT
-        b_packed_staging_fragment = fx.make_rmem_tensor(
-            B_COLUMNS_PER_THREAD * WORDS_PER_COLUMN, fx.Uint32
-        )
-        b_scale_staging_fragment = fx.make_rmem_tensor(
-            B_COLUMNS_PER_THREAD * SCALE_SLOTS_PER_COLUMN, fx.Uint8
-        )
-        wave_n = thread_id_in_wave_group // 32 // WAVES_M
-        # WMMA duplicates its sixteen B columns in the two half-waves.
-        first_wmma_column = (
-            output_group_col * GROUP_TILE_N
-            + wave_n * MMA_N
-            + thread_id_in_wave_group % MMA_N
-        )
+    b_packed_staging_fragment = fx.make_rmem_tensor(2 * PAIRS_PER_LANE, fx.Uint32)
+    b_scale_staging_fragment = fx.make_rmem_tensor(1, fx.Uint64)
 
     # MMA copies for A and B.
     a_group_staging_tiled = fx.flat_divide(a_group_staging_view, (GROUP_TILE_M, MMA_K))
@@ -603,118 +576,61 @@ def _matmul_mxfp4_channel_packed(
         )
         a_r_destination = a_lds2reg_thread_copy.retile(a_r_tile)
 
-    if fx.const_expr(not RIGHT_IN_REGISTERS):
-        b_group_staging_tiled = fx.flat_divide(
-            b_group_staging_view, (GROUP_TILE_N, MMA_K)
-        )
+    b_group_staging_tiled = fx.flat_divide(b_group_staging_view, (GROUP_TILE_N, MMA_K))
 
-        # One K=16 slice of B determines the operand register shape.
-        b_group_staging_initial_view = fx.slice(
-            b_group_staging_tiled, (None, None, 0, 0)
-        )
+    # One K=16 slice of B determines the operand register shape.
+    b_group_staging_initial_view = fx.slice(b_group_staging_tiled, (None, None, 0, 0))
 
-        b_group_staging2reg_copy_plan = fx.make_tiled_copy_B(copy_16b, mma)
+    b_group_staging2reg_copy_plan = fx.make_tiled_copy_B(copy_16b, mma)
 
-        b_lds2reg_thread_copy = b_group_staging2reg_copy_plan.get_slice(
-            thread_id_in_wave_group
-        )
+    b_lds2reg_thread_copy = b_group_staging2reg_copy_plan.get_slice(
+        thread_id_in_wave_group
+    )
 
-        b_r_tile = thread_mma.make_fragment_B(b_group_staging_initial_view)
+    b_r_tile = thread_mma.make_fragment_B(b_group_staging_initial_view)
 
-        b_r_destination = b_lds2reg_thread_copy.retile(b_r_tile)
-    else:
-        # Use the logical (N,K) shape to derive the register layout of operand B.
-        b_model = fx.make_view(
-            fx.get_iter(a_group_staging_view),
-            fx.make_layout((GROUP_TILE_N, STAGE_K), (1, GROUP_TILE_N)),
-        )
-        b_compute_fragment = thread_mma.make_fragment_B(b_model)
-        b_compute_tiled = fx.flat_divide(
-            b_compute_fragment, (MMA_K, B_COLUMNS_PER_THREAD, 1)
-        )
-        b_stage_tiles = fx.flat_divide(b_model, (GROUP_TILE_N, MMA_K))
-        b_mma_model = fx.slice(b_stage_tiles, (None, None, 0, 0))
-        b_r_tile = thread_mma.make_fragment_B(b_mma_model)
-        b_r_destination = b_r_tile
+    b_r_destination = b_lds2reg_thread_copy.retile(b_r_tile)
 
-    def b_lane_view(buffer, offset, width, buffer_bytes, column, stride=1):
+    def b_lane_view(buffer, offset, buffer_bytes):
         if fx.const_expr(padded_n % BLOCK_N != 0):
             # A lane past the padded row reads zero from the bounded buffer.
-            offset = (column < padded_n).select(offset, buffer_bytes)
+            offset = (first_channel < padded_n).select(offset, buffer_bytes)
         return fx.make_view(
             fx.get_iter(buffer) + offset,
-            fx.make_layout((1, width), (width, stride)),
+            fx.make_layout((1, 8), (8, 1)),
         )
 
     def prefetch_b_for_lds(stage_first_k):
-        first_row = stage_first_k + b_k_lane
-        for slot in fx.range_constexpr(ROWS_PER_LANE):
-            row = first_row + slot * K_LANES
-            # The nibble offset may need one more address bit than the byte offset.
-            if fx.const_expr(REAL_K_STAGES * STAGE_K * padded_n > (1 << 31)):
-                row = row.to(fx.Int64)
-            packed_offset = (row * padded_n + first_channel) // 2
-            packed_lane_view = b_lane_view(
-                b_packed_buffer, packed_offset, 4, k * packed_width, first_channel
+        packed_stage = stage_first_k // MX_BLOCK_K
+        first_k = stage_first_k + first_pair * 2 * PACK_K_LANES + k_lane
+        for pair in fx.range_constexpr(PAIRS_PER_LANE):
+            tile_index = (
+                packed_stage * pack_tiles
+                + output_group_col * PACK_TILES_PER_GROUP
+                + local_pack_tile
             )
-            packed_source = b_packed_thread_copy.partition_S(packed_lane_view)
-            packed_word = fx.make_fragment_like(packed_source)
-            fx.copy(b_packed_load, packed_source, packed_word)
-            b_packed_staging_fragment[slot] = fx.memref_load_vec(packed_word).bitcast(
-                fx.Uint32
-            )[0]
-        for slot in fx.range_constexpr(ROWS_PER_LANE // ROWS_PER_SCALE):
-            scale_row = (first_row + slot * ROWS_PER_SCALE * K_LANES) // MX_BLOCK_K
-            scale_offset = scale_row * padded_n + first_channel
-            scale_lane_view = b_lane_view(
-                b_scales_buffer,
-                scale_offset,
-                8,
-                (k // MX_BLOCK_K) * padded_n,
-                first_channel,
-            )
-            scale_source = b_scale_thread_copy.partition_S(scale_lane_view)
-            scale_word = fx.make_fragment_like(scale_source)
-            fx.copy(b_scale_load, scale_source, scale_word)
-            b_scale_staging_fragment[slot] = fx.memref_load_vec(scale_word).bitcast(
-                fx.Uint64
-            )[0]
+            pair_offset = (
+                (tile_index * PACK_PAIRS + pair * PAIR_STEP + first_pair) * PACK_LANES
+                + owner_lane
+            ) * 8
+            pair_view = b_lane_view(b_packed_buffer, pair_offset, k * (padded_n // 2))
+            pair_source = b_thread_load.partition_S(pair_view)
+            pair_register = fx.make_fragment_like(pair_source)
+            fx.copy(b_load, pair_source, pair_register)
+            words = fx.memref_load_vec(pair_register).bitcast(fx.Uint32)
+            for part in fx.range_constexpr(2):
+                b_packed_staging_fragment[2 * pair + part] = words[part]
 
-    def prefetch_b_for_registers(stage_first_k):
-        for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):
-            column = first_wmma_column + column_slot * MMA_N * WAVES_N
-            nibble_shift = (column % 2) * 4
-            for scale_slot in fx.range_constexpr(SCALE_SLOTS_PER_COLUMN):
-                first_k = stage_first_k + scale_slot * ROWS_PER_SCALE_SLOT
-                offset = (first_k // MX_BLOCK_K) * padded_n + column
-                scale_view = b_lane_view(
-                    b_scales_buffer, offset, 1, (k // MX_BLOCK_K) * padded_n, column
-                )
-                scale_source = b_byte_thread_copy.partition_S(scale_view)
-                scale_register = fx.make_fragment_like(scale_source)
-                fx.copy(b_byte_load, scale_source, scale_register)
-                b_scale_staging_fragment[
-                    column_slot * SCALE_SLOTS_PER_COLUMN + scale_slot
-                ] = scale_register[0]
-            for word_slot in fx.range_constexpr(WORDS_PER_COLUMN):
-                first_k = stage_first_k + word_slot * 8
-                offset = first_k * packed_width + column // 2
-                # One byte from each K row holds this channel and its neighbor.
-                packed_view = b_lane_view(
-                    b_packed_buffer, offset, 8, k * packed_width, column, packed_width
-                )
-                packed_source = b_byte_thread_copy.partition_S(packed_view)
-                packed_bytes = fx.make_fragment_like(packed_source)
-                fx.copy(b_byte_load, packed_source, packed_bytes)
-                word = fx.Uint32(0)
-                for i in fx.range_constexpr(8):
-                    code = (
-                        fx.Uint8(packed_bytes[i]).to(fx.Uint32) >> nibble_shift
-                    ) & 15
-                    word = word | (code << (4 * i))
-                b_packed_staging_fragment[
-                    column_slot * WORDS_PER_COLUMN + word_slot
-                ] = word
+        scale_offset = (first_k // MX_BLOCK_K) * padded_n + first_channel
+        scale_view = b_lane_view(
+            b_scales_buffer, scale_offset, (k // MX_BLOCK_K) * padded_n
+        )
+        scale_source = b_thread_load.partition_S(scale_view)
+        scale_register = fx.make_fragment_like(scale_source)
+        fx.copy(b_load, scale_source, scale_register)
+        b_scale_staging_fragment[0] = fx.memref_load_vec(scale_register).bitcast(
+            fx.Uint64
+        )[0]
 
     def load_nonempty_stage(tile_k):
         a_block_view = fx.slice(a_block_tiles, (None, None, block_row, tile_k))
@@ -722,42 +638,8 @@ def _matmul_mxfp4_channel_packed(
         a_group_view = fx.slice(a_group_tiles, (None, None, group_row, 0))
         a_source = a_global_thread_copy.partition_S(a_group_view)
 
-        stage_first_k = tile_k * STAGE_K
-        if fx.const_expr(RIGHT_IN_REGISTERS):
-            prefetch_b_for_registers(stage_first_k)
-        else:
-            prefetch_b_for_lds(stage_first_k)
-
-        if fx.const_expr(HAS_K_TAIL):
-            # A's extra K columns can alias the next row, including nonfinite values.
-            is_k_tail = tile_k == REAL_K_STAGES - 1
-            tail = scf.IfOp(is_k_tail.ir_value(), [], has_else=True)
-            with ir.InsertionPoint(tail.then_block):
-                coordinate_block = fx.slice(
-                    a_coordinate_tiles, (None, None, block_row, tile_k)
-                )
-                coordinate_groups = fx.flat_divide(
-                    coordinate_block, (GROUP_TILE_M, STAGE_K)
-                )
-                group_coordinates = fx.slice(
-                    coordinate_groups, (None, None, group_row, 0)
-                )
-                a_global_destination.fill(0)
-                thread_coordinates = a_global_thread_copy.partition_S(group_coordinates)
-                _copy_valid_columns(
-                    a_gmem_load,
-                    a_source,
-                    a_global_destination,
-                    thread_coordinates,
-                    k,
-                    8,
-                )
-                scf.yield_([])
-            with ir.InsertionPoint(tail.else_block):
-                fx.copy(a_gmem_load, a_source, a_global_destination)
-                scf.yield_([])
-        else:
-            fx.copy(a_gmem_load, a_source, a_global_destination)
+        prefetch_b_for_lds(tile_k * STAGE_K)
+        fx.copy(a_gmem_load, a_source, a_global_destination)
 
     def load_stage(tile_k):
         if fx.const_expr(HAS_EMPTY_K_STAGES):
@@ -772,46 +654,25 @@ def _matmul_mxfp4_channel_packed(
             load_nonempty_stage(tile_k)
 
     def publish_b_to_lds():
-        for slot in fx.range_constexpr(ROWS_PER_LANE):
-            word = slot * THREADS_PER_GROUP + thread_id_in_wave_group
+        first_lds_k = first_pair * 2 * PACK_K_LANES + k_lane
+        for slot in fx.range_constexpr(2 * PAIRS_PER_LANE):
+            lds_k = (
+                first_lds_k
+                + (slot // 2) * (2 * PAIR_STEP * PACK_K_LANES)
+                + (slot % 2) * PACK_K_LANES
+            )
+            lds_word = lds_k * ((GROUP_TILE_N + B_LDS_PADDING) // 8) + tile_word
+            scale_word = fx.Uint64(b_scale_staging_fragment[0])
             b_packed_word = fx.Uint32(b_packed_staging_fragment[slot])
-            # TODO 2. Select the scale word shared by these K slots.
-            scale_slot = None
-            if scale_slot is None:
-                raise NotImplementedError("Fill in scale_slot.")
-            scale_word = fx.Uint64(b_scale_staging_fragment[scale_slot])
             values = _decode_mxfp4_word(b_packed_word, scale_word)
             b_decoded_fragment = fx.make_rmem_tensor(8, fx.BFloat16)
             for value_id in fx.range_constexpr(8):
                 b_decoded_fragment[value_id] = values[value_id]
             b_lds_destination = fx.make_view(
-                fx.get_iter(b_group_staging_view) + word * 8,
+                fx.get_iter(b_group_staging_view) + lds_word * 8,
                 fx.make_layout(8, 1),
             )
             fx.copy(copy_128b, b_decoded_fragment, b_lds_destination)
-
-    def publish_b_to_registers():
-        for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):
-            for word_slot in fx.range_constexpr(WORDS_PER_COLUMN):
-                scale_slot = word_slot * 8 // ROWS_PER_SCALE_SLOT
-                scale_byte = fx.Uint8(
-                    b_scale_staging_fragment[
-                        column_slot * SCALE_SLOTS_PER_COLUMN + scale_slot
-                    ]
-                ).to(fx.Int32)
-                word = fx.Uint32(
-                    b_packed_staging_fragment[
-                        column_slot * WORDS_PER_COLUMN + word_slot
-                    ]
-                )
-                values = _decode_mxfp4_word(word, scale_byte, shared_scale=True)
-                for i in fx.range_constexpr(8):
-                    local_k = word_slot * 8 + i  # noqa: F841 (practice TODO)
-                    # TODO 3. Place this K value in the lane's WMMA B fragment.
-                    b_register_coordinate = None
-                    if b_register_coordinate is None:
-                        raise NotImplementedError("Fill in b_register_coordinate.")
-                    b_compute_fragment[b_register_coordinate] = values[i]
 
     def publish_stage():
         if fx.const_expr(LEFT_IN_REGISTERS):
@@ -819,10 +680,7 @@ def _matmul_mxfp4_channel_packed(
             fx.copy(copy_16b, a_staging_fragment, a_compute_fragment)
         else:
             fx.copy(copy_128b, a_staging_fragment, a_staging_destination)
-        if fx.const_expr(RIGHT_IN_REGISTERS):
-            publish_b_to_registers()
-        else:
-            publish_b_to_lds()
+        publish_b_to_lds()
         lds_barrier()
 
     def compute_stage():
@@ -835,14 +693,14 @@ def _matmul_mxfp4_channel_packed(
             else:
                 a_mma_view = fx.slice(a_group_staging_tiled, (None, None, 0, inner_k))
                 a_source = a_lds2reg_thread_copy.partition_S(a_mma_view)
-            if fx.const_expr(not RIGHT_IN_REGISTERS):
-                b_mma_view = fx.slice(b_group_staging_tiled, (None, None, 0, inner_k))
-                b_source = b_lds2reg_thread_copy.partition_S(b_mma_view)
-            else:
-                b_source = fx.slice(b_compute_tiled, (None, None, None, 0, 0, inner_k))
+            b_mma_view = fx.slice(b_group_staging_tiled, (None, None, 0, inner_k))
+            b_source = b_lds2reg_thread_copy.partition_S(b_mma_view)
             fx.copy(copy_16b, a_source, a_r_destination)
             fx.copy(copy_16b, b_source, b_r_destination)
             fx.gemm(mma_atom, c_accum, a_r_tile, b_r_tile, c_accum)
+            at_midpoint = inner_k == 0
+            if fx.const_expr(MIDPOINT_BOUNDARY and at_midpoint):
+                fx.rocdl.sched_barrier(0)
 
     # Prime one stage, then prefetch the next stage before consuming the current one.
     # Equal ceiling-counted slots cover K once. Surplus stages load zeros.
@@ -968,7 +826,7 @@ def _matmul_mxfp4_channel_packed(
 
 
 @flyc.jit
-def _launch_matmul_mxfp4_channel_packed(
+def _launch_matmul_mxfp4_paired_k(
     a: fx.Tensor,
     b_packed: fx.Tensor,
     b_scales: fx.Tensor,
@@ -993,7 +851,9 @@ def _launch_matmul_mxfp4_channel_packed(
     LEFT_IN_REGISTERS: fx.Constexpr,
     GROUP_M: fx.Constexpr,
     SPLIT_K: fx.Constexpr,
-    RIGHT_IN_REGISTERS: fx.Constexpr = False,
+    PACK_CHANNELS: fx.Constexpr,
+    MIDPOINT_BOUNDARY: fx.Constexpr,
+    B_LDS_PADDING: fx.Constexpr,
 ):
     WAVE_GROUPS = WAVE_GROUPS_M * WAVE_GROUPS_N
     BLOCK_M = GROUP_TILE_M * WAVE_GROUPS_M
@@ -1001,7 +861,7 @@ def _launch_matmul_mxfp4_channel_packed(
     THREADS_PER_GROUP = 32 * WAVES_M * WAVES_N
     THREADS_PER_BLOCK = THREADS_PER_GROUP * WAVE_GROUPS
     assert k % MX_BLOCK_K == 0, "MXFP4 requires complete 32-weight groups along K"
-    _matmul_mxfp4_channel_packed(
+    _matmul_mxfp4_paired_k(
         a,
         b_packed,
         b_scales,
@@ -1022,7 +882,9 @@ def _launch_matmul_mxfp4_channel_packed(
         RIGHT_CACHE_MODIFIER=RIGHT_CACHE_MODIFIER,
         LEFT_CACHE_MODIFIER=LEFT_CACHE_MODIFIER,
         LEFT_IN_REGISTERS=LEFT_IN_REGISTERS,
-        RIGHT_IN_REGISTERS=RIGHT_IN_REGISTERS,
+        PACK_CHANNELS=PACK_CHANNELS,
+        MIDPOINT_BOUNDARY=MIDPOINT_BOUNDARY,
+        B_LDS_PADDING=B_LDS_PADDING,
         GROUP_M=GROUP_M,
         SPLIT_K=SPLIT_K,
     ).launch(
@@ -1095,38 +957,7 @@ def _capture_id(stream):
     return identifier.value + 1  # Reserve zero for ordinary eager calls.
 
 
-@dataclass(frozen=True)
-class ChannelPackedWeights:
-    packed: torch.Tensor
-    scales: torch.Tensor
-    channels: int
-
-
-def prepare_channel_packed_weights(packed, scales):
-    """Repack checkpoint nibbles across N once per weight matrix."""
-    if packed.dtype != torch.uint8 or scales.dtype != torch.uint8:
-        raise TypeError("packed weights and scales must be uint8")
-    if packed.ndim != 2 or scales.device != packed.device:
-        raise ValueError("expected checkpoint tensors on the same device")
-    n, packed_k = packed.shape
-    k = 2 * packed_k
-    assert k % MX_BLOCK_K == 0, "MXFP4 requires complete 32-weight groups along K"
-    if min(n, k) <= 0 or scales.shape != (n, k // MX_BLOCK_K):
-        raise ValueError("expected checkpoint weights (N,K/2) and scales (N,K/32)")
-    padding = (-n) % 8
-    if padding:
-        packed = torch.nn.functional.pad(packed, (0, 0, 0, padding))
-        scales = torch.nn.functional.pad(scales, (0, 0, 0, padding))
-    even_channel, odd_channel = packed[0::2].T, packed[1::2].T
-    across_n = packed.new_empty((k, (n + padding) // 2))
-    across_n[0::2] = (even_channel & 15) | (odd_channel << 4)
-    across_n[1::2] = (even_channel >> 4) | (odd_channel & 0xF0)
-    return ChannelPackedWeights(
-        across_n, scales.T.clone(memory_format=torch.contiguous_format), n
-    )
-
-
-def matmul_mxfp4_channel_packed(
+def matmul_mxfp4_paired_k(
     activations,
     weights,
     *,
@@ -1165,26 +996,36 @@ def matmul_mxfp4_channel_packed(
         if tensor.is_neg():
             raise ValueError(f"{name} must not be a negative view")
         if torch.is_grad_enabled() and tensor.requires_grad:
-            raise RuntimeError("matmul_mxfp4_channel_packed does not support autograd")
+            raise RuntimeError("matmul_mxfp4_paired_k does not support autograd")
     if a.ndim != 2:
         raise ValueError("activations must be a 2-D row-major matrix")
     m, k = a.shape
-    if b_packed.ndim != 2 or b_scales.ndim != 2:
-        raise ValueError("packed weights and scales must both be 2-D")
+    if b_packed.ndim != 5 or b_scales.ndim != 2:
+        raise ValueError(
+            "expected paired bytes (K/32, tiles, pairs, lanes, 8) and scales (K/32, P)"
+        )
+    lanes = b_packed.shape[3]
+    if lanes not in (32, 128):
+        raise ValueError("expected 32 or 128 packed lane records")
+    pack_channels = 64 if lanes == 32 else 128
     shape = (m, n, k)
     if config is None:
-        config = default_config(shape)
-    validate_config(config, shape)
-    padded_n = n + (-n) % 8
-    if b_packed.shape != (k, padded_n // 2) or b_scales.shape != (
+        config = default_config(shape, pack_channels)
+    validate_config(config, shape, pack_channels)
+    tiles = math.ceil(n / pack_channels)
+    pairs = 4 if pack_channels == 64 else 2
+    if b_packed.shape != (
         k // MX_BLOCK_K,
-        padded_n,
-    ):
+        tiles,
+        pairs,
+        lanes,
+        8,
+    ) or b_scales.shape != (k // MX_BLOCK_K, tiles * pack_channels):
         raise ValueError(
             "prepared weight dimensions do not match activations and channel count"
         )
-    if b_packed.data_ptr() % 4 or b_scales.data_ptr() % 8:
-        raise ValueError("prepared weight and scale rows must be word-aligned")
+    if b_packed.data_ptr() % 8 or b_scales.data_ptr() % 8:
+        raise ValueError("weight pairs and scale words must be 8-byte aligned")
     if c is not None:
         if type(c) not in (torch.Tensor, torch.nn.Parameter):
             raise TypeError("out must be a torch.Tensor")
@@ -1198,7 +1039,7 @@ def matmul_mxfp4_channel_packed(
         ):
             raise ValueError("out must be contiguous on the input device")
         if torch.is_grad_enabled() and c.requires_grad:
-            raise RuntimeError("matmul_mxfp4_channel_packed does not support autograd")
+            raise RuntimeError("matmul_mxfp4_paired_k does not support autograd")
         output_start = c.data_ptr()
         output_stop = output_start + c.numel() * c.element_size()
         for name, tensor in (
@@ -1235,7 +1076,7 @@ def matmul_mxfp4_channel_packed(
                 _capture_id(current_stream),
             )
             partials, counters = (storage[:-16] for storage in workspace)
-        _launch_matmul_mxfp4_channel_packed(
+        _launch_matmul_mxfp4_paired_k(
             a,
             b_packed,
             b_scales,
@@ -1257,7 +1098,9 @@ def matmul_mxfp4_channel_packed(
             RIGHT_CACHE_MODIFIER=config.right_cache_modifier,
             LEFT_CACHE_MODIFIER=config.left_cache_modifier,
             LEFT_IN_REGISTERS=config.left_in_registers,
-            RIGHT_IN_REGISTERS=config.right_in_registers,
+            PACK_CHANNELS=pack_channels,
+            MIDPOINT_BOUNDARY=config.midpoint_boundary,
+            B_LDS_PADDING=config.b_lds_padding,
             GROUP_M=config.traversal_group_m,
             SPLIT_K=config.split_k,
         )
@@ -1327,11 +1170,13 @@ def _gpu_input(tensor, poison=None):
     return view
 
 
-def _check_matmul(inputs, b_bf16_cpu, config, *, poison=False):
+def _check_matmul(inputs, b_bf16_cpu, config, *, pack_channels=64, poison=False):
     a_cpu, b_packed_cpu, b_scales_cpu = inputs
     a = _gpu_input(a_cpu, float("nan") if poison else None)
-    prepared = prepare_channel_packed_weights(b_packed_cpu, b_scales_cpu)
-    weights = ChannelPackedWeights(
+    prepared = prepare_paired_k_weights(
+        b_packed_cpu, b_scales_cpu, pack_channels=pack_channels
+    )
+    weights = PairedKWeights(
         _gpu_input(prepared.packed, 255 if poison else None),
         _gpu_input(prepared.scales, 255 if poison else None),
         prepared.channels,
@@ -1342,7 +1187,7 @@ def _check_matmul(inputs, b_bf16_cpu, config, *, poison=False):
     c = storage[:-16].view(m, n)
     for _ in range(2):
         c.fill_(float("nan"))
-        assert matmul_mxfp4_channel_packed(a, weights, out=c, config=config) is c
+        assert matmul_mxfp4_paired_k(a, weights, out=c, config=config) is c
     torch.cuda.synchronize()
     expected = (a_cpu.float() @ b_bf16_cpu.float()).to(torch.bfloat16)
     torch.testing.assert_close(
@@ -1357,18 +1202,19 @@ def _check_matmul(inputs, b_bf16_cpu, config, *, poison=False):
     return c
 
 
-def solve(shape=ALIGNED_SHAPES[1], seed=13, config=None, *, poison=False):
+def solve(shape=TRACE_SHAPE, seed=13, config=None, *, pack_channels=64, poison=False):
     m, n, k = shape
     generator = torch.Generator().manual_seed(seed)
     a_cpu = torch.randn((m, k), generator=generator).to(torch.bfloat16)
     b_cpu = torch.randn((k, n), generator=generator).to(torch.bfloat16)
     b_packed_cpu, b_scales_cpu, b_bf16_cpu = quantize_mxfp4(b_cpu)
     if config is None:
-        config = default_config(shape)
+        config = default_config(shape, pack_channels)
     c = _check_matmul(
         (a_cpu, b_packed_cpu, b_scales_cpu),
         b_bf16_cpu,
         config,
+        pack_channels=pack_channels,
         poison=poison,
     )
     return {
@@ -1377,152 +1223,74 @@ def solve(shape=ALIGNED_SHAPES[1], seed=13, config=None, *, poison=False):
         "decode": "lut",
         "first_four": c[0, :4].cpu().tolist(),
         "last_value": c[-1, -1].item(),
-        "prepared_packed_bytes": k * (n + (-n) % 8) // 2,
-        "prepared_scale_bytes": k // MX_BLOCK_K * (n + (-n) % 8),
+        "prepared_packed_bytes": k * (n + (-n) % pack_channels) // 2,
+        "prepared_scale_bytes": k // MX_BLOCK_K * (n + (-n) % pack_channels),
         "dense_reference_bytes": b_bf16_cpu.numel() * b_bf16_cpu.element_size(),
         "runtime_dense_temporary_bytes": 0,
     }
 
 
-def check_channel_word():
-    # Lane 3 owns channels 24..31 in a 64-channel, single-wave tile.
-    codes = torch.arange(64, dtype=torch.uint8) % 8
-    packed = (codes | (codes << 4))[:, None].expand(64, 32).contiguous()
-    scales = torch.stack((127 + codes % 2, 126 + codes % 2), dim=1)
-    prepared = prepare_channel_packed_weights(packed, scales)
-    assert prepared.packed[4, 12:16].tolist() == [0x10, 0x32, 0x54, 0x76]
-    assert prepared.scales[0, 24:32].tolist() == [127, 128] * 4
-    a = torch.zeros((1, 64), dtype=torch.bfloat16)
-    a[0, 4] = a[0, 36] = 1
-    dense = torch_dequantize_mxfp4(packed, scales, (64, 64))
-    for direct_b in (False, True):
-        config = replace(default_config((1, 64, 64)), right_in_registers=direct_b)
-        assert config.lds_bytes == (0 if direct_b else 32 * 64 * 2)
-        c = _check_matmul((a, packed, scales), dense, config)
-        assert c[0, 27].item() == 4.5
+def check_pair():
+    # Lane 3 reads opposite word patterns at K=0 and K=4.
+    channel = torch.arange(128, dtype=torch.uint8) % 8
+    packed = torch.zeros((128, 32), dtype=torch.uint8)
+    packed[:, 0] = 7 - channel
+    packed[:, 2] = channel
+    scales = torch.full((128, 2), 127, dtype=torch.uint8)
+    scales[27, 0] = 128
+    prepared = prepare_paired_k_weights(packed, scales)
+    assert prepared.packed[0, 0, 0, 3].tolist() == [
+        0x67,
+        0x45,
+        0x23,
+        0x01,
+        0x10,
+        0x32,
+        0x54,
+        0x76,
+    ]
+    a = torch.zeros((32, 64), dtype=torch.bfloat16)
+    a[0, 0] = a[0, 4] = 1
+    dense = torch_dequantize_mxfp4(packed, scales, (64, 128))
+    c = _check_matmul((a, packed, scales), dense, default_config(TRACE_SHAPE))
+    assert c[0, 27].item() == 7.0
+    return c[0, 27].item()
 
 
 def check_edges():
-    check_channel_word()
-    # One packed word from the register lookup walkthrough.
-    a = torch.eye(8, 32, dtype=torch.bfloat16)
-    b_packed = torch.tensor([[0x91, 0xB2, 0xD4, 0xF6]], dtype=torch.uint8).repeat(1, 4)
-    b_scales = torch.full((1, 1), 126, dtype=torch.uint8)
-    word = torch.tensor(
-        [0.25, -0.25, 0.5, -0.75, 1.0, -1.5, 2.0, -3.0], dtype=torch.bfloat16
-    )
-    c = _check_matmul(
-        (a, b_packed, b_scales),
-        word.repeat(4).view(32, 1),
-        default_config((8, 1, 32)),
-        poison=True,
-    )
-    torch.testing.assert_close(c.cpu()[:, 0], word, rtol=0, atol=0)
-
-    # Scale 127 keeps these E2M1 midpoints and odd codes directly visible.
-    trace = torch.tensor(
-        [0.5, 1.5, 3.0, 0.25, 0.75, 1.25, 1.75, 2.5, 3.5, 5.0],
-        dtype=torch.bfloat16,
-    ).view(-1, 1)
-    trace = torch.cat((trace, trace.new_zeros((22, 1))))
-    b_packed, b_scales, _ = quantize_mxfp4(trace)
-    assert (
-        b_scales.item() == 127
-        and b_packed[0].tolist() == [0x31, 0x05, 0x22, 0x44, 0x66] + [0] * 11
-    )
-
-    for registers in (True, False):
-        config = Config(
-            group_tile_m=16,
-            group_tile_n=32,
-            stage_k=64,
-            waves_per_group_n=1,
-            split_k=4,
-            k_unroll=2,
-            left_in_registers=registers,
-        )
-        for suffix in range(1, 8):
-            for n in (suffix, 32 + suffix):
-                solve((3, n, 96), config=config, poison=True)
-
-        # Padding 63 channels to 64 fills the final tile with one unused nibble.
-        solve((3, 63, 96), config=config, poison=True)
-
-        # A's first row must stay finite even though the next row contains NaN.
-        a = torch.ones((2, 32), dtype=torch.bfloat16)
-        a[1].fill_(float("nan"))
-        b_packed = torch.full((9, 32 // 2), 0x22, dtype=torch.uint8)
-        b_scales = torch.full((9, 1), 127, dtype=torch.uint8)
-        b_scales[-1, 0] = 255
-        dense = torch_dequantize_mxfp4(b_packed, b_scales, (32, 9))
-        for direct_b in (False, True):
-            _check_matmul(
-                (a, b_packed, b_scales),
-                dense,
-                replace(config, right_in_registers=direct_b),
-                poison=True,
-            )
-
-    # Four independent waves may partition either axis of a block.
-    single_wave = Config(waves_per_group_n=1, stage_k=32)
-    for groups_m, groups_n in ((4, 1), (1, 4)):
-        config = replace(single_wave, wave_groups_m=groups_m, wave_groups_n=groups_n)
-        solve((67, 259, 96), config=config, poison=True)
-
-    # Cover half-block scales, multiple groups, and a tile that permits only direct B.
-    direct = Config(right_in_registers=True, waves_per_group_n=1)
-    for shape, config in (
-        ((5, 1, 32), replace(direct, stage_k=16)),
-        ((17, 77, 128), replace(direct, stage_k=48)),
-        (
-            (17, 113, 160),
-            replace(direct, wave_groups_m=2, wave_groups_n=2, left_in_registers=False),
-        ),
-        (
-            (7, 33, 96),
-            replace(
-                direct,
-                group_tile_m=64,
-                group_tile_n=32,
-                stage_k=16,
-                waves_per_group_m=4,
-                waves_per_group_n=2,
-            ),
-        ),
-    ):
-        solve(shape, config=config, poison=True)
+    for width in (64, 128):
+        for m, n, k in (
+            (1, 1, 32),
+            (32, 63, 64),
+            (32, 65, 96),
+            (33, 129, 96),
+            (17, 193, 128),
+        ):
+            cfg = replace(default_config((m, n, k), width), split_k=4, b_lds_padding=8)
+            solve((m, n, k), config=cfg, pack_channels=width, poison=True)
 
 
 def main():
     if globals().get("_COURSE_CHECK_ONLY", False):
-        check_channel_word()
+        check_pair()
         for shape in SHAPES:
             print("Exercise passed:", solve(shape), flush=True)
         return
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--shape", type=int, nargs=3, default=EDGE_SHAPES[0])
-    parser.add_argument(
-        "--check-only", action="store_true", help="Run correctness checks"
-    )
+    parser.add_argument("--shape", type=int, nargs=3, default=TRACE_SHAPE)
+    parser.add_argument("--pack-channels", type=int, choices=(64, 128), default=64)
     parser.add_argument("--edge-checks", action="store_true")
-    parser.add_argument(
-        "--right-in-registers",
-        action="store_true",
-        help="Decode directly into the WMMA B fragment",
-    )
     args = parser.parse_args()
-    shape = tuple(args.shape)
-    if min(shape) <= 0:
-        parser.error("M, N, and K must be positive")
-    config = replace(default_config(shape), right_in_registers=args.right_in_registers)
-    print("Exercise passed:", solve(shape, config=config), flush=True)
+    print("Lane 3 checkpoint C[0,27] =", check_pair(), flush=True)
+    print(
+        "Exercise passed:",
+        solve(tuple(args.shape), pack_channels=args.pack_channels),
+        flush=True,
+    )
     if args.edge_checks:
         check_edges()
-        print("MXFP4 edge checks passed", flush=True)
+        print("Paired-K edge checks passed", flush=True)
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except NotImplementedError as error:
-        raise SystemExit(f"Practice not finished: {error}") from None
+    main()

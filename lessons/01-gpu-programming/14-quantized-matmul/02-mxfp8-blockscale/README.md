@@ -59,4 +59,4 @@ A reads along K within one output row and a single 32-element MX block. B reads 
 
 </details>
 
-[Previous · Channel-packed B staging](../01-mxfp4-w4a16/04-channel-packed-b-staging/README.md) · [Quantized matmul](../README.md) · [Course overview](../../../../README.md) · [Next · Read an NVFP4 weight](../03-nvfp4-w4a16/01-nvfp4-format/README.md)
+[Previous · Paired-K B staging](../01-mxfp4-w4a16/05-paired-k-b-staging/README.md) · [Quantized matmul](../README.md) · [Course overview](../../../../README.md) · [Next · Read an NVFP4 weight](../03-nvfp4-w4a16/01-nvfp4-format/README.md)

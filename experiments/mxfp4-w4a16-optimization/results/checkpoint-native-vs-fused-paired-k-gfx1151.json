@@ -1,0 +1,3883 @@
+{
+  "gpu": "AMD Radeon 8060S Graphics",
+  "flydsl": "0.4.1",
+  "torch": "2.13.0+rocm10.1.0",
+  "checkpoint": "93245f7c00f1a8964b66a97c6e02e2fd09080be4",
+  "tuner_commit": "fefed2a4dc1e533cdea5e3cc7ad6e1fc2c4c7c33",
+  "source_sha256": {
+    "03": "ad23a9c7ce9e3dff7a2204b4ed3f9bad2d9b58ff36b2052f9a8ab913b6d9995e",
+    "04": "8b31fa14fd6c6ab14cff5cb2dde8d4747e8c068b612c0401cd2dbbe54dc9c4da",
+    "05": "2d544a9e6c76677e7b2bc143d95f4d20f5dc5d8f5b76f56cbc64042d200c8dbc",
+    "fused": "c55bda218052cadc51c20a404bb9b9732f1340bf3c9e878c5319408dbd76bb7d",
+    "cooperative": "eda5dc7db7f9e8f28e16164c8f3d0775796e8733cd47bcb7dbfa2854e4aee4b6"
+  },
+  "patch_sha256": {
+    "fuse_checkpoint_repack.patch": "0f2f9419edc5f9bb3473406e351e4743e059e95160e05a65ca8f2e0938ccbfd1",
+    "cooperate_checkpoint_repack.patch": "db82edceee668a7011a861316d74d4d9453fbe4ef02a21ef401bfa494b4b4baf"
+  },
+  "method": "Both graphs read the original GPU-resident checkpoint weights, scales and BF16 activations and produce BF16 output. Lesson 03 uses its public default per shape. The cooperative fused lesson 05 variant uses the prior tuned 64-channel schedule. Seven fresh activation and order seeds, seven shuffled rounds per seed, three single-GEMM replays per round, timed with GPU events. JIT, graph construction, transfers and reference checks excluded.",
+  "baseline": "03_native",
+  "rows": [
+    {
+      "shape": [
+        1,
+        5120,
+        17408
+      ],
+      "projection": "mlp_down",
+      "configs": {
+        "03_native": {
+          "group_tile_m": 16,
+          "group_tile_n": 64,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 1,
+          "traversal_group_m": 1,
+          "split_k": 4,
+          "wave_groups_m": 1,
+          "wave_groups_n": 1,
+          "k_unroll": 2,
+          "right_cache_modifier": 2,
+          "left_cache_modifier": 0,
+          "left_in_registers": true,
+          "right_in_registers": false
+        },
+        "05_cooperative": {
+          "group_tile_m": 16,
+          "group_tile_n": 64,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 1,
+          "traversal_group_m": 1,
+          "split_k": 4,
+          "wave_groups_m": 1,
+          "wave_groups_n": 2,
+          "k_unroll": 2,
+          "right_cache_modifier": 4,
+          "left_cache_modifier": 0,
+          "left_in_registers": true,
+          "midpoint_boundary": true,
+          "b_lds_padding": 0
+        }
+      },
+      "median_ms": {
+        "03_native": 0.844968318939209,
+        "05_cooperative": 2.9833997090657554
+      },
+      "paired_change_percent": [
+        336.41158729308466,
+        254.07350861381266,
+        252.11378457175502,
+        254.0956114612222,
+        253.40799490277152,
+        253.61326731421525,
+        253.3775662082822
+      ],
+      "samples": [
+        {
+          "seed": 4001,
+          "ms": {
+            "03_native": [
+              0.7035210132598877,
+              0.6811846892038981,
+              0.6819330056508383,
+              0.6794346968332926,
+              0.6780186494191488,
+              0.6779653231302897,
+              0.6823736826578776
+            ],
+            "05_cooperative": [
+              2.9730990727742515,
+              3.0079269409179688,
+              2.9500417709350586,
+              2.9983345667521157,
+              2.958951950073242,
+              2.965524673461914,
+              2.9691445032755532
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4002,
+          "ms": {
+            "03_native": [
+              0.8502717018127441,
+              0.8454489707946777,
+              0.8496706485748291,
+              0.851794958114624,
+              0.8443137009938558,
+              0.6859136422475179,
+              0.6878510316212972
+            ],
+            "05_cooperative": [
+              2.977013270060221,
+              2.977921803792318,
+              3.012268384297689,
+              2.9852027893066406,
+              2.9894911448160806,
+              2.996972401936849,
+              2.957028071085612
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4003,
+          "ms": {
+            "05_cooperative": [
+              2.9758513768514,
+              2.9850021998087564,
+              2.975249926249186,
+              2.972097078959147,
+              2.9831320444742837,
+              3.0370896657307944,
+              2.97627862294515
+            ],
+            "03_native": [
+              0.8444472948710123,
+              0.8489092985788981,
+              0.844968318939209,
+              0.8465983072916666,
+              0.8510333697001139,
+              0.6880913575490316,
+              0.6903889973958334
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4004,
+          "ms": {
+            "03_native": [
+              0.8466783364613851,
+              0.8488423029581705,
+              0.8470523357391357,
+              0.8537720044453939,
+              0.8413080374399821,
+              0.6826943556467692,
+              0.7137943108876547
+            ],
+            "05_cooperative": [
+              2.993137995402018,
+              2.992750803629557,
+              2.975170135498047,
+              3.023169199625651,
+              2.981355349222819,
+              3.0361413955688477,
+              2.970614751180013
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4005,
+          "ms": {
+            "05_cooperative": [
+              2.9845616022745767,
+              2.9833997090657554,
+              2.979619026184082,
+              3.0189345677693686,
+              2.9732866287231445,
+              2.988348642985026,
+              2.9751434326171875
+            ],
+            "03_native": [
+              0.8434186776479086,
+              0.8441800276438395,
+              0.8504590193430582,
+              0.8489092985788981,
+              0.848160982131958,
+              0.8506726423899332,
+              0.6859003702799479
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4006,
+          "ms": {
+            "05_cooperative": [
+              2.9697326024373374,
+              3.0141518910725913,
+              2.9683837890625,
+              2.971616744995117,
+              2.9794047673543296,
+              3.0923569997151694,
+              2.9891303380330405
+            ],
+            "03_native": [
+              0.8398249944051107,
+              0.8487756252288818,
+              0.8415483633677164,
+              0.847132682800293,
+              0.845529317855835,
+              0.6887856324513754,
+              0.741287628809611
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4007,
+          "ms": {
+            "05_cooperative": [
+              2.9795382817586265,
+              3.0085681279500327,
+              2.977053960164388,
+              2.9802331924438477,
+              3.0013275146484375,
+              2.985015869140625,
+              3.0075791676839194
+            ],
+            "03_native": [
+              0.8433653513590494,
+              0.8471193313598633,
+              0.8424569765726725,
+              0.8470123608907064,
+              0.8429243564605713,
+              0.8466383616129557,
+              0.6860073407491049
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "shape": [
+        8,
+        5120,
+        17408
+      ],
+      "projection": "mlp_down",
+      "configs": {
+        "03_native": {
+          "group_tile_m": 16,
+          "group_tile_n": 64,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 1,
+          "traversal_group_m": 1,
+          "split_k": 4,
+          "wave_groups_m": 1,
+          "wave_groups_n": 1,
+          "k_unroll": 2,
+          "right_cache_modifier": 2,
+          "left_cache_modifier": 0,
+          "left_in_registers": true,
+          "right_in_registers": false
+        },
+        "05_cooperative": {
+          "group_tile_m": 16,
+          "group_tile_n": 64,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 1,
+          "traversal_group_m": 1,
+          "split_k": 4,
+          "wave_groups_m": 1,
+          "wave_groups_n": 2,
+          "k_unroll": 4,
+          "right_cache_modifier": 2,
+          "left_cache_modifier": 2,
+          "left_in_registers": true,
+          "midpoint_boundary": true,
+          "b_lds_padding": 0
+        }
+      },
+      "median_ms": {
+        "03_native": 0.8568446636199951,
+        "05_cooperative": 0.908998966217041
+      },
+      "paired_change_percent": [
+        6.316692339780561,
+        6.062152390555897,
+        5.710237591804557,
+        6.110325938424843,
+        6.743226510673117,
+        5.89945405635488,
+        6.0945679588773505
+      ],
+      "samples": [
+        {
+          "seed": 4001,
+          "ms": {
+            "03_native": [
+              0.858781655629476,
+              0.8594230016072592,
+              0.8529303073883057,
+              0.8548409938812256,
+              0.8508596420288086,
+              0.8496709664662679,
+              0.8551212946573893
+            ],
+            "05_cooperative": [
+              0.9080636501312256,
+              0.9095866680145264,
+              0.909506638844808,
+              0.908838669459025,
+              0.9079969724019369,
+              0.914940357208252,
+              0.90201203028361
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4002,
+          "ms": {
+            "03_native": [
+              0.8541726271311442,
+              0.8560966650644938,
+              0.8575123151143392,
+              0.8646996815999349,
+              0.860852320988973,
+              0.8634443283081055,
+              0.8592226505279541
+            ],
+            "05_cooperative": [
+              0.9103613694508871,
+              0.908998966217041,
+              0.9139149983723959,
+              0.9044836362202963,
+              0.9014240105946859,
+              0.9035882949829102,
+              0.9113100369771322
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4003,
+          "ms": {
+            "05_cooperative": [
+              0.9098406632741293,
+              0.9064873059590658,
+              0.9089319705963135,
+              0.9103480180104574,
+              0.9107086658477783,
+              0.9063936869303385,
+              0.9077432950337728
+            ],
+            "03_native": [
+              0.8608256975809733,
+              0.859235684076945,
+              0.8539056777954102,
+              0.8611729939778646,
+              0.858273983001709,
+              0.8546670277913412,
+              0.8597303231557211
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4004,
+          "ms": {
+            "03_native": [
+              0.8555089632670084,
+              0.8608123461405436,
+              0.8591023286183676,
+              0.8531443277994791,
+              0.8560163180033366,
+              0.8562436898549398,
+              0.8548940022786459
+            ],
+            "05_cooperative": [
+              0.9077833493550619,
+              0.9074892997741699,
+              0.9049243132273356,
+              0.9067813555399576,
+              0.9107356866200765,
+              0.9061000347137451,
+              0.9183636506398519
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4005,
+          "ms": {
+            "05_cooperative": [
+              0.9074626763661703,
+              0.9156786600748698,
+              0.9115903377532959,
+              0.9127129713694254,
+              0.9126190344492594,
+              0.9165733655293783,
+              0.9067413012186686
+            ],
+            "03_native": [
+              0.8514476617177328,
+              0.8539723555246989,
+              0.8601043224334717,
+              0.8550546964009603,
+              0.8533980051676432,
+              0.8549476464589437,
+              0.859235684076945
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4006,
+          "ms": {
+            "05_cooperative": [
+              0.9082773526509603,
+              0.9105083147684733,
+              0.9096136887868246,
+              0.9091859658559164,
+              0.9069550037384033,
+              0.9050846894582113,
+              0.9091326395670573
+            ],
+            "03_native": [
+              0.851741631825765,
+              0.8581670125325521,
+              0.8608922958374023,
+              0.8632439772288004,
+              0.8564302921295166,
+              0.8593297004699707,
+              0.8572723070780436
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4007,
+          "ms": {
+            "05_cooperative": [
+              0.9061799844106039,
+              0.9096266428629557,
+              0.9090656439463297,
+              0.9117773373921713,
+              0.9047640164693197,
+              0.9114166895548502,
+              0.9106956322987875
+            ],
+            "03_native": [
+              0.8606253465016683,
+              0.8565643628438314,
+              0.8568446636199951,
+              0.860131025314331,
+              0.857205311457316,
+              0.8497909704844157,
+              0.8563903172810873
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "shape": [
+        16,
+        5120,
+        17408
+      ],
+      "projection": "mlp_down",
+      "configs": {
+        "03_native": {
+          "group_tile_m": 16,
+          "group_tile_n": 64,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 1,
+          "traversal_group_m": 1,
+          "split_k": 4,
+          "wave_groups_m": 1,
+          "wave_groups_n": 1,
+          "k_unroll": 2,
+          "right_cache_modifier": 2,
+          "left_cache_modifier": 0,
+          "left_in_registers": true,
+          "right_in_registers": false
+        },
+        "05_cooperative": {
+          "group_tile_m": 16,
+          "group_tile_n": 64,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 1,
+          "traversal_group_m": 1,
+          "split_k": 4,
+          "wave_groups_m": 1,
+          "wave_groups_n": 4,
+          "k_unroll": 1,
+          "right_cache_modifier": 4,
+          "left_cache_modifier": 0,
+          "left_in_registers": true,
+          "midpoint_boundary": true,
+          "b_lds_padding": 0
+        }
+      },
+      "median_ms": {
+        "03_native": 0.8571653366088867,
+        "05_cooperative": 2.9978132247924805
+      },
+      "paired_change_percent": [
+        332.1504607234325,
+        250.95919335690354,
+        249.42093638386746,
+        251.253966511443,
+        255.37249026492796,
+        249.64974807238224,
+        249.5312656633129
+      ],
+      "samples": [
+        {
+          "seed": 4001,
+          "ms": {
+            "03_native": [
+              0.6908166408538818,
+              0.6906696955362955,
+              0.7250830332438151,
+              0.6898016929626465,
+              0.732791026433309,
+              0.6921793619791666,
+              0.6900953451792399
+            ],
+            "05_cooperative": [
+              2.9833459854125977,
+              3.017237981160482,
+              2.9858169555664062,
+              3.0217132568359375,
+              2.9860976537068686,
+              2.9922962188720703,
+              2.982250213623047
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4002,
+          "ms": {
+            "03_native": [
+              0.8572320143381754,
+              0.8571653366088867,
+              0.8623353640238444,
+              0.8606653213500977,
+              0.8537053267161051,
+              0.6945439974466959,
+              0.6968016624450684
+            ],
+            "05_cooperative": [
+              2.993472099304199,
+              2.9988559087117515,
+              3.0408573150634766,
+              2.9919891357421875,
+              2.9961573282877603,
+              2.9975064595540366,
+              2.9883556365966797
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4003,
+          "ms": {
+            "05_cooperative": [
+              2.984468142191569,
+              2.990413029988607,
+              3.004213015238444,
+              2.991053581237793,
+              2.993980089823405,
+              3.0466817220052085,
+              2.9974263509114585
+            ],
+            "03_native": [
+              0.8550009727478027,
+              0.8605316480000814,
+              0.85357133547465,
+              0.8560029665629069,
+              0.8589553038279215,
+              0.6880380312601725,
+              0.6916583379109701
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4004,
+          "ms": {
+            "03_native": [
+              0.8597166538238525,
+              0.8644326527913412,
+              0.858474334081014,
+              0.8592893282572428,
+              0.8571383158365885,
+              0.6929676532745361,
+              0.7346083323160807
+            ],
+            "05_cooperative": [
+              3.0064709981282554,
+              2.994393984476725,
+              2.9979076385498047,
+              3.042246182759603,
+              3.010732332865397,
+              3.074268341064453,
+              2.9905595779418945
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4005,
+          "ms": {
+            "05_cooperative": [
+              3.052252769470215,
+              3.0296624501546225,
+              3.0246127446492515,
+              3.0602547327677407,
+              2.9866456985473633,
+              2.997012456258138,
+              2.985229174296061
+            ],
+            "03_native": [
+              0.858888308207194,
+              0.8571386337280273,
+              0.8593830267588297,
+              0.8606653213500977,
+              0.8520086606343588,
+              0.7565436363220215,
+              0.6961203416188558
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4006,
+          "ms": {
+            "05_cooperative": [
+              2.9937127431233725,
+              3.046280860900879,
+              2.996504783630371,
+              2.9978132247924805,
+              3.0093558629353843,
+              3.0577564239501953,
+              2.976586023966471
+            ],
+            "03_native": [
+              0.8562033176422119,
+              0.8666636943817139,
+              0.8622283140818278,
+              0.8617073694864908,
+              0.8627359867095947,
+              0.712592363357544,
+              0.7446673711140951
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4007,
+          "ms": {
+            "05_cooperative": [
+              2.9983882904052734,
+              3.043168067932129,
+              2.982757886250814,
+              2.9962905248006186,
+              3.0372368494669595,
+              2.9982547760009766,
+              3.0329084396362305
+            ],
+            "03_native": [
+              0.8646463553110758,
+              0.8623349666595459,
+              0.8552013238271078,
+              0.8634843031565348,
+              0.8625889619191488,
+              0.8577930132548014,
+              0.7494636376698812
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "shape": [
+        32,
+        5120,
+        17408
+      ],
+      "projection": "mlp_down",
+      "configs": {
+        "03_native": {
+          "group_tile_m": 16,
+          "group_tile_n": 64,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 1,
+          "traversal_group_m": 1,
+          "split_k": 4,
+          "wave_groups_m": 1,
+          "wave_groups_n": 1,
+          "k_unroll": 2,
+          "right_cache_modifier": 2,
+          "left_cache_modifier": 0,
+          "left_in_registers": true,
+          "right_in_registers": false
+        },
+        "05_cooperative": {
+          "group_tile_m": 32,
+          "group_tile_n": 64,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 2,
+          "traversal_group_m": 1,
+          "split_k": 4,
+          "wave_groups_m": 1,
+          "wave_groups_n": 1,
+          "k_unroll": 4,
+          "right_cache_modifier": 4,
+          "left_cache_modifier": 2,
+          "left_in_registers": true,
+          "midpoint_boundary": true,
+          "b_lds_padding": 0
+        }
+      },
+      "median_ms": {
+        "03_native": 1.4236213366190593,
+        "05_cooperative": 3.5623598098754883
+      },
+      "paired_change_percent": [
+        153.03935128660265,
+        149.34825832518825,
+        112.19509410395068,
+        147.5224464823035,
+        154.0698495502147,
+        113.12579002861365,
+        116.2900168865487
+      ],
+      "samples": [
+        {
+          "seed": 4001,
+          "ms": {
+            "03_native": [
+              1.733073393503825,
+              1.4277092615763347,
+              1.3975173632303874,
+              1.3569189707438152,
+              1.4214970270792644,
+              1.3820740381876628,
+              1.3986929257710774
+            ],
+            "05_cooperative": [
+              3.57643985748291,
+              3.5886236826578775,
+              3.536268870035807,
+              3.5670754114786782,
+              3.556574503580729,
+              3.5753180185953775,
+              3.5582717259724936
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4002,
+          "ms": {
+            "03_native": [
+              1.7028412818908691,
+              1.7051927248636882,
+              1.7457377115885417,
+              1.4144703547159831,
+              1.3992676734924316,
+              1.3494377136230469,
+              1.3908646901448567
+            ],
+            "05_cooperative": [
+              3.536149024963379,
+              3.5024032592773438,
+              3.5592737197875977,
+              3.5269571940104165,
+              3.590012868245443,
+              3.5801671346028647,
+              3.5484793980916343
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4003,
+          "ms": {
+            "05_cooperative": [
+              3.537043889363607,
+              3.543616612752279,
+              3.544858932495117,
+              3.557950973510742,
+              3.517699877421061,
+              3.680761973063151,
+              3.5335168838500977
+            ],
+            "03_native": [
+              1.7368803024291992,
+              1.690337340037028,
+              1.670565923055013,
+              1.7024410565694172,
+              1.3423573176066081,
+              1.3000353177388508,
+              1.3988000551859539
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4004,
+          "ms": {
+            "03_native": [
+              1.7017059326171875,
+              1.6751480102539062,
+              1.71139129002889,
+              1.4236213366190593,
+              1.4189456303914387,
+              1.3916525840759277,
+              1.3969693183898926
+            ],
+            "05_cooperative": [
+              3.5044609705607095,
+              3.571043014526367,
+              3.547758102416992,
+              3.608769416809082,
+              3.512208938598633,
+              3.598202387491862,
+              3.5623598098754883
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4005,
+          "ms": {
+            "05_cooperative": [
+              3.5298566818237305,
+              3.532862345377604,
+              3.5585657755533853,
+              3.6020094553629556,
+              3.511434237162272,
+              3.5399697621663413,
+              3.5197168986002603
+            ],
+            "03_native": [
+              1.6910319328308105,
+              1.6955207188924153,
+              1.7040707270304363,
+              1.3985193570454915,
+              1.3820743560791016,
+              1.3889273007710774,
+              1.347874641418457
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4006,
+          "ms": {
+            "05_cooperative": [
+              3.574810345967611,
+              3.5789782206217446,
+              3.5768909454345703,
+              3.605870246887207,
+              3.5063044230143228,
+              3.530845324198405,
+              3.539367993672689
+            ],
+            "03_native": [
+              1.7334605852762859,
+              1.7154393196105957,
+              1.678300380706787,
+              1.7092007001241047,
+              1.4133346875508626,
+              1.372067928314209,
+              1.3670449256896973
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4007,
+          "ms": {
+            "05_cooperative": [
+              3.5741424560546875,
+              3.571951230367025,
+              3.5513648986816406,
+              3.5767736434936523,
+              3.5927114486694336,
+              3.52912171681722,
+              3.591135342915853
+            ],
+            "03_native": [
+              1.6846195856730144,
+              1.7172560691833496,
+              1.6988603274027507,
+              1.6536933581034343,
+              1.3575065930684407,
+              1.4117445945739746,
+              1.3498783111572266
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "shape": [
+        64,
+        5120,
+        17408
+      ],
+      "projection": "mlp_down",
+      "configs": {
+        "03_native": {
+          "group_tile_m": 16,
+          "group_tile_n": 64,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 1,
+          "traversal_group_m": 1,
+          "split_k": 4,
+          "wave_groups_m": 1,
+          "wave_groups_n": 1,
+          "k_unroll": 2,
+          "right_cache_modifier": 2,
+          "left_cache_modifier": 0,
+          "left_in_registers": true,
+          "right_in_registers": false
+        },
+        "05_cooperative": {
+          "group_tile_m": 64,
+          "group_tile_n": 64,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 1,
+          "traversal_group_m": 1,
+          "split_k": 2,
+          "wave_groups_m": 1,
+          "wave_groups_n": 2,
+          "k_unroll": 1,
+          "right_cache_modifier": 4,
+          "left_cache_modifier": 2,
+          "left_in_registers": false,
+          "midpoint_boundary": true,
+          "b_lds_padding": 0
+        }
+      },
+      "median_ms": {
+        "03_native": 2.78310489654541,
+        "05_cooperative": 2.6777544021606445
+      },
+      "paired_change_percent": [
+        -4.394572902979588,
+        -4.626879032781838,
+        -5.293721316880062,
+        -6.355955295059557,
+        -5.481253614553472,
+        -4.9636929946281665,
+        -4.339101039307469
+      ],
+      "samples": [
+        {
+          "seed": 4001,
+          "ms": {
+            "03_native": [
+              2.762304941813151,
+              2.780273119608561,
+              2.8245182037353516,
+              2.7671006520589194,
+              2.8272574742635093,
+              2.7808872858683267,
+              2.7553847630818686
+            ],
+            "05_cooperative": [
+              2.640882651011149,
+              2.739166577657064,
+              2.605655034383138,
+              2.760087013244629,
+              2.700385093688965,
+              2.6819092432657876,
+              2.6342973709106445
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4002,
+          "ms": {
+            "03_native": [
+              2.7943798700968423,
+              2.7556384404500327,
+              2.776264508565267,
+              2.7806870142618814,
+              2.782650947570801,
+              2.778883616129557,
+              2.7666330337524414
+            ],
+            "05_cooperative": [
+              2.5848546028137207,
+              2.6281383832295737,
+              2.686918576558431,
+              2.5473155975341797,
+              2.704258918762207,
+              2.5495330492655435,
+              2.701239903767904
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4003,
+          "ms": {
+            "05_cooperative": [
+              2.6111323038736978,
+              2.6354592641194663,
+              2.6924495697021484,
+              2.681308110555013,
+              2.6900046666463218,
+              2.7035643259684243,
+              2.5433079401652017
+            ],
+            "03_native": [
+              2.827363967895508,
+              2.782771428426107,
+              2.7635606129964194,
+              2.8021952311197915,
+              2.8897651036580405,
+              2.786057790120443,
+              2.7734464009602866
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4004,
+          "ms": {
+            "03_native": [
+              2.781675656636556,
+              2.791441281636556,
+              2.7755568822224936,
+              2.780085881551107,
+              2.8256409962972007,
+              2.78310489654541,
+              2.834965387980143
+            ],
+            "05_cooperative": [
+              2.6745084126790366,
+              2.7086944580078125,
+              2.5892766316731772,
+              2.8206710815429688,
+              2.5996836026509604,
+              2.588568687438965,
+              2.6547762552897134
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4005,
+          "ms": {
+            "05_cooperative": [
+              2.6114662488301597,
+              2.621098359425863,
+              2.638357957204183,
+              2.635472615559896,
+              2.697258631388346,
+              2.602515697479248,
+              2.6000843048095703
+            ],
+            "03_native": [
+              2.830890973409017,
+              2.773098945617676,
+              2.7906929651896157,
+              2.7819697062174478,
+              2.820497194925944,
+              2.783733050028483,
+              2.77217706044515
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4006,
+          "ms": {
+            "05_cooperative": [
+              2.6777544021606445,
+              2.8303162256876626,
+              2.7464071909586587,
+              2.685048739115397,
+              2.6072583198547363,
+              2.6090617179870605,
+              2.663847287495931
+            ],
+            "03_native": [
+              2.8176120122273765,
+              2.770453770955404,
+              2.824585278828939,
+              2.7754236857096353,
+              2.773552894592285,
+              2.7737401326497397,
+              2.8165162404378257
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4007,
+          "ms": {
+            "05_cooperative": [
+              2.7666193644205728,
+              2.6442896525065103,
+              2.6200292905171714,
+              2.619134267171224,
+              2.678983688354492,
+              2.692502975463867,
+              2.6810010274251304
+            ],
+            "03_native": [
+              2.828740119934082,
+              2.7919222513834634,
+              2.8341636657714844,
+              2.8038253784179688,
+              2.7741273244222007,
+              2.8146327336629233,
+              2.7632932662963867
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "shape": [
+        128,
+        5120,
+        17408
+      ],
+      "projection": "mlp_down",
+      "configs": {
+        "03_native": {
+          "group_tile_m": 16,
+          "group_tile_n": 64,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 1,
+          "traversal_group_m": 1,
+          "split_k": 4,
+          "wave_groups_m": 1,
+          "wave_groups_n": 1,
+          "k_unroll": 2,
+          "right_cache_modifier": 2,
+          "left_cache_modifier": 0,
+          "left_in_registers": true,
+          "right_in_registers": false
+        },
+        "05_cooperative": {
+          "group_tile_m": 128,
+          "group_tile_n": 64,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 2,
+          "traversal_group_m": 1,
+          "split_k": 2,
+          "wave_groups_m": 1,
+          "wave_groups_n": 1,
+          "k_unroll": 1,
+          "right_cache_modifier": 0,
+          "left_cache_modifier": 0,
+          "left_in_registers": false,
+          "midpoint_boundary": true,
+          "b_lds_padding": 0
+        }
+      },
+      "median_ms": {
+        "03_native": 5.7014719645182295,
+        "05_cooperative": 1.1942710081736247
+      },
+      "paired_change_percent": [
+        -79.65614306930384,
+        -79.46238632541474,
+        -79.19712649236189,
+        -78.83628949815501,
+        -78.91135362444824,
+        -79.08099861630544,
+        -78.69810386204571
+      ],
+      "samples": [
+        {
+          "seed": 4001,
+          "ms": {
+            "03_native": [
+              5.688893636067708,
+              5.697977066040039,
+              5.693274815877278,
+              5.690998077392578,
+              5.705279032389323,
+              5.690637588500977,
+              5.6885935465494795
+            ],
+            "05_cooperative": [
+              1.1667656898498535,
+              1.185602029164632,
+              1.1437740325927734,
+              1.209688663482666,
+              1.1497313181559246,
+              1.150199015935262,
+              1.157279332478841
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4002,
+          "ms": {
+            "03_native": [
+              5.694297154744466,
+              5.697263717651367,
+              5.698158899943034,
+              5.707509994506836,
+              5.693402608235677,
+              5.697383880615234,
+              5.707149505615234
+            ],
+            "05_cooperative": [
+              1.1970496972401936,
+              1.175460974375407,
+              1.2278023560841878,
+              1.1706383228302002,
+              1.1692890326182048,
+              1.1692090034484863,
+              1.1687146822611492
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4003,
+          "ms": {
+            "05_cooperative": [
+              1.182982365290324,
+              1.1837703386942546,
+              1.1743256251017253,
+              1.1873643398284912,
+              1.165882666905721,
+              1.202206293741862,
+              1.1846120357513428
+            ],
+            "03_native": [
+              5.68662961324056,
+              5.717102686564128,
+              5.697504043579102,
+              5.701672236124675,
+              5.690783818562825,
+              5.769563674926758,
+              5.689515431722005
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4004,
+          "ms": {
+            "03_native": [
+              5.697423934936523,
+              5.699387868245442,
+              5.771166483561198,
+              5.791940053304036,
+              5.7014719645182295,
+              5.797911961873372,
+              5.691719690958659
+            ],
+            "05_cooperative": [
+              1.2057863076527913,
+              1.2130403518676758,
+              1.1641993522644043,
+              1.2623759905497234,
+              1.1897420088450115,
+              1.2701643308003743,
+              1.179909626642863
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4005,
+          "ms": {
+            "05_cooperative": [
+              1.2069353262583415,
+              1.1765166918436687,
+              1.1844386259714763,
+              1.2761092980702717,
+              1.219559669494629,
+              1.2200273672739665,
+              1.1999750137329102
+            ],
+            "03_native": [
+              5.687097549438477,
+              5.786663055419922,
+              5.787985483805339,
+              5.784859975179036,
+              5.690637588500977,
+              5.78523317972819,
+              5.780370712280273
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4006,
+          "ms": {
+            "05_cooperative": [
+              1.1798430283864338,
+              1.2658360004425049,
+              1.1942710081736247,
+              1.2013643582661946,
+              1.1674723625183105,
+              1.2490163644154866,
+              1.1910113493601482
+            ],
+            "03_native": [
+              5.683584213256836,
+              5.758154551188151,
+              5.68339729309082,
+              5.775174458821614,
+              5.769844055175781,
+              5.790444056193034,
+              5.693442662556966
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4007,
+          "ms": {
+            "05_cooperative": [
+              1.2232733567555745,
+              1.2718609968821208,
+              1.2233136494954426,
+              1.2641393343607585,
+              1.3166943391164143,
+              1.3791886965433757,
+              1.394284725189209
+            ],
+            "03_native": [
+              5.693817138671875,
+              5.798311869303386,
+              5.697530746459961,
+              5.963993072509766,
+              6.337008158365886,
+              6.474487940470378,
+              6.579837799072266
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "shape": [
+        512,
+        5120,
+        17408
+      ],
+      "projection": "mlp_down",
+      "configs": {
+        "03_native": {
+          "group_tile_m": 16,
+          "group_tile_n": 64,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 1,
+          "traversal_group_m": 1,
+          "split_k": 4,
+          "wave_groups_m": 1,
+          "wave_groups_n": 1,
+          "k_unroll": 2,
+          "right_cache_modifier": 2,
+          "left_cache_modifier": 0,
+          "left_in_registers": true,
+          "right_in_registers": false
+        },
+        "05_cooperative": {
+          "group_tile_m": 128,
+          "group_tile_n": 128,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 4,
+          "traversal_group_m": 4,
+          "split_k": 1,
+          "wave_groups_m": 1,
+          "wave_groups_n": 1,
+          "k_unroll": 1,
+          "right_cache_modifier": 4,
+          "left_cache_modifier": 0,
+          "left_in_registers": false,
+          "midpoint_boundary": true,
+          "b_lds_padding": 0
+        }
+      },
+      "median_ms": {
+        "03_native": 22.930020650227863,
+        "05_cooperative": 9.753058115641275
+      },
+      "paired_change_percent": [
+        -52.33921427079902,
+        -58.36042052441186,
+        -58.09160829160198,
+        -61.80942164449043,
+        -55.34873517474488,
+        -54.4558589010333,
+        -57.7849059839616
+      ],
+      "samples": [
+        {
+          "seed": 4001,
+          "ms": {
+            "03_native": [
+              22.912373860677082,
+              23.054300944010418,
+              22.930020650227863,
+              23.098772684733074,
+              22.931437174479168,
+              22.859886169433594,
+              22.897076924641926
+            ],
+            "05_cooperative": [
+              9.433693567911783,
+              11.064127604166666,
+              11.062550862630209,
+              9.067838668823242,
+              11.421231587727865,
+              10.895201365152994,
+              9.284310658772787
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4002,
+          "ms": {
+            "03_native": [
+              22.953412373860676,
+              22.892669677734375,
+              23.059524536132812,
+              22.896718343098957,
+              22.8874994913737,
+              22.886749267578125,
+              22.923261006673176
+            ],
+            "05_cooperative": [
+              8.884430567423502,
+              8.79505729675293,
+              11.011853535970053,
+              11.156852722167969,
+              8.757558822631836,
+              10.922067006429037,
+              9.545149485270182
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4003,
+          "ms": {
+            "05_cooperative": [
+              10.72113037109375,
+              7.618527730305989,
+              9.103080113728842,
+              10.962785085042318,
+              9.60636075337728,
+              8.65768559773763,
+              10.936907450358072
+            ],
+            "03_native": [
+              22.9254633585612,
+              22.907323201497395,
+              22.876609802246094,
+              22.949979146321613,
+              22.922284444173176,
+              23.111409505208332,
+              22.91631571451823
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4004,
+          "ms": {
+            "03_native": [
+              22.94550323486328,
+              22.930821736653645,
+              22.918184916178387,
+              23.070159912109375,
+              22.93573760986328,
+              23.125139872233074,
+              22.93774159749349
+            ],
+            "05_cooperative": [
+              9.589247385660807,
+              8.073408126831055,
+              8.426891962687174,
+              9.788579940795898,
+              8.394482930501303,
+              10.583318074544271,
+              8.760056177775065
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4005,
+          "ms": {
+            "05_cooperative": [
+              10.773418426513672,
+              8.88846524556478,
+              10.225719451904297,
+              10.748677571614584,
+              10.170572280883789,
+              7.7346986134847,
+              11.279237111409506
+            ],
+            "03_native": [
+              22.917154947916668,
+              22.90656280517578,
+              22.90129852294922,
+              23.053110758463543,
+              22.9364751180013,
+              22.919759114583332,
+              22.931304931640625
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4006,
+          "ms": {
+            "05_cooperative": [
+              11.331217447916666,
+              11.180313110351562,
+              7.913043975830078,
+              8.274517059326172,
+              10.423088073730469,
+              11.7235107421875,
+              8.77981440226237
+            ],
+            "03_native": [
+              22.943138122558594,
+              22.965408325195312,
+              22.926106770833332,
+              22.9309819539388,
+              22.88568369547526,
+              23.08765920003255,
+              22.91718292236328
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4007,
+          "ms": {
+            "05_cooperative": [
+              11.004812876383463,
+              9.315410614013672,
+              7.173760732014974,
+              9.22830899556478,
+              9.753058115641275,
+              10.186335881551107,
+              11.450982411702475
+            ],
+            "03_native": [
+              22.93324025472005,
+              23.10522715250651,
+              22.962872823079426,
+              22.897903442382812,
+              23.103248596191406,
+              22.9372075398763,
+              23.083170572916668
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "shape": [
+        16,
+        34816,
+        5120
+      ],
+      "projection": "mlp_gate_up",
+      "configs": {
+        "03_native": {
+          "group_tile_m": 16,
+          "group_tile_n": 64,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 1,
+          "traversal_group_m": 1,
+          "split_k": 4,
+          "wave_groups_m": 1,
+          "wave_groups_n": 1,
+          "k_unroll": 2,
+          "right_cache_modifier": 2,
+          "left_cache_modifier": 0,
+          "left_in_registers": true,
+          "right_in_registers": false
+        },
+        "05_cooperative": {
+          "group_tile_m": 16,
+          "group_tile_n": 256,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 4,
+          "traversal_group_m": 1,
+          "split_k": 1,
+          "wave_groups_m": 1,
+          "wave_groups_n": 1,
+          "k_unroll": 1,
+          "right_cache_modifier": 2,
+          "left_cache_modifier": 0,
+          "left_in_registers": true,
+          "midpoint_boundary": true,
+          "b_lds_padding": 0
+        }
+      },
+      "median_ms": {
+        "03_native": 1.5993343989054363,
+        "05_cooperative": 2.351136048634847
+      },
+      "paired_change_percent": [
+        49.80458015933236,
+        47.85914818260635,
+        48.41434573803329,
+        49.60044321548882,
+        47.78399597454972,
+        49.09391578802666,
+        50.73399566098544
+      ],
+      "samples": [
+        {
+          "seed": 4001,
+          "ms": {
+            "03_native": [
+              1.3696366945902507,
+              1.3679803212483723,
+              1.381339391072591,
+              1.3606459299723308,
+              1.3844523429870605,
+              1.3422773679097493,
+              1.3233873049418132
+            ],
+            "05_cooperative": [
+              2.087813377380371,
+              1.9851880073547363,
+              2.0445022583007812,
+              1.9795103073120117,
+              2.073973019917806,
+              2.067333380381266,
+              2.0820020039876304
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4002,
+          "ms": {
+            "03_native": [
+              1.5989473660786946,
+              1.5944450696309407,
+              1.5983592669169109,
+              1.6016322771708171,
+              1.5953137079874675,
+              1.3402867317199707,
+              1.3286643028259277
+            ],
+            "05_cooperative": [
+              2.349720001220703,
+              2.359432061513265,
+              2.2968039512634277,
+              2.3582560221354165,
+              2.3588172594706216,
+              2.106355667114258,
+              2.097618738810221
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4003,
+          "ms": {
+            "05_cooperative": [
+              2.3705466588338218,
+              2.3213046391805015,
+              2.358590284983317,
+              2.3981070518493652,
+              2.37758731842041,
+              2.1711743672688804,
+              2.0944393475850425
+            ],
+            "03_native": [
+              1.6014453570048015,
+              1.599761962890625,
+              1.602728048960368,
+              1.6006166140238445,
+              1.601992925008138,
+              1.3823815981547039,
+              1.361287275950114
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4004,
+          "ms": {
+            "03_native": [
+              1.5990136464436848,
+              1.5960747400919597,
+              1.60037628809611,
+              1.6002696355183919,
+              1.606615384419759,
+              1.3780800501505535,
+              1.3841315905253093
+            ],
+            "05_cooperative": [
+              2.3754897117614746,
+              2.396597385406494,
+              2.368302663167318,
+              2.355797608693441,
+              2.403503735860189,
+              2.186216672261556,
+              2.130789597829183
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4005,
+          "ms": {
+            "05_cooperative": [
+              2.3649226824442544,
+              2.351136048634847,
+              2.407912254333496,
+              2.301947275797526,
+              2.358336607615153,
+              2.098513603210449,
+              2.0170226097106934
+            ],
+            "03_native": [
+              1.6002562840779622,
+              1.5993343989054363,
+              1.599334716796875,
+              1.5989203453063965,
+              1.5993475914001465,
+              1.3794293403625488,
+              1.3400330543518066
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4006,
+          "ms": {
+            "05_cooperative": [
+              2.424464702606201,
+              2.2864510218302407,
+              2.392736275990804,
+              2.377373377482096,
+              2.305273691813151,
+              2.0202423731486,
+              2.110363324483236
+            ],
+            "03_native": [
+              1.6003100077311199,
+              1.6008307139078777,
+              1.6048517227172852,
+              1.5996012687683105,
+              1.5989470481872559,
+              1.3212366898854573,
+              1.3879790306091309
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4007,
+          "ms": {
+            "05_cooperative": [
+              2.401646931966146,
+              2.329507350921631,
+              2.419935385386149,
+              2.441590944925944,
+              2.340712388356527,
+              2.418372631072998,
+              2.3136633237202964
+            ],
+            "03_native": [
+              1.6042243639628093,
+              1.9150519371032715,
+              1.6001760164896648,
+              1.6046779950459797,
+              1.596703052520752,
+              1.6043976147969563,
+              1.3838376998901367
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "shape": [
+        64,
+        34816,
+        5120
+      ],
+      "projection": "mlp_gate_up",
+      "configs": {
+        "03_native": {
+          "group_tile_m": 16,
+          "group_tile_n": 64,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 1,
+          "traversal_group_m": 1,
+          "split_k": 4,
+          "wave_groups_m": 1,
+          "wave_groups_n": 1,
+          "k_unroll": 2,
+          "right_cache_modifier": 2,
+          "left_cache_modifier": 0,
+          "left_in_registers": true,
+          "right_in_registers": false
+        },
+        "05_cooperative": {
+          "group_tile_m": 64,
+          "group_tile_n": 64,
+          "stage_k": 32,
+          "waves_per_group_m": 1,
+          "waves_per_group_n": 1,
+          "traversal_group_m": 1,
+          "split_k": 1,
+          "wave_groups_m": 1,
+          "wave_groups_n": 4,
+          "k_unroll": 1,
+          "right_cache_modifier": 4,
+          "left_cache_modifier": 0,
+          "left_in_registers": false,
+          "midpoint_boundary": true,
+          "b_lds_padding": 0
+        }
+      },
+      "median_ms": {
+        "03_native": 5.448703130086263,
+        "05_cooperative": 9.546230951944986
+      },
+      "paired_change_percent": [
+        76.4909168003761,
+        76.01302732354682,
+        72.24371694722014,
+        75.00574371513882,
+        74.97700454435969,
+        75.26294050342317,
+        69.78390466346505
+      ],
+      "samples": [
+        {
+          "seed": 4001,
+          "ms": {
+            "03_native": [
+              5.404818216959636,
+              5.716153462727864,
+              5.451067606608073,
+              5.688646952311198,
+              5.450372695922852,
+              5.404230117797852,
+              5.381693522135417
+            ],
+            "05_cooperative": [
+              9.587937672932943,
+              9.525177001953125,
+              9.407549540201822,
+              9.769142150878906,
+              9.619412740071615,
+              9.649938583374023,
+              9.51338005065918
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4002,
+          "ms": {
+            "03_native": [
+              5.412018458048503,
+              5.401357650756836,
+              5.68115234375,
+              5.400823593139648,
+              5.395132064819336,
+              5.409159342447917,
+              5.4121519724528
+            ],
+            "05_cooperative": [
+              9.509546915690104,
+              9.54066022237142,
+              9.835630416870117,
+              9.506153106689453,
+              9.558414459228516,
+              9.372842788696289,
+              9.595151901245117
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4003,
+          "ms": {
+            "05_cooperative": [
+              9.390984217325846,
+              9.40066909790039,
+              9.204129536946615,
+              9.687865575154623,
+              9.71379534403483,
+              9.725845336914062,
+              9.03187624613444
+            ],
+            "03_native": [
+              5.452149073282878,
+              5.3926340738932295,
+              5.409613927205403,
+              5.40162467956543,
+              5.403321584065755,
+              5.705239613850911,
+              5.405646006266276
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        },
+        {
+          "seed": 4004,
+          "ms": {
+            "03_native": [
+              5.396762212117513,
+              5.401651382446289,
+              5.388011932373047,
+              5.684519449869792,
+              5.4488099416097,
+              5.642090479532878,
+              5.448703130086263
+            ],
+            "05_cooperative": [
+              9.345322926839193,
+              9.650392532348633,
+              9.559069315592447,
+              9.756598154703775,
+              9.535730361938477,
+              9.442577362060547,
+              9.635175704956055
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4005,
+          "ms": {
+            "05_cooperative": [
+              9.481746673583984,
+              9.369302113850912,
+              9.431288401285807,
+              9.6626828511556,
+              9.547366460164389,
+              9.704324086507162,
+              9.546230951944986
+            ],
+            "03_native": [
+              5.446325302124023,
+              5.385099411010742,
+              5.390015920003255,
+              5.657814661661784,
+              5.448930104573567,
+              5.406113942464192,
+              5.387971878051758
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4006,
+          "ms": {
+            "05_cooperative": [
+              9.552764256795248,
+              9.836378733317057,
+              9.497296015421549,
+              9.57225481669108,
+              9.534782409667969,
+              9.543065388997396,
+              9.584571838378906
+            ],
+            "03_native": [
+              5.450532913208008,
+              5.684986750284831,
+              5.451321283976237,
+              5.400636037190755,
+              5.398993174235026,
+              5.662169138590495,
+              5.444655100504558
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ]
+          ]
+        },
+        {
+          "seed": 4007,
+          "ms": {
+            "05_cooperative": [
+              9.366523106892904,
+              9.458381017049154,
+              9.535530726114908,
+              9.722251892089844,
+              9.516159693400065,
+              9.246665318806967,
+              9.344573974609375
+            ],
+            "03_native": [
+              5.44894282023112,
+              5.635824839274089,
+              5.444922129313151,
+              5.395693461100261,
+              5.672910054524739,
+              5.44613774617513,
+              5.625043869018555
+            ]
+          },
+          "orders": [
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ],
+            [
+              "03_native",
+              "05_cooperative"
+            ],
+            [
+              "05_cooperative",
+              "03_native"
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}
