@@ -5,7 +5,7 @@ Start with the MXFP4 format and decode the weights into BF16 for the [stage 15 m
 | Lesson | What to trace |
 | --- | --- |
 | [01 · MXFP4 W4A16](01-mxfp4-w4a16/README.md) | Read the four-bit format, use the register LUT for a separate BF16 linear call, then fuse the lookup into checkpoint-native B staging. |
-| [02 · MXFP8 block-scale matmul](02-mxfp8-blockscale/README.md) | E4M3FN values on both operands. Follow the two E8M0 scale addresses for the same K coordinate. |
+| [02 · MXFP8 block-scaled matmul](02-mxfp8-blockscale/README.md) | Decode E4M3FN and E8M0, vectorize the conversion, then compare separate decode and fused WMMA. |
 | [03 · NVFP4 W4A16](03-nvfp4-w4a16/README.md) | Tune standalone checkpoint-to-BF16 decoding with E4M3FN scales and an FP32 tensor multiplier, then follow decode into matmul staging. |
 
 [Previous: BF16 matmul](../13-matmul/README.md) · [Next · BF16 MoE](../15-bf16-moe/README.md) · [GPU programming](../README.md) · [Course overview](../../../README.md)
@@ -16,7 +16,6 @@ The W4A16 search can also vary A staging. MXFP8 has a cooperative A path. Use
 the measured shape default or pass an explicit config to compare alternatives on your
 workload. [Why B registers can help](../13-matmul/16-right-register-staging/README.md#why-put-b-in-registers)
 
-Each format's report shows its best verified timings for both B routes and the
-configuration selected for each measured gfx1151 shape. [MXFP8 results](02-mxfp8-blockscale/results/README.md#shape-tuning-with-b-registers) · [NVFP4 results](03-nvfp4-w4a16/results/README.md)
+The results show the measured configurations and pipeline timings for each shape. [MXFP8 results](02-mxfp8-blockscale/results/README.md#full-matmul-pipelines) · [NVFP4 results](03-nvfp4-w4a16/results/README.md)
 
 Fixed-geometry measurements show how masking the K tail after decoding affects MXFP4 and NVFP4. [K-tail timings](results/README.md#masking-the-quantized-k-tail)

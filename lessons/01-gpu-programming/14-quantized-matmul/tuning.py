@@ -78,6 +78,7 @@ def tune(
     beam=1,
     seeds=(),
     warm_start=(),
+    time_in_graph=False,
 ):
     """Search both B routes and remeasure finalists on three fresh inputs.
 
@@ -90,12 +91,25 @@ def tune(
     def timing(configs, data, seed, *, graph_gemms, batches, replays):
         launch, flip, c, sentinel, expected = data
         graphs = {}
+        events = (
+            {name: _benchmark["graph_timing_events"]() for name in configs}
+            if time_in_graph
+            else None
+        )
 
         for name, cfg in configs.items():
             graphs[name] = capture(
-                partial(launch, cfg), flip, c, sentinel, expected, graph_gemms
+                partial(launch, cfg),
+                flip,
+                c,
+                sentinel,
+                expected,
+                graph_gemms,
+                events=events[name] if events is not None else None,
             )
-        medians, samples, orders = measure(graphs, graph_gemms, batches, replays, seed)
+        medians, samples, orders = measure(
+            graphs, graph_gemms, batches, replays, seed, events=events
+        )
         return {
             "seed": seed,
             "median_ms": medians,

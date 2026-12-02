@@ -132,18 +132,18 @@ def dequantize_vector(packed, scales, tensor_scale, k):
 
 
 def solve():
-    packed = torch.tensor([0x32] * 8 + [0xF2], dtype=torch.uint8, device="cuda")
+    packed = torch.tensor([0x32] * 8 + [0xF2] * 8, dtype=torch.uint8, device="cuda")
     scales = torch.tensor([0x38, 0x3C], dtype=torch.uint8, device="cuda")
     tensor_scale = torch.tensor([0.5], dtype=torch.float32, device="cuda")
-    for k in (16, 17, 18):
+    for k in (16, 32):
         actual = dequantize_vector(
-            packed[: math.ceil(k / 2)],
-            scales[: math.ceil(k / GROUP_K)],
+            packed[: k // 2],
+            scales[: k // GROUP_K],
             tensor_scale,
             k,
         )
         expected = torch.tensor(
-            ([0.5, 0.75] * 8 + [0.75, -4.5])[:k], dtype=torch.bfloat16
+            ([0.5, 0.75] * 8 + [0.75, -4.5] * 8)[:k], dtype=torch.bfloat16
         )
         torch.testing.assert_close(actual.cpu(), expected, atol=0, rtol=0)
     return "w[0] = 0.5, w[1] = 0.75, w[16] = 0.75."

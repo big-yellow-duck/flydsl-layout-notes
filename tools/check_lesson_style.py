@@ -312,6 +312,18 @@ def public_api_checks():
             else:
                 args = (a.cuda(), *gpu_operands)
                 reference = (a.float() @ b.float()).bfloat16()
+        elif operation == "dequantize_mxfp8_vector":
+            codes = torch.tensor([0x38] * 31 + [0x01, 0x81], dtype=torch.uint8)
+            scales = torch.tensor([127, 119], dtype=torch.uint8)
+            args = (codes.cuda(), scales.cuda())
+            reference = torch.tensor([1.0] * 31 + [2**-9, -(2**-17)], dtype=torch.bfloat16)
+        elif operation == "dequantize_mxfp8":
+            codes = torch.tensor([[0x38] * 33, [0x3C] * 33], dtype=torch.uint8)
+            scales = torch.tensor([[127, 128], [126, 127]], dtype=torch.uint8)
+            args = (codes.cuda(), scales.cuda())
+            reference = torch.tensor(
+                [[1.0] * 32 + [2.0], [0.75] * 32 + [1.5]], dtype=torch.bfloat16
+            )
         elif operation == "matmul_mxfp8":
             shape = module["TRACE_SHAPE"]
             m, n, k = shape

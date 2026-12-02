@@ -24,11 +24,14 @@ class Config:
 
 
 GFX1151_CONFIGS = {
-    (2, 17): Config(1, 64, use_lut=False, use_bit_scale=False, wide_store=False),
+    (2, 32): Config(2, 256, use_lut=False, use_bit_scale=False, wide_store=False),
     (256, 3072): Config(16, 32),
-    (1025, 8193): Config(16, 128, packed_multiply=True),
+    (1025, 8208): Config(16, 64),
     (5120, 17408): Config(8, 128, use_lut=False, use_bit_scale=False, wide_store=False),
     (17408, 5120): Config(8, 128, use_lut=False, use_bit_scale=False, wide_store=False),
+    # Preserve the archived selections for compact K-tail inputs.
+    (2, 17): Config(1, 64, use_lut=False, use_bit_scale=False, wide_store=False),
+    (1025, 8193): Config(16, 128, packed_multiply=True),
 }
 
 
@@ -447,7 +450,7 @@ def _check_bits(actual, expected):
 
 
 def solve():
-    packed = torch.tensor([[0x32] * 9, [0x54] * 9], dtype=torch.uint8)
+    packed = torch.tensor([[0x32] * 16, [0x54] * 16], dtype=torch.uint8)
     scales = torch.tensor([[0x38, 0x3C], [0x38, 0x01]], dtype=torch.uint8)
     multiplier = torch.tensor([0.5], dtype=torch.float32)
     for config in (
@@ -456,11 +459,11 @@ def solve():
         Config(),
         Config(16, packed_multiply=True),
     ):
-        expected = _reference_weights(packed, scales, multiplier, 17)
-        storage = torch.full((36,), -99, device="cuda", dtype=torch.bfloat16)
-        out = storage[1:-1].view(2, 17)
+        expected = _reference_weights(packed, scales, multiplier, 32)
+        storage = torch.full((66,), -99, device="cuda", dtype=torch.bfloat16)
+        out = storage[1:-1].view(2, 32)
         actual = dequantize_tuned(
-            packed.cuda(), scales.cuda(), multiplier.cuda(), 17, config=config, out=out
+            packed.cuda(), scales.cuda(), multiplier.cuda(), 32, config=config, out=out
         )
         _check_bits(actual, expected)
         assert storage[0].item() == storage[-1].item() == -99

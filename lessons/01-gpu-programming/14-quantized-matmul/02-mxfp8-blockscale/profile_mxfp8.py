@@ -1,4 +1,4 @@
-"""Profile MXFP8, matched BF16, and Torch emulation with separate rocprofv3 passes."""
+"""Profile complete MXFP8 matmul pipelines with separate rocprofv3 passes."""
 
 import argparse
 import hashlib
@@ -10,15 +10,25 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-import solution as lesson
 import torch
-from tune import inputs, torch_decode
+from torch._inductor import config as inductor_config
+from tune import (
+    FUSED,
+    FUSED_PATH,
+    UNFUSED_PATH,
+    default_config,
+    inputs,
+    multi_kernel_pipelines,
+)
 
 PATH = Path(__file__).resolve()
 ROOT = PATH.parents[4]
-_PROFILER = runpy.run_path(
-    str(ROOT / "experiments/mxfp4-w4a16-optimization/profile_pipeline.py")
-)
+PROFILER_PATH = ROOT / "experiments/mxfp4-w4a16-optimization/profile_pipeline.py"
+sys.path.insert(0, str(PROFILER_PATH.parent))
+try:
+    _PROFILER = runpy.run_path(str(PROFILER_PATH))
+finally:
+    sys.path.pop(0)
 GROUPS = {
     "trace": (),
     "alu": ("SQ_WAVES_sum", "SQ_INSTS_VALU_sum", "SQ_INSTS_SALU_sum"),
@@ -32,16 +42,17 @@ def profile_worker(args):
     select = _PROFILER["_profiling_control"]
     select(False)
     torch.set_num_threads(1)
+    inductor_config.compile_threads = 1
     shape = tuple(args.shape)
-    quantized, a, b, storage, expected = inputs(shape, 5101)
+    quantized, storage, expected = inputs(shape, 5101)
     output = storage[:-16].view(*shape[:2])
-    config = lesson.default_config(shape)
-    matmul_bf16 = lesson._MXFP4["_EDGE_LOADS"]["matmul_bf16"]
-    callbacks = (
-        lambda: lesson.matmul_mxfp8(*quantized, out=output, config=config),
-        lambda: matmul_bf16(a, b, out=output, config=config),
-        lambda: torch.matmul(*torch_decode(*quantized), out=output),
-    )
+    config = default_config(shape)
+    callbacks = {
+        "fused_mxfp8": lambda: FUSED["matmul_mxfp8"](
+            *quantized, out=output, config=config
+        ),
+        **multi_kernel_pipelines(quantized, output),
+    }
 
     def check(callback):
         output.fill_(float("nan"))
@@ -50,18 +61,18 @@ def profile_worker(args):
         torch.testing.assert_close(output, expected, rtol=0.016, atol=0.03125)
         assert torch.all(storage[-16:] == -99).item()
 
-    for callback in callbacks:
+    for callback in callbacks.values():
         for _ in range(10):
             callback()
         check(callback)
 
     select(True)
     for _ in range(args.samples):
-        for callback in callbacks:
+        for callback in callbacks.values():
             callback()
             torch.cuda.synchronize()
     select(False)
-    for callback in callbacks:
+    for callback in callbacks.values():
         check(callback)
     args.output.write_text(
         json.dumps(
@@ -73,11 +84,7 @@ def profile_worker(args):
                 "torch": torch.__version__,
                 "hip": torch.version.hip,
                 "selected_calls_per_path": args.samples,
-                "ordered_paths": [
-                    "fused_mxfp8",
-                    "matched_bf16",
-                    "torch_mxfp8_emulation",
-                ],
+                "ordered_paths": list(callbacks),
                 "correctness": "CPU output and output guard passed before and after profiling",
             },
             indent=2,
@@ -94,10 +101,13 @@ def collect(args):
     available = subprocess.check_output([rocprof, "--list-avail"], text=True)
     summary = {
         "profiler": subprocess.check_output([rocprof, "--version"], text=True).strip(),
-        "kernel_source_sha256": hashlib.sha256(
-            PATH.with_name("solution.py").read_bytes()
-        ).hexdigest(),
-        "scope": "Per-dispatch instrumented traces and counters. GPU event graph timing is measured separately.",
+        "source_sha256": {
+            str(path.relative_to(PATH.parent)): hashlib.sha256(
+                path.read_bytes()
+            ).hexdigest()
+            for path in (FUSED_PATH, UNFUSED_PATH)
+        },
+        "scope": "Per-dispatch traces from original FP8 and scale bytes through BF16 output. See tune.py for graph timings.",
         "profiles": {},
     }
     for label, counters in GROUPS.items():

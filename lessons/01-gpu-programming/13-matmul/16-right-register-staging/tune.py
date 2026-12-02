@@ -21,7 +21,7 @@ KERNELS = {
     "mxfp4-scalar": QUANTIZED / "01-mxfp4-w4a16/benchmark_flat_decode.py",
     "mxfp4-arithmetic": QUANTIZED / "01-mxfp4-w4a16/benchmark_fused_arithmetic.py",
     "mxfp4-lut": QUANTIZED / "01-mxfp4-w4a16/03-fused-dequant-matmul/solution.py",
-    "mxfp8": QUANTIZED / "02-mxfp8-blockscale/solution.py",
+    "mxfp8": QUANTIZED / "02-mxfp8-blockscale/03-fused-dequant-matmul/solution.py",
     "nvfp4-scalar": QUANTIZED / "03-nvfp4-w4a16/02-scalar-dequant/solution.py",
     "nvfp4-arithmetic": QUANTIZED / "03-nvfp4-w4a16/03-fused-staging/solution.py",
     "nvfp4-lut": QUANTIZED / "03-nvfp4-w4a16/04-lut-decode/solution.py",
@@ -157,6 +157,7 @@ def compare(name, modules, shared, shape):
     c = storage[:-16].view(m, n)
     launch, config_module = launch_for(name, modules, inputs, shape, c)
     graphs, configs = {}, {}
+    events = {} if name == "mxfp8" else None
     geometries = (
         bf16_candidates(shape)
         if name == "bf16"
@@ -167,8 +168,11 @@ def compare(name, modules, shared, shape):
             config = config_module["Config"](**geometry, right_in_registers=route == "registers")
             config_module["validate_config"](config, shape)
             label = f"{route}-{index}"
+            if events is not None:
+                events[label] = shared["graph_timing_events"]()
             graphs[label] = shared["capture"](
-                partial(launch, config=config), flip, c, storage[-16:], expected, GRAPH_GEMMS
+                partial(launch, config=config), flip, c, storage[-16:], expected, GRAPH_GEMMS,
+                events=events[label] if events is not None else None,
             )
             configs[label] = {**asdict(config), "lds_bytes": config.lds_bytes}
 
@@ -179,7 +183,7 @@ def compare(name, modules, shared, shape):
             flip, c, storage[-16:], expected, GRAPH_GEMMS,
         )
     prelim, screen_samples, screen_orders = shared["measure"](
-        graphs, GRAPH_GEMMS, 5, 5, 4404
+        graphs, GRAPH_GEMMS, 5, 5, 4404, events=events
     )
     matched = {route: f"{route}-0" for route in ROUTES}
     shortlist_size = 3 if baseline else 1
@@ -195,7 +199,9 @@ def compare(name, modules, shared, shape):
     verification_graphs.update(baseline)
     rounds = []
     for seed in VERIFY_SEEDS:
-        medians, samples, orders = shared["measure"](verification_graphs, GRAPH_GEMMS, 7, 8, seed)
+        medians, samples, orders = shared["measure"](
+            verification_graphs, GRAPH_GEMMS, 7, 8, seed, events=events
+        )
         rounds.append({"seed": seed, "median_ms": medians, "samples_ms": samples, "batch_orders": orders})
     verified = {
         label: statistics.median(row["median_ms"][label] for row in rounds)
@@ -208,6 +214,7 @@ def compare(name, modules, shared, shape):
     result = {
         "kernel": name,
         "shape_MNK": shape,
+        "timing_events": "inside each graph" if events is not None else "around each batch of replays",
         "configs": configs,
         "screen_median_ms": prelim,
         "matched": matched,

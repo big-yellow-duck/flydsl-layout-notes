@@ -9,11 +9,9 @@ FORMAT = f"{BASE}/01-nvfp4-format"
 
 def vector_groups():
     d = Diagram(308, "One E4M3FN scale covers 16 consecutive weights")
-    describe(
-        d, "The vector has 17 weights. The last packed byte uses only its low nibble."
-    )
+    describe(d, "The vector has two complete 16-weight blocks and two scale bytes.")
     d.card(32, 78, 435, "Weights 0–15", "Bytes 0–7, scale byte 0x38 = 1.", BLUE)
-    d.card(493, 78, 435, "Weight 16", "Low nibble of byte 8, scale 0x3c = 1.5.", GOLD)
+    d.card(493, 78, 435, "Weights 16–31", "Bytes 8–15, scale byte 0x3c = 1.5.", GOLD)
     d.card(
         32, 192, 435, "Byte 0 is 0x32", "Low 0x2 gives 0.5, high 0x3 gives 0.75.", TEAL
     )
@@ -22,7 +20,7 @@ def vector_groups():
         192,
         435,
         "Byte 8 is 0xf2",
-        "Low 0x2 gives 0.75. High 0xf is padding.",
+        "Low 0x2 gives 0.75, high 0xf gives −4.5.",
         TEAL,
     )
     d.save(f"{FORMAT}/01-dequant-1d/group-boundary")
@@ -32,7 +30,7 @@ def checkpoint_rows():
     d = Diagram(360, "Each checkpoint channel has its own packed K axis")
     describe(
         d,
-        "Two channels have nine packed bytes and two scale bytes each. The two channels use different tail scales.",
+        "Two channels have 16 packed bytes and two scale bytes each. Their second scale bytes differ.",
     )
     for i, (row, value, scale, result) in enumerate(
         ((0, "0x32", "0x3c", "0.75"), (1, "0x54", "0x01", "0.001953125"))
@@ -40,15 +38,15 @@ def checkpoint_rows():
         y = 91 + 106 * i
         d.text(32, y + 8, f"Channel {row}", 20)
         d.cell(190, y, f"Bytes 0–7: {value}", BLUE, 234)
-        d.cell(425, y, f"Byte 8 low: 0x{value[-1]}", GOLD, 211)
-        d.cell(637, y, f"Tail scale: {scale}", GOLD, 290)
+        d.cell(425, y, f"Bytes 8–15: {value}", GOLD, 211)
+        d.cell(637, y, f"Second block scale: {scale}", GOLD, 290)
         d.text(
             190,
             y + 56,
             f"Lane 8 at one byte per lane writes W[{row}, 16] = {result}.",
             19,
         )
-    d.text(32, 313, "K = 17. Each row has nine packed bytes and two scale bytes.", 20)
+    d.text(32, 313, "K = 32. Each row has 16 packed bytes and two scale bytes.", 20)
     d.save(f"{FORMAT}/02-dequant-2d/checkpoint-rows")
 
 

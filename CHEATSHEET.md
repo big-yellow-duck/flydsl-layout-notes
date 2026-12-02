@@ -74,7 +74,7 @@ Keep the E2M1 nibble address and use `b_scales[k // 16, n]` for the E4M3FN block
 
 ### MXFP8 block scales
 
-Both A and B use one E4M3FN code per byte. With `Q = ceil(K/32)`, A's scale tensor is `(M,Q)` and B's is `(Q,N)`. For K coordinate `k`, read `a_scales[m,k//32]` and `b_scales[k//32,n]`. [Lesson 14.2](lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/README.md)
+Both A and B use one E4M3FN code per byte. With `Q = ceil(K/32)`, A's scale tensor is `(M,Q)` and B's is `(Q,N)`. For K coordinate `k`, read `a_scales[m,k//32]` and `b_scales[k//32,n]`. Shifting E4M3 into FP16 fields gives the original value multiplied by `2⁻⁸`. In FP32, `ldexp(value, scale_byte - 119)` corrects the exponent bias and applies E8M0. Handle element and scale NaNs explicitly before storing BF16. [Vector MXFP8 decoder](lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/01-mxfp8-format/02-vector-dequant/README.md)
 
 `fx.make_rmem_tensor(layout, fx.Float32)` allocates private accumulator slots; initialize them with `fill(0)`. Declare named `fx.Array` fields in an `@fx.struct` storage type, then use `lds = fx.SharedAllocator().allocate(SharedStorage).peek()` inside the kernel and `lds.a.view(layout)` to create a workgroup LDS view (see [matmul lesson 03](lessons/01-gpu-programming/13-matmul/03-shared-memory/README.md#2-declare-shared-storage-and-create-row-major-lds-views)). Use `fx.gpu.barrier()` both after cooperative staging and before overwriting a tile still in use.
 

@@ -10,8 +10,7 @@ import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
 from flydsl._mlir import ir
-from flydsl._mlir.dialects import gpu, scf
-from flydsl.expr.typing import Vector as Vec
+from flydsl._mlir.dialects import gpu, llvm, scf
 
 MX_BLOCK_K = 32
 
@@ -30,7 +29,7 @@ class Config:
     k_unroll: int = 8
     right_cache_modifier: int = 2
     left_cache_modifier: int = 0
-    left_in_registers: bool = True
+    left_in_registers: bool = False
     right_in_registers: bool = False
 
     @property
@@ -81,7 +80,7 @@ EDGE_CHECK_CONFIG = Config(
     split_k=1, k_unroll=2, right_cache_modifier=1, left_in_registers=False,
 )
 
-# Validated by the gfx1151 route sweep. See the format tuning report.
+# Validated by the gfx1151 route sweeps, including the small-N decoder retune.
 CONFIGS_BY_SHAPE = {
     (17, 77, 46): Config(
         group_tile_m=16,
@@ -148,10 +147,10 @@ CONFIGS_BY_SHAPE = {
         right_in_registers=False,
     ),
     (16, 1, 4096): Config(
-        group_tile_m=16,
+        group_tile_m=32,
         group_tile_n=16,
         stage_k=64,
-        waves_per_group_m=1,
+        waves_per_group_m=2,
         waves_per_group_n=1,
         traversal_group_m=1,
         split_k=4,
@@ -166,7 +165,7 @@ CONFIGS_BY_SHAPE = {
     (16, 7, 4097): Config(
         group_tile_m=32,
         group_tile_n=16,
-        stage_k=32,
+        stage_k=64,
         waves_per_group_m=2,
         waves_per_group_n=1,
         traversal_group_m=1,
@@ -182,15 +181,15 @@ CONFIGS_BY_SHAPE = {
     (128, 16, 4096): Config(
         group_tile_m=16,
         group_tile_n=16,
-        stage_k=64,
+        stage_k=32,
         waves_per_group_m=1,
         waves_per_group_n=1,
         traversal_group_m=1,
         split_k=4,
         wave_groups_m=1,
         wave_groups_n=1,
-        k_unroll=1,
-        right_cache_modifier=0,
+        k_unroll=2,
+        right_cache_modifier=2,
         left_cache_modifier=0,
         left_in_registers=False,
         right_in_registers=False,
@@ -362,103 +361,77 @@ def _copy_valid_columns(atom, source, destination, coordinates, extent, width, f
     fx.copy(atom, source, destination, pred=predicate)
 
 
-def _load_buffer_word(resource, byte_offset, dtype, cache_modifier):
-    # Byte addressing preserves unaligned row starts for odd widths.
-    result_type = (
-        ir.VectorType.get([2], fx.Uint32.ir_type)
-        if dtype == fx.Uint64
-        else dtype.ir_type
-    )
-    word = fx.rocdl.raw_ptr_buffer_load(
-        result_type, resource, fx.Int32(byte_offset), fx.Int32(0), aux=cache_modifier
-    )
-    if dtype == fx.Uint64:
-        return Vec(word, dtype=fx.Uint32).bitcast(fx.Uint64)[0]
-    return dtype(word)
+def _copy_code_word(global_view, offset, atoms, dtype):
+    # The offset selects one lane's contiguous span of the bounded view.
+    byte_width = dtype.width // 8
+    source = fx.make_view(fx.get_iter(global_view) + offset, fx.make_layout(byte_width, 1))
+    register = fx.make_fragment_like(source)
+    fx.copy(atoms[byte_width], source, register)
+    return fx.memref_load_vec(register).bitcast(dtype)[0]
 
 
-def _load_tail_bytes(resource, byte_offset, count, dtype, cache_modifier):
+def _load_tail_bytes(global_view, byte_offset, count, dtype, atoms):
     # Assemble 4-, 2-, and 1-byte pieces at their original word offsets.
     word = dtype(0)
     byte = 0
     for width, piece_type in ((4, fx.Uint32), (2, fx.Uint16), (1, fx.Uint8)):
         if count & width:
-            piece = _load_buffer_word(
-                resource, byte_offset + byte, piece_type, cache_modifier
-            )
+            piece = _copy_code_word(global_view, byte_offset + byte, atoms, piece_type)
             word = word | (piece.to(dtype) << (8 * byte))
             byte += width
     return word
 
 
-def _load_row_word(resource, row, column, rows, n, cache_modifier, check_boundary=True):
+def _load_row_word(global_view, row, column, rows, n, atoms, check_boundary=True):
     offset = row * n + column
     if n % 8 == 0 or not check_boundary:
-        return _load_buffer_word(resource, offset, fx.Uint64, cache_modifier)
+        return _copy_code_word(global_view, offset, atoms, fx.Uint64)
 
     # Full words may cross logical rows while the physical allocation has room.
     byte_count = rows * n
     wide = offset + 8 <= byte_count
     edge = scf.IfOp(wide.ir_value(), [fx.Uint64.ir_type], has_else=True)
     with ir.InsertionPoint(edge.then_block):
-        word = _load_buffer_word(resource, offset, fx.Uint64, cache_modifier)
+        word = _copy_code_word(global_view, offset, atoms, fx.Uint64)
         scf.yield_([word.ir_value()])
     with ir.InsertionPoint(edge.else_block):
         suffix = column == (n // 8) * 8
         valid = suffix & (row < rows)
         offset = valid.select(offset, byte_count)
-        word = _load_tail_bytes(resource, offset, n % 8, fx.Uint64, cache_modifier)
+        word = _load_tail_bytes(global_view, offset, n % 8, fx.Uint64, atoms)
         scf.yield_([word.ir_value()])
     return fx.Uint64(edge.results[0])
 
 
-def _lookup_e4m3_subnormals(word):
-    # The three mantissa bits select the high FP16 byte of an E4M3 subnormal.
-    # The eight entries represent 0, 1, ..., 7 times 2^-9.
-    low, high = fx.Uint32(0x1E1C1800), fx.Uint32(0x23222120)
-    first = word.to(fx.Uint32) & 0x07070707
-    second = (word >> 32).to(fx.Uint32) & 0x07070707
-    return (
-        fx.Uint32(fx.rocdl.perm_b32(high, low, first)),
-        fx.Uint32(fx.rocdl.perm_b32(high, low, second)),
-    )
-
-
-def _subnormal_byte(table, value_id):
-    # One lookup word holds four consecutive values from the staging chunk.
-    return ((table[value_id // 4] >> (8 * (value_id % 4))) & 255).to(fx.Int32)
-
-
-def _decode_scaled_e4m3(code, scale_byte, subnormal_byte):
-    """Expand E4M3 exactly to FP16, then apply the scale in FP32."""
+def _decode_scaled_e4m3(code, scale_byte):
+    # Keep the raw E4M3 exponent in FP16. This makes the value 2^-8 of
+    # its actual magnitude, including subnormals, before applying E8M0.
     magnitude = (code & 127).to(fx.Int32)
-    normal_bits = ((15 - 7) << 10) + (magnitude << 7)
-    value_bits = (magnitude < 8).select(subnormal_byte << 8, normal_bits)
-    value_bits = (magnitude == 127).select(0x7E00, value_bits)
     sign = (code & 128).to(fx.Int32) << 8
-    value = (value_bits | sign).to(fx.Uint16).bitcast(fx.Float16).to(fx.Float32)
+    half_bits = sign | (magnitude << 7)
+    value = half_bits.to(fx.Uint16).bitcast(fx.Float16).to(fx.Float32)
+    power = scale_byte - (127 - 8)
+    scaled = fx.Float32(
+        llvm.intr_ldexp(fx.Float32.ir_type, value.ir_value(), power.ir_value())
+    )
+    is_nan = (magnitude == 127) | (scale_byte == 255)
+    return is_nan.select(fx.Float32(float("nan")), scaled).to(fx.BFloat16)
 
-    # E8M0 byte 0 is 2^-127, a subnormal in FP32. Byte 255 is NaN.
-    scale_bits = (scale_byte == 0).select(0x00400000, scale_byte << 23)
-    scale_bits = (scale_byte == 255).select(0x7FC00000, scale_bits)
-    scale = scale_bits.bitcast(fx.Float32)
-    return (value * scale).to(fx.BFloat16)
 
-
-def _load_left_tail(resource, row, column, m, k, cache_modifier):
+def _load_left_tail(global_view, row, column, m, k, atoms):
     # Unlike B's N edge, a partial K chunk cannot borrow the next row.
     offset = row * k + column
     complete = column + 8 <= k
     edge = scf.IfOp(complete.ir_value(), [fx.Uint64.ir_type], has_else=True)
     with ir.InsertionPoint(edge.then_block):
-        word = _load_buffer_word(resource, offset, fx.Uint64, cache_modifier)
+        word = _copy_code_word(global_view, offset, atoms, fx.Uint64)
         scf.yield_([word.ir_value()])
     with ir.InsertionPoint(edge.else_block):
         if k % 8:
             valid_suffix = (column == k // 8 * 8) & (row < m)
             suffix_offset = valid_suffix.select(offset, m * k)
             word = _load_tail_bytes(
-                resource, suffix_offset, k % 8, fx.Uint64, cache_modifier
+                global_view, suffix_offset, k % 8, fx.Uint64, atoms
             )
         else:
             word = fx.Uint64(0)
@@ -511,25 +484,17 @@ def _matmul_mxfp8(
         # LDS-only ordering; global split-K publication keeps its agent atomics.
         fx.barrier(address_spaces=lds_address_spaces, scope=barrier_scope)
 
-    # 1. The source descriptors bound the four compact allocations.
-    a_resource = fx.rocdl.get_buffer_rsrc(
-        fx.rocdl.make_buffer_ptr(fx.get_iter(a), num_records_bytes=m * k)
-    )
-    b_resource = fx.rocdl.get_buffer_rsrc(
-        fx.rocdl.make_buffer_ptr(fx.get_iter(b), num_records_bytes=k * n)
-    )
+    # 1. Keep the operand shapes and strides, and bound each compact allocation.
     SCALE_ROWS = fx.ceildiv(k, MX_BLOCK_K).value
-    a_scale_resource = fx.rocdl.get_buffer_rsrc(
-        fx.rocdl.make_buffer_ptr(
-            fx.get_iter(a_scales), num_records_bytes=m * SCALE_ROWS
-        )
+    a_global_view = fx.rocdl.make_buffer_tensor(a, num_records_bytes=m * k)
+    b_global_view = fx.rocdl.make_buffer_tensor(b, num_records_bytes=k * n)
+    a_scales_global_view = fx.rocdl.make_buffer_tensor(
+        a_scales, num_records_bytes=m * SCALE_ROWS
     )
-    b_scale_resource = fx.rocdl.get_buffer_rsrc(
-        fx.rocdl.make_buffer_ptr(
-            fx.get_iter(b_scales), num_records_bytes=SCALE_ROWS * n
-        )
+    b_scales_global_view = fx.rocdl.make_buffer_tensor(
+        b_scales, num_records_bytes=SCALE_ROWS * n
     )
-    c_buffer = fx.rocdl.make_buffer_tensor(c, max_size=False)
+    c_buffer = fx.rocdl.make_buffer_tensor(c, num_records_bytes=2 * m * n)
     c_global_view = fx.make_view(
         fx.get_iter(c_buffer), fx.make_layout((m, n), (n, 1))
     )
@@ -622,6 +587,22 @@ def _matmul_mxfp8(
     c_accum = thread_mma.make_fragment_C(c_group_view)
     ACCUMULATOR_VALUES = fx.size(c_accum.shape).to_py_value()
     c_accum.fill(0)
+
+    # Each transfer uses the copy atom matching the number of adjacent bytes.
+    copy_ops = {
+        8: fx.rocdl.BufferCopy64b,
+        4: fx.rocdl.BufferCopy32b,
+        2: fx.rocdl.BufferCopy16b,
+        1: fx.rocdl.BufferCopy8b,
+    }
+    a_load_atoms = {
+        width: fx.make_copy_atom(op(LEFT_CACHE_MODIFIER), fx.Uint8)
+        for width, op in copy_ops.items()
+    }
+    b_load_atoms = {
+        width: fx.make_copy_atom(op(RIGHT_CACHE_MODIFIER), fx.Uint8)
+        for width, op in copy_ops.items()
+    }
 
     # Staging ownership. Every lane loads eight contiguous FP8 bytes per chunk.
     LEFT_K_THREADS = STAGE_K // 8
@@ -726,16 +707,17 @@ def _matmul_mxfp8(
             row = output_group_row * GROUP_TILE_M + local_row
             if fx.const_expr(is_tail):
                 word = _load_left_tail(
-                    a_resource, row, column, m, k, LEFT_CACHE_MODIFIER
+                    a_global_view, row, column, m, k, a_load_atoms
                 )
             else:
-                word = _load_buffer_word(
-                    a_resource, row * k + column, fx.Uint64, LEFT_CACHE_MODIFIER
+                word = _copy_code_word(
+                    a_global_view, row * k + column, a_load_atoms, fx.Uint64
                 )
             a_codes[row_slot] = word
-            scale_offset = row * SCALE_ROWS + column // MX_BLOCK_K
-            a_scale_bytes[row_slot] = _load_buffer_word(
-                a_scale_resource, scale_offset, fx.Uint8, LEFT_CACHE_MODIFIER
+            scale_column = column // MX_BLOCK_K
+            scale_offset = row * SCALE_ROWS + scale_column
+            a_scale_bytes[row_slot] = _copy_code_word(
+                a_scales_global_view, scale_offset, a_load_atoms, fx.Uint8
             )
 
     def load_b_registers(tile_k):
@@ -753,15 +735,15 @@ def _matmul_mxfp8(
                 scale_offset_b = (first_k // MX_BLOCK_K) * n + b_column
                 if fx.const_expr(HAS_N_TAIL):
                     scale_offset_b = valid_n.select(scale_offset_b, SCALE_ROWS * n)
-                b_register_scale_bytes[column_slot * B_REGISTER_SCALE_SLOTS + scale_slot] = _load_buffer_word(
-                    b_scale_resource, scale_offset_b, fx.Uint8, RIGHT_CACHE_MODIFIER
+                b_register_scale_bytes[column_slot * B_REGISTER_SCALE_SLOTS + scale_slot] = _copy_code_word(
+                    b_scales_global_view, scale_offset_b, b_load_atoms, fx.Uint8
                 )
             for chunk in fx.range_constexpr(STAGE_K // 8):
                 if fx.const_expr(n == 1 and k % 8 == 0):
                     # Eight consecutive K values form one complete packed word.
                     first_k = tile_k * STAGE_K + chunk * 8
-                    word = _load_buffer_word(
-                        b_resource, first_k, fx.Uint64, RIGHT_CACHE_MODIFIER
+                    word = _copy_code_word(
+                        b_global_view, first_k, b_load_atoms, fx.Uint64
                     )
                 else:
                     word = fx.Uint64(0)
@@ -770,8 +752,8 @@ def _matmul_mxfp8(
                         b_byte_offset = b_row * n + b_column
                         if fx.const_expr(HAS_N_TAIL):
                             b_byte_offset = valid_n.select(b_byte_offset, k * n)
-                        code = _load_buffer_word(
-                            b_resource, b_byte_offset, fx.Uint8, RIGHT_CACHE_MODIFIER
+                        code = _copy_code_word(
+                            b_global_view, b_byte_offset, b_load_atoms, fx.Uint8
                         )
                         word = word | (code.to(fx.Uint64) << (value_id * 8))
                 b_register_codes[column_slot * (STAGE_K // 8) + chunk] = word
@@ -781,23 +763,23 @@ def _matmul_mxfp8(
         for row_slot in fx.range_constexpr(RIGHT_ROWS_PER_THREAD):
             row = first_row + row_slot * RIGHT_K_THREADS
             b_codes[row_slot] = _load_row_word(
-                b_resource,
+                b_global_view,
                 row,
                 global_n_col,
                 k,
                 n,
-                RIGHT_CACHE_MODIFIER,
+                b_load_atoms,
                 check_boundary,
             )
         for scale_slot in fx.range_constexpr(RIGHT_SCALE_SLOTS):
             scale_row = (first_row + scale_slot * ROW_SLOTS_PER_SCALE * RIGHT_K_THREADS) // MX_BLOCK_K
             b_scale_words[scale_slot] = _load_row_word(
-                b_scale_resource,
+                b_scales_global_view,
                 scale_row,
                 global_n_col,
                 SCALE_ROWS,
                 n,
-                RIGHT_CACHE_MODIFIER,
+                b_load_atoms,
                 check_boundary,
             )
 
@@ -868,13 +850,10 @@ def _matmul_mxfp8(
                     word = fx.Uint64(
                         b_register_codes[column_slot * (STAGE_K // 8) + chunk]
                     )
-                    subnormals = _lookup_e4m3_subnormals(word)
                     for value_id in fx.range_constexpr(8):
                         local_k = chunk * 8 + value_id
                         code = (word >> (value_id * 8)).to(fx.Uint8)
-                        value = _decode_scaled_e4m3(
-                            code, scale_byte, _subnormal_byte(subnormals, value_id)
-                        )
+                        value = _decode_scaled_e4m3(code, scale_byte)
                         if fx.const_expr(HAS_K_TAIL or HAS_EMPTY_K_STAGES):
                             valid_k = tile_k * STAGE_K + local_k < k
                             value = valid_k.select(value, fx.BFloat16(0.0))
@@ -889,13 +868,10 @@ def _matmul_mxfp8(
             local_row = a_m_lane + row_slot * LEFT_M_THREADS
             word = fx.Uint64(a_codes[row_slot])
             scale_byte = fx.Uint8(a_scale_bytes[row_slot]).to(fx.Int32)
-            subnormals = _lookup_e4m3_subnormals(word)
             a_staging_fragment = fx.make_rmem_tensor(8, fx.BFloat16)
             for value_id in fx.range_constexpr(8):
                 code = (word >> (8 * value_id)).to(fx.Uint8)
-                value = _decode_scaled_e4m3(
-                    code, scale_byte, _subnormal_byte(subnormals, value_id)
-                )
+                value = _decode_scaled_e4m3(code, scale_byte)
                 if fx.const_expr(HAS_K_TAIL):
                     valid_k = tile_k * STAGE_K + a_k_col + value_id < k
                     value = valid_k.select(value, fx.BFloat16(0))
@@ -921,14 +897,11 @@ def _matmul_mxfp8(
                     valid_k = tile_k * STAGE_K + local_row < k
                     word = valid_k.select(word, fx.Uint64(0))
                     scale_word = valid_k.select(scale_word, fx.Uint64(0))
-                subnormals = _lookup_e4m3_subnormals(word)
                 b_staging_fragment = fx.make_rmem_tensor(8, fx.BFloat16)
                 for value_id in fx.range_constexpr(8):
                     code = (word >> (8 * value_id)).to(fx.Uint8)
                     scale_byte = (scale_word >> (8 * value_id)).to(fx.Uint8).to(fx.Int32)
-                    b_staging_fragment[value_id] = _decode_scaled_e4m3(
-                        code, scale_byte, _subnormal_byte(subnormals, value_id)
-                    )
+                    b_staging_fragment[value_id] = _decode_scaled_e4m3(code, scale_byte)
                 b_lds_destination = fx.make_view(
                     fx.get_iter(b_group_staging_view)
                     + local_row * GROUP_TILE_N
@@ -1323,13 +1296,14 @@ def matmul_mxfp8(
     return c
 
 
-def torch_dequantize_mxfp8(values, scales):
-    """Decode a [K, columns] byte matrix with a scale per K block and column."""
-    k = values.shape[0]
+def torch_dequantize_mxfp8(values, scales, scale_axis=0):
+    """Decode a row-major FP8 matrix with E8M0 scales along scale_axis."""
     base = values.view(torch.float8_e4m3fn).float()
     scale = torch.exp2(scales.float() - 127)
     scale = torch.where(scales == 255, torch.nan, scale)
-    return (base * scale.repeat_interleave(MX_BLOCK_K, dim=0)[:k]).bfloat16()
+    by_value = scale.repeat_interleave(MX_BLOCK_K, dim=scale_axis)
+    by_value = by_value.narrow(scale_axis, 0, values.shape[scale_axis])
+    return (base * by_value).bfloat16()
 
 
 def quantize_mxfp8(values):
@@ -1430,7 +1404,7 @@ def check_edges():
     a_scales = torch.full((2, 1), 127, dtype=torch.uint8)
     b_scales = torch.full((1, 9), 127, dtype=torch.uint8)
     b_scales[0, -1] = 255  # This last column alone uses a NaN scale.
-    dense_a = torch_dequantize_mxfp8(a.T, a_scales.T).T
+    dense_a = torch_dequantize_mxfp8(a, a_scales, scale_axis=1)
     dense_b = torch_dequantize_mxfp8(b, b_scales)
     expected = (dense_a.float() @ dense_b.float()).bfloat16()
     _check_matmul((a, b, a_scales, b_scales), expected, config, poison=True)
@@ -1446,7 +1420,10 @@ def main():
     for shape in shapes:
         if min(shape) <= 0:
             parser.error("M, N and K must be positive")
-        print("Exercise passed:", solve(shape), flush=True)
+        try:
+            print("Exercise passed:", solve(shape), flush=True)
+        except NotImplementedError as error:
+            raise SystemExit(f"Practice not finished: {error}") from None
     if args.edge_checks:
         check_edges()
         print("MXFP8 edge checks passed", flush=True)

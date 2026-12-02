@@ -1,10 +1,10 @@
 # 14.3.2 · Decode one NVFP4 weight per thread
 
-Run a simple GPU decoder to produce a dense BF16 B, then multiply BF16 A by the decoded B. The example uses Torch for the BF16 product and keeps the `(17,9)` weights and two scale rows from the [matmul format trace](../01-nvfp4-format/README.md#follow-the-same-scale-boundary-into-matmul).
+Run a simple GPU decoder to produce a dense BF16 B, then multiply BF16 A by the decoded B. The example uses Torch for the BF16 product and keeps the `(32,9)` weights and two scale rows from the [matmul format trace](../01-nvfp4-format/README.md#follow-the-same-scale-boundary-into-matmul).
 
 ## Follow block 2, thread 17
 
-The decoder launches 64 threads per block. Block 2, thread 17 owns flat index `2 * 64 + 17 = 145`, which corresponds to B coordinate `(16,1)`. Threads at flat indices 153 and above skip all accesses.
+The decoder launches 64 threads per block. Block 2, thread 17 owns flat index `2 * 64 + 17 = 145`, which corresponds to B coordinate `(16,1)`. Threads at flat indices 288 and above skip all accesses.
 
 ![Block 2 thread 17 reads the high nibble of byte 72 and the E4M3 scale at (1,1), then multiplies by the tensor scale to store 0.75.](../../../../../assets/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/02-scalar-dequant/one-weight.svg)
 
@@ -19,7 +19,7 @@ b = dequantize_nvfp4(b_packed, b_scales, b_tensor_scale, k)
 c = a @ b
 ```
 
-Both launches use the current GPU stream. A has shape `(2,17)`. Row 0 selects K coordinate 16, and row 1 sums coordinates 15 and 16, giving `C[1,1] = 0.5 + 0.75 = 1.25`.
+Both launches use the current GPU stream. A has shape `(2,32)`. Row 0 selects K coordinate 16, and row 1 sums coordinates 15 and 16, giving `C[1,1] = 0.5 + 0.75 = 1.25`.
 
 The scalar decoder writes the exact `(K,N)` matrix. For the fused K-tail timing control, the benchmark pairs this decoder with the native BF16 matmul. [Matched timings](../../results/README.md#masking-the-quantized-k-tail)
 

@@ -58,7 +58,7 @@ A memory view combines a storage iterator (a typed pointer) with a layout. Use `
 
 The early algebra lessons intentionally stop at mapping coordinates to offsets. Copy lessons begin with their data views. Tail lessons use a separate coordinate-only view to decide whether a memory access is valid. The combined divide exercise is an explicit cross-check, while the four focused tutorials show one direct access path each.
 
-The 36 practice exercises provide expression-sized TODOs inside the kernel, together with the launch and host checker. Implement the requested FlyDSL operations so that the checker evaluates the mapping or memory accesses across the complete example.
+The practice exercises provide expression-sized TODOs inside the kernel, together with the launch and host checker. Implement the requested FlyDSL operations so that the checker evaluates the mapping or memory accesses across the complete example.
 
 ## What executes where
 
@@ -78,7 +78,7 @@ Lessons 00–04 use first-mode-fastest thread ownership, so the thread ID also e
 - [Roadmap: vector addition and GPU thread layouts](ROADMAP.md)
 - [Sources and version scope](SOURCES.md)
 
-Run all 50 native programs, including thirteen foundational lessons, four focused divide tutorials, twenty-two BF16 matmul stages, eight quantized matmul programs, and three BF16 MoE stages.
+Run the native programs for layout algebra, BF16 matmul, quantized matmul, and BF16 MoE.
 
 ```bash
 pixi run lessons-check
@@ -90,7 +90,7 @@ Run the lessons plus the additional examples from the notes:
 pixi run gpu-check
 ```
 
-Lesson 14 includes standalone MXFP4 decoding and a [checkpoint-native NVFP4 decoder series](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/01-nvfp4-format/README.md), followed by BF16 matmul and fused MXFP4, MXFP8, and NVFP4 kernels. The fused kernels decode quantized tiles into BF16 for WMMA and can stage B in LDS or directly in registers. The fused benchmarks time Torch's compiled decode and BF16 matmul from the same quantized inputs.
+Lesson 14 teaches standalone decoding for [MXFP4](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/README.md), [MXFP8](lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/01-mxfp8-format/README.md), and [checkpoint-native NVFP4](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/01-nvfp4-format/README.md), then follows each format into BF16 matmul. The fused kernels decode quantized tiles into BF16 for WMMA and can stage B in LDS or directly in registers. The MXFP8 pipeline benchmark compares fused FlyDSL, native decode with separate matmul, and Torch emulation from the same quantized inputs. [MXFP8 measurements](lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/results/README.md)
 
 The GPU check covers padding, aliasing, scalar and nested coordinates, full and subset composition, coalescing (including size-1 and unmergeable cases), every position across all four 2-D divide groupings, and actual loads through sliced 1-D and 2-D tensor views. The selected matrix tile returns values from offsets `20,21,22,23,28,29,30,31`.
 

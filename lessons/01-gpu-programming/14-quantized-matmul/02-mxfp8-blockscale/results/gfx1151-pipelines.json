@@ -1,0 +1,2059 @@
+{
+  "device": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "flydsl": "0.4.1",
+  "torch": "2.13.0+rocm10.1.0",
+  "hip": "7.16.26385",
+  "timing": "GPU events inside each graph, per complete MXFP8-to-BF16 matmul",
+  "pipelines": {
+    "fused_mxfp8": "One FlyDSL launch that decodes tiles and runs BF16 WMMA",
+    "native_decode_then_matmul": "Two FlyDSL decodes to BF16, followed by torch.matmul",
+    "torch_mxfp8_emulation": "TorchInductor decode of both operands to BF16, followed by torch.matmul"
+  },
+  "source_sha256": {
+    "03-fused-dequant-matmul/solution.py": "bc61d14ad7aac82a502fd04bdd66d25b45073e41c2b8eee53bfa4a236b3e023c",
+    "02-dequant-matmul/solution.py": "fc6c3427b9b92ac0f2a5672657923536bab5325e6f2f444502ffd3ad9595b20b"
+  },
+  "torch_compile_threads": 1,
+  "beam": 1,
+  "native_kernel_sha256": "5236b9770b2dc0eeacd84cdbf854a95b6dda0e5c373d5f2ee1ae7114ef022d6a",
+  "shapes": [
+    {
+      "shape_MNK": [
+        17,
+        77,
+        46
+      ],
+      "selected_config": {
+        "group_tile_m": 16,
+        "group_tile_n": 16,
+        "stage_k": 16,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "selected_config_name": "15_tile16x16_stagek16_waves1x1_groups1x1_traversalm1_splitk1_u2_ac0_bc0_ar0",
+      "selected_lane": "fused_mxfp8",
+      "verification": [
+        {
+          "seed": 6101,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.0029036187333986163,
+            "native_decode_then_matmul": 0.008291531167924405,
+            "torch_mxfp8_emulation": 0.00824982188642025
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 0.04147514224742651,
+            "native_decode_then_matmul": 0.014524217247819427,
+            "torch_mxfp8_emulation": 0.014597648489627685
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.0029141312232241036,
+              0.0029034906066954134,
+              0.002902362495660782,
+              0.0029044905910268425,
+              0.002904740581288934,
+              0.00289672187063843,
+              0.0029036187333986163
+            ],
+            "native_decode_then_matmul": [
+              0.008231668639928103,
+              0.008305309433490038,
+              0.008291531167924405,
+              0.008295668754726648,
+              0.008292528055608272,
+              0.00828752489760518,
+              0.008291024994105101
+            ],
+            "torch_mxfp8_emulation": [
+              0.008089512400329114,
+              0.008281509298831225,
+              0.008250078186392784,
+              0.00824982188642025,
+              0.008244699984788894,
+              0.008256087452173233,
+              0.00824244376271963
+            ]
+          },
+          "batch_orders": [
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ]
+          ]
+        },
+        {
+          "seed": 6202,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.0029470749665051698,
+            "native_decode_then_matmul": 0.008354031201452016,
+            "torch_mxfp8_emulation": 0.00825145300477743
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 0.040863568578579874,
+            "native_decode_then_matmul": 0.014415555448137229,
+            "torch_mxfp8_emulation": 0.014594762877553145
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.002948575001209974,
+              0.0029498312156647443,
+              0.0029439468635246158,
+              0.0029448187444359062,
+              0.0029470749665051698,
+              0.0029463281156495214,
+              0.002948203100822866
+            ],
+            "native_decode_then_matmul": [
+              0.008360662590712309,
+              0.00836354997009039,
+              0.008359409403055906,
+              0.008345634397119283,
+              0.008354031201452016,
+              0.008349896781146527,
+              0.00834126239642501
+            ],
+            "torch_mxfp8_emulation": [
+              0.008251449931412936,
+              0.008254331164062023,
+              0.008251328021287918,
+              0.008254834450781345,
+              0.008242809306830167,
+              0.008253709319978953,
+              0.00825145300477743
+            ]
+          },
+          "batch_orders": [
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "fused_mxfp8",
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation"
+            ]
+          ]
+        },
+        {
+          "seed": 6303,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.002946456242352724,
+            "native_decode_then_matmul": 0.008346756175160407,
+            "torch_mxfp8_emulation": 0.00824419390410185
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 0.04087214948891931,
+            "native_decode_then_matmul": 0.01442812003522861,
+            "torch_mxfp8_emulation": 0.014607613721953067
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.002946456242352724,
+              0.0029458187287673353,
+              0.0029469531495124103,
+              0.00294919996522367,
+              0.0029464530991390346,
+              0.0029399312334135175,
+              0.002951581194065511
+            ],
+            "native_decode_then_matmul": [
+              0.008351400028914213,
+              0.008332359418272973,
+              0.008360103145241738,
+              0.00834263749420643,
+              0.008336746878921986,
+              0.008350653015077114,
+              0.008346756175160407
+            ],
+            "torch_mxfp8_emulation": [
+              0.00825834358111024,
+              0.008241806272417307,
+              0.008247574884444475,
+              0.00824268739670515,
+              0.008251828141510487,
+              0.008232665527611972,
+              0.00824419390410185
+            ]
+          },
+          "batch_orders": [
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "shape_MNK": [
+        32,
+        1024,
+        8192
+      ],
+      "selected_config": {
+        "group_tile_m": 32,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "selected_config_name": "15_tile32x128_stagek32_waves1x4_groups1x1_traversalm1_splitk4_u2_ac0_bc2_ar0",
+      "selected_lane": "fused_mxfp8",
+      "verification": [
+        {
+          "seed": 6101,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.08645840808749199,
+            "native_decode_then_matmul": 0.1211382158100605,
+            "torch_mxfp8_emulation": 0.17462600767612457
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 6.2095859023533135,
+            "native_decode_then_matmul": 4.431887232364314,
+            "torch_mxfp8_emulation": 3.074404088741031
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.0872549593448639,
+              0.08645840808749199,
+              0.08781466260552406,
+              0.08524230942130089,
+              0.0866655670106411,
+              0.08447683677077293,
+              0.08607229590415955
+            ],
+            "native_decode_then_matmul": [
+              0.1212198868393898,
+              0.12101923078298568,
+              0.1211382158100605,
+              0.12229632139205933,
+              0.12026678472757339,
+              0.12142477408051491,
+              0.11783570498228073
+            ],
+            "torch_mxfp8_emulation": [
+              0.16904734522104264,
+              0.17500800192356109,
+              0.17462600767612457,
+              0.17849623858928682,
+              0.17047485411167146,
+              0.1797495439648628,
+              0.1725781738758087
+            ]
+          },
+          "batch_orders": [
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ]
+          ]
+        },
+        {
+          "seed": 6202,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.08612514883279801,
+            "native_decode_then_matmul": 0.1187816672027111,
+            "torch_mxfp8_emulation": 0.17250452935695648
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 6.2336137501750235,
+            "native_decode_then_matmul": 4.519812902472431,
+            "torch_mxfp8_emulation": 3.112213424199867
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.09373047575354576,
+              0.0879325121641159,
+              0.0860751748085022,
+              0.08442548438906669,
+              0.08612514883279801,
+              0.08634807467460633,
+              0.08386014327406884
+            ],
+            "native_decode_then_matmul": [
+              0.12744779661297798,
+              0.12338343933224678,
+              0.11795894727110863,
+              0.118687604367733,
+              0.11835596933960915,
+              0.1198403351008892,
+              0.1187816672027111
+            ],
+            "torch_mxfp8_emulation": [
+              0.17465845197439195,
+              0.17250452935695648,
+              0.17216049283742904,
+              0.1749296024441719,
+              0.1707027956843376,
+              0.17200595438480376,
+              0.1733122244477272
+            ]
+          },
+          "batch_orders": [
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "fused_mxfp8",
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation"
+            ]
+          ]
+        },
+        {
+          "seed": 6303,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.08477153703570366,
+            "native_decode_then_matmul": 0.11865955963730812,
+            "torch_mxfp8_emulation": 0.1718725696206093
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 6.333150616036175,
+            "native_decode_then_matmul": 4.524464051956592,
+            "torch_mxfp8_emulation": 3.1236567486311886
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.08908236846327781,
+              0.08468336313962936,
+              0.0833947367966175,
+              0.08477153703570366,
+              0.08356482088565827,
+              0.08692306652665138,
+              0.08636473789811135
+            ],
+            "native_decode_then_matmul": [
+              0.11705633401870727,
+              0.11673708111047745,
+              0.12025350853800773,
+              0.11828595399856567,
+              0.11865955963730812,
+              0.1198948286473751,
+              0.11926034018397332
+            ],
+            "torch_mxfp8_emulation": [
+              0.18158334791660308,
+              0.16914329081773757,
+              0.17637526988983154,
+              0.16878497153520583,
+              0.17819316387176515,
+              0.1686434492468834,
+              0.1718725696206093
+            ]
+          },
+          "batch_orders": [
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "shape_MNK": [
+        31,
+        1025,
+        8193
+      ],
+      "selected_config": {
+        "group_tile_m": 32,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "selected_config_name": "15_tile32x128_stagek32_waves1x4_groups1x1_traversalm1_splitk4_u1_ac0_bc2_ar0",
+      "selected_lane": "fused_mxfp8",
+      "verification": [
+        {
+          "seed": 6101,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.10239736437797546,
+            "native_decode_then_matmul": 0.11106624975800514,
+            "torch_mxfp8_emulation": 0.1824465200304985
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 5.084751479326057,
+            "native_decode_then_matmul": 4.687879091393134,
+            "torch_mxfp8_emulation": 2.8537960050592552
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.10555672422051429,
+              0.10252021923661232,
+              0.10506213530898094,
+              0.10107792764902115,
+              0.10239736437797546,
+              0.10012134164571762,
+              0.1022769995033741
+            ],
+            "native_decode_then_matmul": [
+              0.1122278779745102,
+              0.11061074882745743,
+              0.11043953448534012,
+              0.11253258660435676,
+              0.1109522745013237,
+              0.11108653992414474,
+              0.11106624975800514
+            ],
+            "torch_mxfp8_emulation": [
+              0.17573215216398239,
+              0.1824465200304985,
+              0.18321963250637055,
+              0.1852223828434944,
+              0.17665005028247832,
+              0.1876588433980942,
+              0.179679536819458
+            ]
+          },
+          "batch_orders": [
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ]
+          ]
+        },
+        {
+          "seed": 6202,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.10788121297955514,
+            "native_decode_then_matmul": 0.11397349834442139,
+            "torch_mxfp8_emulation": 0.18904978334903716
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 4.826281941218743,
+            "native_decode_then_matmul": 4.568300153660106,
+            "torch_mxfp8_emulation": 2.7541166182598102
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.1265956550836563,
+              0.10813245326280593,
+              0.10490533635020256,
+              0.10343010649085045,
+              0.10788121297955514,
+              0.10811629965901375,
+              0.10327880680561066
+            ],
+            "native_decode_then_matmul": [
+              0.13578228801488876,
+              0.1178085409104824,
+              0.11250328049063682,
+              0.1133685790002346,
+              0.11234233677387237,
+              0.11397349834442139,
+              0.11732221841812134
+            ],
+            "torch_mxfp8_emulation": [
+              0.1899346172809601,
+              0.17740727812051774,
+              0.18904978334903716,
+              0.19042331129312515,
+              0.18432565033435822,
+              0.18521636724472046,
+              0.19274380356073378
+            ]
+          },
+          "batch_orders": [
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "fused_mxfp8",
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation"
+            ]
+          ]
+        },
+        {
+          "seed": 6303,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.10522357672452927,
+            "native_decode_then_matmul": 0.11463428139686585,
+            "torch_mxfp8_emulation": 0.18718655854463578
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 4.948179544999489,
+            "native_decode_then_matmul": 4.54196723402006,
+            "torch_mxfp8_emulation": 2.781530650748324
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.1226060651242733,
+              0.10522357672452927,
+              0.1025767058134079,
+              0.10492261946201324,
+              0.10258559733629227,
+              0.10803087875247001,
+              0.10824040547013283
+            ],
+            "native_decode_then_matmul": [
+              0.11597097963094712,
+              0.11231541484594346,
+              0.11644891202449799,
+              0.11249426528811454,
+              0.11689890027046204,
+              0.11463428139686585,
+              0.11438679695129395
+            ],
+            "torch_mxfp8_emulation": [
+              0.18762302696704863,
+              0.17844577878713608,
+              0.19216756224632264,
+              0.18013742417097092,
+              0.19194363206624984,
+              0.18087773621082306,
+              0.18718655854463578
+            ]
+          },
+          "batch_orders": [
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "shape_MNK": [
+        512,
+        512,
+        512
+      ],
+      "selected_config": {
+        "group_tile_m": 64,
+        "group_tile_n": 64,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 2,
+        "traversal_group_m": 1,
+        "split_k": 2,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "selected_config_name": "15_tile64x64_stagek32_waves2x2_groups1x1_traversalm1_splitk2_u1_ac0_bc2_ar0",
+      "selected_lane": "fused_mxfp8",
+      "verification": [
+        {
+          "seed": 6101,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.03173924311995506,
+            "native_decode_then_matmul": 0.024127906002104283,
+            "torch_mxfp8_emulation": 0.028502990677952766
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 8.457525435798107,
+            "native_decode_then_matmul": 11.125518143869956,
+            "torch_mxfp8_emulation": 9.41779966295384
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.032314862683415414,
+              0.03262984976172447,
+              0.03220389410853386,
+              0.03173924311995506,
+              0.030944834090769292,
+              0.030766106210649014,
+              0.030462528020143508
+            ],
+            "native_decode_then_matmul": [
+              0.023232924938201904,
+              0.022965527884662152,
+              0.023606390878558158,
+              0.024127906002104283,
+              0.024616965651512147,
+              0.025003843382000922,
+              0.025014996901154517
+            ],
+            "torch_mxfp8_emulation": [
+              0.02642696853727102,
+              0.02698756866157055,
+              0.027729868702590466,
+              0.028502990677952766,
+              0.02855733744800091,
+              0.028802565485239028,
+              0.028797309286892413
+            ]
+          },
+          "batch_orders": [
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ]
+          ]
+        },
+        {
+          "seed": 6202,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.03343564979732037,
+            "native_decode_then_matmul": 0.026829378120601176,
+            "torch_mxfp8_emulation": 0.031344734318554404
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 8.028420492115371,
+            "native_decode_then_matmul": 10.005280584341216,
+            "torch_mxfp8_emulation": 8.563972923551008
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.037024208903312684,
+              0.036120834201574324,
+              0.03499516509473324,
+              0.03343564979732037,
+              0.03251286596059799,
+              0.03181664012372494,
+              0.03135524671524763
+            ],
+            "native_decode_then_matmul": [
+              0.025440440513193607,
+              0.026455649733543397,
+              0.02782229669392109,
+              0.027727112546563147,
+              0.027650590613484384,
+              0.026829378120601176,
+              0.026753474958240986
+            ],
+            "torch_mxfp8_emulation": [
+              0.03130227513611317,
+              0.031344734318554404,
+              0.03225374408066273,
+              0.03188740648329258,
+              0.031691774725914,
+              0.03127597142010927,
+              0.03052277136594057
+            ]
+          },
+          "batch_orders": [
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "fused_mxfp8",
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation"
+            ]
+          ]
+        },
+        {
+          "seed": 6303,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.033317425101995465,
+            "native_decode_then_matmul": 0.027740137092769145,
+            "torch_mxfp8_emulation": 0.03230483718216419
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 8.056908815078952,
+            "native_decode_then_matmul": 9.676789090922389,
+            "torch_mxfp8_emulation": 8.3094508257793
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.03625284694135189,
+              0.035361000522971156,
+              0.034314343705773354,
+              0.033317425101995465,
+              0.032630715519189835,
+              0.031908322125673294,
+              0.03125831577926874
+            ],
+            "native_decode_then_matmul": [
+              0.02765597477555275,
+              0.027740137092769145,
+              0.028103218413889408,
+              0.028139531053602694,
+              0.02786035928875208,
+              0.026976044103503228,
+              0.026645399816334247
+            ],
+            "torch_mxfp8_emulation": [
+              0.03230483718216419,
+              0.03239450305700302,
+              0.03250121921300888,
+              0.03246264085173607,
+              0.03146020881831646,
+              0.031038765609264374,
+              0.02988353427499533
+            ]
+          },
+          "batch_orders": [
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "shape_MNK": [
+        16,
+        1,
+        4096
+      ],
+      "selected_config": {
+        "group_tile_m": 32,
+        "group_tile_n": 16,
+        "stage_k": 64,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "selected_config_name": "15_tile32x16_stagek64_waves2x1_groups1x1_traversalm1_splitk4_u1_ac0_bc0_ar0",
+      "selected_lane": "fused_mxfp8",
+      "verification": [
+        {
+          "seed": 6101,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.017010515555739403,
+            "native_decode_then_matmul": 0.023913490399718285,
+            "torch_mxfp8_emulation": 0.023578337393701077
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 0.007705351408692366,
+            "native_decode_then_matmul": 0.005481090288749488,
+            "torch_mxfp8_emulation": 0.005559000951229739
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.01701026577502489,
+              0.017010521702468397,
+              0.017010515555739403,
+              0.016991599649190902,
+              0.017022037506103517,
+              0.016987974755465984,
+              0.01702729072421789
+            ],
+            "native_decode_then_matmul": [
+              0.02393640000373125,
+              0.023874153010547162,
+              0.023904971778392792,
+              0.02388393469154835,
+              0.023913490399718285,
+              0.023935781233012675,
+              0.023913737386465073
+            ],
+            "torch_mxfp8_emulation": [
+              0.023554668948054313,
+              0.02359224669635296,
+              0.023578337393701077,
+              0.02359286230057478,
+              0.023546024970710278,
+              0.023613912425935267,
+              0.023566062562167645
+            ]
+          },
+          "batch_orders": [
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ]
+          ]
+        },
+        {
+          "seed": 6202,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.017027931287884712,
+            "native_decode_then_matmul": 0.02388617806136608,
+            "torch_mxfp8_emulation": 0.023617915622889996
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 0.007697470572556108,
+            "native_decode_then_matmul": 0.005487357569857445,
+            "torch_mxfp8_emulation": 0.0055496853360322675
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.0170301778241992,
+              0.017027293890714647,
+              0.016993355937302113,
+              0.017041205987334253,
+              0.01703067161142826,
+              0.017027931287884712,
+              0.017011774890124797
+            ],
+            "native_decode_then_matmul": [
+              0.023880806006491184,
+              0.02388832177966833,
+              0.02386276237666607,
+              0.02388617806136608,
+              0.02386726886034012,
+              0.02390559371560812,
+              0.023900206200778484
+            ],
+            "torch_mxfp8_emulation": [
+              0.023635203018784523,
+              0.023575468547642232,
+              0.023617915622889996,
+              0.023632190376520156,
+              0.02357457485049963,
+              0.023627059534192085,
+              0.023613277822732925
+            ]
+          },
+          "batch_orders": [
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "fused_mxfp8",
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation"
+            ]
+          ]
+        },
+        {
+          "seed": 6303,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.017014153115451337,
+            "native_decode_then_matmul": 0.023903712444007397,
+            "torch_mxfp8_emulation": 0.023505578003823756
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 0.007703704034552709,
+            "native_decode_then_matmul": 0.005483332361323625,
+            "torch_mxfp8_emulation": 0.005576208335684319
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.017017403431236745,
+              0.01703831534832716,
+              0.016995365731418133,
+              0.017014153115451337,
+              0.017006509378552435,
+              0.017012640461325647,
+              0.017021909169852734
+            ],
+            "native_decode_then_matmul": [
+              0.023903712444007397,
+              0.023931275121867657,
+              0.023921377770602704,
+              0.02389369998127222,
+              0.023917871713638305,
+              0.023902468755841254,
+              0.0238972095772624
+            ],
+            "torch_mxfp8_emulation": [
+              0.023586856201291084,
+              0.02352774068713188,
+              0.023514965362846852,
+              0.023487665690481663,
+              0.023505578003823756,
+              0.023466374911367893,
+              0.023475018702447413
+            ]
+          },
+          "batch_orders": [
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "shape_MNK": [
+        16,
+        7,
+        4097
+      ],
+      "selected_config": {
+        "group_tile_m": 32,
+        "group_tile_n": 16,
+        "stage_k": 64,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "selected_config_name": "15_tile32x16_stagek64_waves2x1_groups1x1_traversalm1_splitk4_u1_ac0_bc2_ar0",
+      "selected_lane": "fused_mxfp8",
+      "verification": [
+        {
+          "seed": 6101,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.01812127809971571,
+            "native_decode_then_matmul": 0.03426612801849842,
+            "torch_mxfp8_emulation": 0.034629080817103385
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 0.05064366845153143,
+            "native_decode_then_matmul": 0.02678236652546703,
+            "torch_mxfp8_emulation": 0.02650165636353628
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.018135062605142593,
+              0.018122037500143053,
+              0.018102003261446953,
+              0.018112025037407876,
+              0.01812127809971571,
+              0.018074068427085876,
+              0.018262558989226817
+            ],
+            "native_decode_then_matmul": [
+              0.03426612801849842,
+              0.03468919023871422,
+              0.033940375596284864,
+              0.034624571353197096,
+              0.034944821149110794,
+              0.033908312767744066,
+              0.034114965423941615
+            ],
+            "torch_mxfp8_emulation": [
+              0.035382156074047086,
+              0.0346884474158287,
+              0.03404294364154339,
+              0.034629080817103385,
+              0.034969987347722054,
+              0.033748000115156176,
+              0.033615118265151976
+            ]
+          },
+          "batch_orders": [
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ]
+          ]
+        },
+        {
+          "seed": 6202,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.018470212817192078,
+            "native_decode_then_matmul": 0.035144821554422376,
+            "torch_mxfp8_emulation": 0.034531015530228616
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 0.049686920723825044,
+            "native_decode_then_matmul": 0.02611275173438801,
+            "torch_mxfp8_emulation": 0.026576918920806616
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.01856740638613701,
+              0.018777687475085257,
+              0.018695524707436562,
+              0.018470212817192078,
+              0.018178281374275684,
+              0.018113765679299832,
+              0.018143325112760067
+            ],
+            "native_decode_then_matmul": [
+              0.03523199371993542,
+              0.035378534346818924,
+              0.03528472818434238,
+              0.035144821554422376,
+              0.03469859063625336,
+              0.03457435257732868,
+              0.03478299975395203
+            ],
+            "torch_mxfp8_emulation": [
+              0.03544240668416023,
+              0.03541936278343201,
+              0.035467959567904474,
+              0.034531015530228616,
+              0.034216291084885594,
+              0.03447866253554821,
+              0.034391749650239944
+            ]
+          },
+          "batch_orders": [
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "fused_mxfp8",
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation"
+            ]
+          ]
+        },
+        {
+          "seed": 6303,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.01811991222202778,
+            "native_decode_then_matmul": 0.034585366025567055,
+            "torch_mxfp8_emulation": 0.03409919030964374
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 0.05064748596763887,
+            "native_decode_then_matmul": 0.02653515360576419,
+            "torch_mxfp8_emulation": 0.026913483624285743
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.018128296732902525,
+              0.01811039038002491,
+              0.018096243776381016,
+              0.018121162429451942,
+              0.018123418651521207,
+              0.01811991222202778,
+              0.01811214368790388
+            ],
+            "native_decode_then_matmul": [
+              0.03436357490718365,
+              0.034700221940875055,
+              0.036167928203940394,
+              0.035206450149416924,
+              0.03449031859636307,
+              0.034585366025567055,
+              0.034499577805399896
+            ],
+            "torch_mxfp8_emulation": [
+              0.03409919030964374,
+              0.03538165837526321,
+              0.03406211212277412,
+              0.03458650335669518,
+              0.03399072177708149,
+              0.03452337197959423,
+              0.0340344313532114
+            ]
+          },
+          "batch_orders": [
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "shape_MNK": [
+        128,
+        16,
+        4096
+      ],
+      "selected_config": {
+        "group_tile_m": 16,
+        "group_tile_n": 16,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 1,
+        "traversal_group_m": 1,
+        "split_k": 4,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "selected_config_name": "15_tile16x16_stagek32_waves1x1_groups1x1_traversalm1_splitk4_u2_ac0_bc2_ar0",
+      "selected_lane": "fused_mxfp8",
+      "verification": [
+        {
+          "seed": 6101,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.015289437398314476,
+            "native_decode_then_matmul": 0.019840490631759168,
+            "torch_mxfp8_emulation": 0.022583537548780442
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 1.0973076093597491,
+            "native_decode_then_matmul": 0.8456048951301786,
+            "torch_mxfp8_emulation": 0.7428958356839008
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.015045843739062547,
+              0.015191249921917916,
+              0.015289437398314476,
+              0.015275290701538324,
+              0.015552187338471413,
+              0.015464653074741364,
+              0.01568657495081425
+            ],
+            "native_decode_then_matmul": [
+              0.0199109997600317,
+              0.019761212356388568,
+              0.019726893864572048,
+              0.01974969059228897,
+              0.019840490631759168,
+              0.01986540947109461,
+              0.019900100119411946
+            ],
+            "torch_mxfp8_emulation": [
+              0.02216986529529095,
+              0.022459046728909016,
+              0.022568387538194658,
+              0.022583537548780442,
+              0.022689871862530707,
+              0.0227137902751565,
+              0.022904909029603005
+            ]
+          },
+          "batch_orders": [
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ]
+          ]
+        },
+        {
+          "seed": 6202,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.015947459638118743,
+            "native_decode_then_matmul": 0.021022521518170835,
+            "torch_mxfp8_emulation": 0.023750174790620804
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 1.052030629373591,
+            "native_decode_then_matmul": 0.7980591664752774,
+            "torch_mxfp8_emulation": 0.7064038958831369
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.015457893814891576,
+              0.015763856284320355,
+              0.0157104903832078,
+              0.015947459638118743,
+              0.01627697478979826,
+              0.016365012526512145,
+              0.01633434034883976
+            ],
+            "native_decode_then_matmul": [
+              0.020501012355089186,
+              0.020623256266117097,
+              0.02104005925357342,
+              0.02105232495814562,
+              0.021022521518170835,
+              0.02103003766387701,
+              0.020782309398055077
+            ],
+            "torch_mxfp8_emulation": [
+              0.02324657142162323,
+              0.023472140543162823,
+              0.023546268790960313,
+              0.023750174790620804,
+              0.024017559364438057,
+              0.02411675937473774,
+              0.02400904968380928
+            ]
+          },
+          "batch_orders": [
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation",
+              "fused_mxfp8"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "fused_mxfp8",
+              "native_decode_then_matmul",
+              "torch_mxfp8_emulation"
+            ]
+          ]
+        },
+        {
+          "seed": 6303,
+          "replay_modified_inputs": [
+            "A codes",
+            "B codes",
+            "A scales",
+            "B scales"
+          ],
+          "gemms_per_graph": 32,
+          "graph_replays_per_batch": 10,
+          "batches": 7,
+          "median_ms": {
+            "fused_mxfp8": 0.016818768717348574,
+            "native_decode_then_matmul": 0.021239565499126912,
+            "torch_mxfp8_emulation": 0.02419478725641966
+          },
+          "effective_tflops": {
+            "fused_mxfp8": 0.9975293841037416,
+            "native_decode_then_matmul": 0.7899039177938766,
+            "torch_mxfp8_emulation": 0.6934227535126791
+          },
+          "samples_ms": {
+            "fused_mxfp8": [
+              0.016224374808371068,
+              0.0165821872651577,
+              0.016561143659055234,
+              0.01688990592956543,
+              0.016818768717348574,
+              0.017004262655973434,
+              0.016974568739533423
+            ],
+            "native_decode_then_matmul": [
+              0.02122855018824339,
+              0.021531634405255316,
+              0.021575846895575523,
+              0.021507959254086016,
+              0.021239565499126912,
+              0.02090718112885952,
+              0.020893149822950364
+            ],
+            "torch_mxfp8_emulation": [
+              0.024071665480732918,
+              0.024259155988693236,
+              0.02442660629749298,
+              0.02456612475216389,
+              0.02419478725641966,
+              0.02381404358893633,
+              0.023749171942472457
+            ]
+          },
+          "batch_orders": [
+            [
+              "fused_mxfp8",
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "native_decode_then_matmul",
+              "fused_mxfp8"
+            ],
+            [
+              "native_decode_then_matmul",
+              "fused_mxfp8",
+              "torch_mxfp8_emulation"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ],
+            [
+              "torch_mxfp8_emulation",
+              "fused_mxfp8",
+              "native_decode_then_matmul"
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -19,4 +19,4 @@ pixi run python lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/tu
   --small-n > /tmp/nvfp4-tuning.json
 ```
 
-[Previous · MXFP8 block-scale matmul](../02-mxfp8-blockscale/README.md) · [Quantized matmul](../README.md) · [Start · NVFP4 format](01-nvfp4-format/README.md)
+[Previous · Fused MXFP8 matmul](../02-mxfp8-blockscale/03-fused-dequant-matmul/README.md) · [Quantized matmul](../README.md) · [Start · NVFP4 format](01-nvfp4-format/README.md)

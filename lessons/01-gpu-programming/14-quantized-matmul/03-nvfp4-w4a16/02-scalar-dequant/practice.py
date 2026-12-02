@@ -181,17 +181,16 @@ def _reference_b(b_packed, b_scales, b_tensor_scale, k):
 
 
 def _trace_inputs():
-    # Rows 15 and 16 straddle a scale boundary. The last byte's spare
-    # high nibble holds 0xf so accessing it cannot silently produce zero.
-    codes = torch.zeros((17, 9), dtype=torch.uint8)
-    codes[15:] = torch.tensor([9, 2, 3, 4, 5, 6, 7, 15, 1], dtype=torch.uint8)
-    flat = torch.cat((codes.flatten(), torch.tensor([15], dtype=torch.uint8)))
+    # Rows 15 and 16 straddle the boundary between two complete blocks.
+    codes = torch.zeros((32, 9), dtype=torch.uint8)
+    codes[15:17] = torch.tensor([9, 2, 3, 4, 5, 6, 7, 15, 1], dtype=torch.uint8)
+    flat = codes.flatten()
     b_packed = flat[0::2] | (flat[1::2] << 4)
     b_scales = torch.tensor([[0x38] * 9, [0x3C] * 8 + [0x01]], dtype=torch.uint8)
     b_tensor_scale = torch.tensor([0.5], dtype=torch.float32)
-    a = torch.zeros((2, 17), dtype=torch.bfloat16)
+    a = torch.zeros((2, 32), dtype=torch.bfloat16)
     a[0, 16] = 1
-    a[1, 15:] = 1
+    a[1, 15:17] = 1
     return a, b_packed, b_scales, b_tensor_scale
 
 
@@ -207,14 +206,14 @@ def solve():
         c.cpu(), (a.float() @ expected_b.float()).bfloat16(), rtol=0, atol=0
     )
 
-    # All 16 nibble codes against all 256 E4M3FN scale bytes.
-    codes = torch.arange(16, dtype=torch.uint8).repeat(256)
+    # Each column stores all 16 nibble codes with one E4M3FN scale byte.
+    codes = torch.arange(16, dtype=torch.uint8)[:, None].expand(-1, 256).flatten()
     packed = codes[0::2] | (codes[1::2] << 4)
-    scales = torch.arange(256, dtype=torch.uint8).repeat_interleave(16).reshape(1, -1)
+    scales = torch.arange(256, dtype=torch.uint8).reshape(1, -1)
     actual = dequantize_nvfp4(
-        packed.cuda(), scales.cuda(), b_tensor_scale.cuda(), 1
+        packed.cuda(), scales.cuda(), b_tensor_scale.cuda(), 16
     ).cpu()
-    expected = _reference_b(packed, scales, b_tensor_scale, 1)
+    expected = _reference_b(packed, scales, b_tensor_scale, 16)
     torch.testing.assert_close(actual, expected, atol=0, rtol=0, equal_nan=True)
     comparable = ~expected.isnan()
     assert torch.equal(

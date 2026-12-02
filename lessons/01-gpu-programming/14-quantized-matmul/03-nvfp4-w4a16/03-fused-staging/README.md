@@ -4,7 +4,7 @@ Move dequantization into the B staging step. The lane loads packed weights and E
 
 ## One K stage, two scale rows
 
-Trace the same `(M,N,K) = (2,9,17)` example. The default `16×64×32` group tile spans two 16-row NVFP4 blocks. A lane owns up to eight neighboring B columns. In this geometry, the first lane owns columns `0–7` and K rows `0,4,8,12,16,20,24,28` in the tile.
+Trace `(M,N,K) = (2,9,17)`, a compact K-tail stress case that keeps the scalar lesson’s scale boundary at row 16. The fused trace stores only the logical weights in its second scale group. The default `16×64×32` group tile spans two 16-row NVFP4 blocks. A lane owns up to eight neighboring B columns. In this geometry, the first lane owns columns `0–7` and K rows `0,4,8,12,16,20,24,28` in the tile.
 
 ![A 32-row K stage contains two 16-row scale blocks. Lane 0 uses the first scale word for rows 0, 4, 8, and 12, and the second for row 16. Rows beyond K are padded.](../../../../../assets/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/03-fused-staging/scale-ownership.svg)
 

@@ -2,7 +2,7 @@
 
 NVFP4 represents a weight as an E2M1 value times an E4M3 block scale times an FP32 tensor scale. The block scale is shared by 16 elements. The tensor scale adjusts the range of the entire tensor so the smaller E4M3 scales can describe the ranges of individual blocks. [NVIDIA Transformer Engine NVFP4 format](https://docs.nvidia.com/deeplearning/transformer-engine/features/low_precision_training/nvfp4/nvfp4.html)
 
-The format exercises read packed checkpoint rows and write a dense BF16 matrix `W[N,K]`. Follow channel 0 across the boundary at `k=16`, then measure the complete decode. Each channel has its own packed K axis and its own 16-weight scale groups.
+The format exercises read packed checkpoint rows and write a dense BF16 matrix `W[N,K]`. Follow channel 0 across the boundary at `k=16`, then measure the complete decode. Each channel has its own packed K axis and its own scale blocks. Each block holds **16 four-bit E2M1 weights in eight `uint8` bytes**, with one E4M3FN scale byte. The examples use K divisible by 16, so the packed rows have shape `(N, K/2)` and the scales have shape `(N, K/16)`.
 
 | Exercise | What changes |
 | --- | --- |
@@ -23,13 +23,13 @@ The top bit adds the sign. E4M3 has its own exponent and mantissa, so the scale 
 
 ## Follow the same scale boundary into matmul
 
-The later matmul trace stores B with shape `(K,N) = (17,9)`. Its packing flattens B in row-major order and puts even indices in the low nibble of each byte. A block scale belongs to one column and up to 16 K rows, so the scale tensor has shape `(2,9)`. The example uses tensor scale `0.5`. NVIDIA's native kernels have their own scale layouts and also support a 2D weight scaling recipe. [NVIDIA block-scale conversion](https://docs.nvidia.com/deeplearning/cudnn/latest/operations/BlockScaling/nvfp4_block_scale_conversion)
+The scalar decode and matmul trace stores B with shape `(K,N) = (32,9)`. Its packing flattens B in row-major order and puts even indices in the low nibble of each byte. A block scale belongs to one column and exactly 16 K rows, so the scale tensor has shape `(2,9)`. The example uses tensor scale `0.5`. NVIDIA's native kernels have their own scale layouts and also support a 2D weight scaling recipe. [NVIDIA block-scale conversion](https://docs.nvidia.com/deeplearning/cudnn/latest/operations/BlockScaling/nvfp4_block_scale_conversion)
 
 ![B[15,1] and B[16,1] both use E2M1 code 0x2. Their E4M3 scale bytes decode to 1 and 1.5, giving weights 0.5 and 0.75 with tensor scale 0.5.](../../../../../assets/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/01-nvfp4-format/scale-boundary.svg)
 
 Follow column 1 across the K boundary. Rows 15 and 16 have the same E2M1 code, `0x2`, which means 1. Their E4M3 bytes are `0x38` and `0x3c`. Both have exponent field 7, giving a power of `2^(7 − 7) = 1`. The mantissa fields are 0 and 4, giving block multipliers `1 + 0/8 = 1` and `1 + 4/8 = 1.5`. After applying the tensor multiplier, the weights are `0.5` and `0.75`.
 
-A full 16-weight block stores eight weight bytes and one scale byte. The tensor multiplier adds four bytes once. The exercise stores 153 weights in 77 packed bytes, 18 scale bytes, and one FP32 multiplier.
+A full 16-weight block stores eight weight bytes and one scale byte. The tensor multiplier adds four bytes once. The exercise stores 288 weights in 144 packed bytes, 18 scale bytes, and one FP32 multiplier.
 
 ## Revision question
 
@@ -41,4 +41,4 @@ They become `1.0` and `1.5`. The nibbles and block scales stay the same, while e
 
 </details>
 
-[Previous · MXFP8 block-scale matmul](../../02-mxfp8-blockscale/README.md) · [NVFP4 W4A16](../README.md) · [Start · Decode one block](01-dequant-1d/README.md)
+[Previous · Fused MXFP8 matmul](../../02-mxfp8-blockscale/03-fused-dequant-matmul/README.md) · [NVFP4 W4A16](../README.md) · [Start · Decode one block](01-dequant-1d/README.md)

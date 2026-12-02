@@ -55,6 +55,9 @@ assets/
         │   ├── 02-scalar-dequant/
         │   └── 04-lut-decode/
         ├── 02-mxfp8-blockscale/
+        │   ├── 01-mxfp8-format/
+        │   ├── 02-dequant-matmul/
+        │   └── 03-fused-dequant-matmul/
         └── 03-nvfp4-w4a16/
 ```
 

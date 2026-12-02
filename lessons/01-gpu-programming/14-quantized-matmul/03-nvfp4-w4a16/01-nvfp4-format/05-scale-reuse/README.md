@@ -10,11 +10,11 @@ Follow channel 0, lane 0. Its first word begins at packed byte 0 and its second 
 
 The flat block ID selects the same `(block_row, block_col)` in the packed, scale, and output views. Inside those block views, `scale_slot` comes from the lane's first weight. Both words use the same `scale_register` and its decoded FP32 scale.
 
-The two ownership layouts touch the same number of distinct scale addresses for the same number of weights. The 16-weight layout requests fewer scale reads across lanes. It also launches fewer blocks and keeps more work live per lane. The timings and VGPR counts show how those changes affect different shapes. [Results](../results/README.md)
+The two ownership layouts touch the same number of distinct scale addresses for the same number of weights. The 16-weight layout requests fewer scale reads across lanes. It also launches fewer blocks and keeps more work live per lane. The sweep compares those trade-offs across shapes. [Timings](../06-tune-dequant/timings.md) · [Archived ISA](../results/README.md#compare-adjacent-changes)
 
 ## Practice
 
-Fill `scale_slot` and then `first_byte` in [practice.py](practice.py). Use the lane's first weight within the block to locate its scale group and the word’s slot to locate its four packed bytes. The [solution](solution.py) checks both lane widths at K of 17, 512, and 513, plus every code–scale combination.
+Fill `scale_slot` and then `first_byte` in [practice.py](practice.py). Use the lane's first weight within the block to locate its scale group and the word’s slot to locate its four packed bytes. The [solution](solution.py) checks both lane widths at K of 32, 512, and 528, plus every code–scale combination.
 
 ```bash
 format=lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/01-nvfp4-format

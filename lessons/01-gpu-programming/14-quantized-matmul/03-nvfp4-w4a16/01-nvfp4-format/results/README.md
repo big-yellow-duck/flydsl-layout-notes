@@ -1,10 +1,10 @@
 # Standalone NVFP4 decoder results
 
+The [current full-block sweep](../06-tune-dequant/timings.md) uses the flat launch and K divisible by 16. The measurements below are from the earlier two-dimensional launch. Its `K=17` and `K=8193` cases use compact partial groups as tail stress tests. The medium and Qwen rows use complete NVFP4 scale blocks.
+
 Radeon 8060S (`gfx1151`) ran FlyDSL 0.4.1, PyTorch 2.13.0+rocm10.1.0, and HIP 7.16.26385. Each decoder starts with the same GPU-resident packed weight rows, E4M3FN scale rows, and FP32 tensor scale, and writes every BF16 weight. For the Qwen projections, the tensor scale is the original compressed-tensors divisor and the decoder takes its reciprocal during each replay. [Qwen3.8-27B NVFP4 checkpoint](https://huggingface.co/unsloth/Qwen3.8-27B-NVFP4/tree/main) · [Compressed-tensors scale convention](https://github.com/vllm-project/vllm/blob/main/vllm/model_executor/layers/quantization/compressed_tensors/schemes/compressed_tensors_w4a4_nvfp4.py)
 
-GPU events timed warmed graphs with preallocated output. Two fresh processes used different synthetic seeds and reversed the checkpoint projection order. Each process measured nine shuffled batches of six replays per path. The two smallest shapes used eight decodes per replay, and the others used one. The table pools the 18 batch samples per path. Every candidate passed a bitwise check of the full output, a packed-sign-change replay, and an output guard check. The public defaults also passed on the complete measured shapes. [Samples, configurations, source hashes, and ISA](gfx1151-dequant.json)
-
-These measurements cover the earlier kernels that launched a two-dimensional grid.
+GPU events timed warmed graphs with preallocated output. Two fresh processes used different synthetic seeds and reversed the checkpoint projection order. Each process measured nine shuffled batches of six replays per path. The two smallest shapes used eight decodes per replay, and the others used one. The historical tables pool the 18 batch samples per path. Every candidate passed a bitwise check of the full output, a packed-sign-change replay, and an output guard check. The public defaults also passed on the complete measured shapes. [Samples, configurations, source hashes, and ISA](gfx1151-dequant.json)
 
 ## Choose the lane layout by shape
 
@@ -34,19 +34,22 @@ At `(256,3072)`, the compiler formed a `global_store_b128` for both store reques
 
 ## Reproduce
 
-Run the synthetic cases with the pinned ROCm environment. Pass a fresh `--isa-dir` to retain the final ISA and include static counts in the report.
+Run the current full-block synthetic cases with the pinned ROCm environment. Pass a fresh `--isa-dir` to retain the final ISA and include static counts in the report.
 
 ```bash
 format=lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/01-nvfp4-format
-pixi run python "$format/benchmark.py" --output /tmp/nvfp4-dequant.json
+pixi run python "$format/benchmark.py" \
+  --shape 2 32 --shape 256 3072 --shape 1025 8208 \
+  --shape 5120 17408 --shape 17408 5120 \
+  --output /tmp/nvfp4-dequant.json
 ```
 
-For the checkpoint cases, add `safetensors` to the benchmark Python environment and set `checkpoint` to the local `model.safetensors` file. The saved report records the checkpoint revision. Native dequantization and GPU graph timing use the repository’s pinned ROCm environment.
+For the checkpoint cases, add `safetensors` to the benchmark Python environment and set `checkpoint` to the local `model.safetensors` file. The archived checkpoint report records the checkpoint revision. Native dequantization and GPU graph timing use the repository’s pinned ROCm environment.
 
 ```bash
 prefix=model.language_model.layers.0.mlp
 pixi run python "$format/benchmark.py" \
-  --shape 2 17 --shape 256 3072 --shape 1025 8193 \
+  --shape 2 32 --shape 256 3072 --shape 1025 8208 \
   --checkpoint "$checkpoint" \
   --projection "$prefix.down_proj" --projection "$prefix.gate_proj" \
   --output /tmp/nvfp4-dequant.json --isa-dir /tmp/nvfp4-dequant-isa

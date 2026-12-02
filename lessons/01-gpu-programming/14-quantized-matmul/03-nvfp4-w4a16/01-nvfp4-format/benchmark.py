@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import math
 import os
 import re
 import runpy
@@ -19,7 +18,8 @@ import triton.language as tl
 
 HERE = Path(__file__).resolve().parent
 TUNED = HERE / "06-tune-dequant/solution.py"
-SHAPES = ((2, 17), (256, 3072), (1025, 8193))
+GROUP_K = 16
+SHAPES = ((2, 32), (256, 3072), (1025, 8208))
 
 
 @triton.jit
@@ -94,10 +94,10 @@ def configurations(config):
 def synthetic(n, k, seed):
     rng = torch.Generator(device="cuda").manual_seed(seed)
     packed = torch.randint(
-        256, (n, math.ceil(k / 2)), device="cuda", generator=rng, dtype=torch.uint8
+        256, (n, k // 2), device="cuda", generator=rng, dtype=torch.uint8
     )
     scales = torch.randint(
-        0, 0x7F, (n, math.ceil(k / 16)), device="cuda", generator=rng, dtype=torch.uint8
+        0, 0x7F, (n, k // GROUP_K), device="cuda", generator=rng, dtype=torch.uint8
     )
     return packed, scales, torch.tensor([0.625], dtype=torch.float32, device="cuda")
 
@@ -263,6 +263,8 @@ def main():
     shapes = args.shape or (() if args.checkpoint else SHAPES)
     if min(args.batches, args.replays) < 1 or any(min(shape) < 1 for shape in shapes):
         parser.error("Shapes, batches, and replays must be positive")
+    if any(k % GROUP_K for _, k in shapes):
+        parser.error("K must be a multiple of 16 for complete NVFP4 scale blocks")
     if torch.version.hip is None or not torch.cuda.is_available():
         parser.error("The benchmark requires a ROCm GPU")
     if args.isa_dir:
@@ -277,7 +279,12 @@ def main():
             yield "synthetic", synthetic(n, k, args.seed), k, False
         for prefix in args.projection or ():
             tensors = checkpoint_inputs(args.checkpoint, prefix)
-            yield prefix, tensors, 2 * tensors[0].shape[1], True
+            packed, scales, _ = tensors
+            n, packed_k = packed.shape
+            k = 2 * packed_k
+            if k % GROUP_K or scales.shape != (n, k // GROUP_K):
+                parser.error(f"{prefix} must have eight weight bytes per scale block")
+            yield prefix, tensors, k, True
 
     report = {
         "device": torch.cuda.get_device_name(),

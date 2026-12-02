@@ -317,9 +317,9 @@ def _check_bits(actual, expected):
 
 def solve():
     tensor_scale = torch.tensor([0.5], dtype=torch.float32)
-    for k in (17, 256, 513):
-        byte_count = math.ceil(k / 2)
-        group_count = math.ceil(k / GROUP_K)
+    for k in (32, 256, 528):
+        byte_count = k // 2
+        group_count = k // GROUP_K
         packed = torch.tensor(
             [[0x32] * byte_count, [0x54] * byte_count], dtype=torch.uint8
         )
