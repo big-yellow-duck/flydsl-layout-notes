@@ -1,6 +1,6 @@
 # 14.3.2 · Decode one NVFP4 weight per thread
 
-Run a simple GPU decoder to produce a dense BF16 B, then multiply BF16 A by the decoded B. The example uses Torch for the BF16 product and keeps the `(17,9)` weights and two scale rows from the [format example](../01-nvfp4-format/README.md).
+Run a simple GPU decoder to produce a dense BF16 B, then multiply BF16 A by the decoded B. The example uses Torch for the BF16 product and keeps the `(17,9)` weights and two scale rows from the [matmul format trace](../01-nvfp4-format/README.md#follow-the-same-scale-boundary-into-matmul).
 
 ## Follow block 2, thread 17
 
@@ -47,6 +47,6 @@ An odd row width flips the parity of each new row's starting index. For example,
 
 </details>
 
-[Previous · Read an NVFP4 weight](../01-nvfp4-format/README.md) · [NVFP4 W4A16](../README.md) · [Next · Fuse arithmetic decode](../03-fused-staging/README.md)
+[Previous · Tune the standalone decoder](../01-nvfp4-format/06-tune-dequant/README.md) · [NVFP4 W4A16](../README.md) · [Next · Fuse arithmetic decode](../03-fused-staging/README.md)
 
 Stage 16 compares the native LDS and register B routes, including separate-decode timings that include both GPU launches. [BF16 stage 16](../../../13-matmul/16-right-register-staging/README.md)

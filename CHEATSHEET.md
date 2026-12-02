@@ -68,6 +68,8 @@ For standalone scale reuse, lane `t` owns one aligned group of 32 K values, so i
 
 ### NVFP4 W4A16 weights
 
+For checkpoint rows `W[N,K]`, read the nibble of `packed[n, k // 2]` and the E4M3FN byte at `scales[n, k // 16]`. Apply the block scale before the FP32 tensor multiplier. A full group reads nine bytes of weights and scales and writes 32 bytes of BF16 output. [Standalone NVFP4 format](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/01-nvfp4-format/README.md)
+
 Keep the E2M1 nibble address and use `b_scales[k // 16, n]` for the E4M3FN block scale. Multiply the decoded E2M1 value by the decoded block scale and `b_tensor_scale[0]` in FP32 before converting B to BF16. [Step 05](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/05-scale-reuse/README.md) reuses the decoded scale values across the K slots in a lane’s scale group. [NVFP4 W4A16](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/README.md)
 
 ### MXFP8 block scales

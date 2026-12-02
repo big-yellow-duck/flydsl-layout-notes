@@ -1,10 +1,10 @@
 # 14.3 · NVFP4 W4A16 matmul
 
-Keep A in BF16 and store B as packed NVFP4. The weight nibbles are the same E2M1 codes used in MXFP4. The scale changes to one E4M3 byte per 16 weights and one FP32 multiplier for the entire weight tensor. This lesson places each 16-weight block along K in a column of B. The fused kernels decode to BF16 for WMMA on gfx1151 and gfx1152. [NVIDIA Transformer Engine NVFP4 format](https://docs.nvidia.com/deeplearning/transformer-engine/features/low_precision_training/nvfp4/nvfp4.html)
+The format exercises decode NVFP4 checkpoint rows to dense BF16 `W[N,K]`. The weight nibbles use the same E2M1 codes as MXFP4, with one E4M3FN byte per 16 weights and one FP32 multiplier for the tensor. The later matmul examples represent those K groups as columns of B and keep A in BF16. Their fused kernels decode to BF16 for WMMA on gfx1151 and gfx1152. [NVIDIA Transformer Engine NVFP4 format](https://docs.nvidia.com/deeplearning/transformer-engine/features/low_precision_training/nvfp4/nvfp4.html)
 
 | Sub-lesson | What to trace |
 | --- | --- |
-| [01 · Read an NVFP4 weight](01-nvfp4-format/README.md) | Recover a weight from its E2M1 code, E4M3 block scale, and FP32 tensor scale. |
+| [01 · NVFP4 format and standalone dequantization](01-nvfp4-format/README.md) | Decode checkpoint rows to BF16, then tune the register LUT, E4M3FN conversion, scale reuse, and packed multiplication. |
 | [02 · Decode one weight per thread](02-scalar-dequant/README.md) | Expand the packed weights to dense BF16, then call the BF16 matmul. |
 | [03 · Fuse arithmetic decode into staging](03-fused-staging/README.md) | Decode into the B tile in LDS and handle a scale change within a K stage. |
 | [04 · Decode with a register lookup](04-lut-decode/README.md) | Use two register lookups for eight E2M1 magnitudes and keep the two scale multiplications. |
@@ -19,4 +19,4 @@ pixi run python lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/tu
   --small-n > /tmp/nvfp4-tuning.json
 ```
 
-[Previous · MXFP8 block-scale matmul](../02-mxfp8-blockscale/README.md) · [Quantized matmul](../README.md) · [Start · Read an NVFP4 weight](01-nvfp4-format/README.md)
+[Previous · MXFP8 block-scale matmul](../02-mxfp8-blockscale/README.md) · [Quantized matmul](../README.md) · [Start · NVFP4 format](01-nvfp4-format/README.md)

@@ -275,6 +275,32 @@ def public_api_checks():
             packed, scales = packed_cpu.cuda(), scales_cpu.cuda()
             args = (a_cpu.cuda(), packed, scales)
             reference = (a_cpu.float() @ dense_cpu.float()).bfloat16()
+        elif operation in (
+            "dequantize_rows",
+            "dequantize_words",
+            "dequantize_bit_scales",
+            "dequantize_scale_group",
+            "dequantize_tuned",
+        ):
+            k = 32 if operation == "dequantize_words" else 17
+            packed_bytes = (k + 1) // 2
+            packed = torch.tensor(
+                [[0x32] * packed_bytes, [0x54] * packed_bytes],
+                dtype=torch.uint8,
+                device="cuda",
+            )
+            scales = torch.tensor(
+                [[0x38, 0x3C], [0x38, 0x01]], dtype=torch.uint8, device="cuda"
+            )
+            multiplier = torch.tensor([0.5], dtype=torch.float32, device="cuda")
+            args = (packed, scales, multiplier, k)
+            reference = torch.tensor(
+                [
+                    [0.5, 0.75] * 8 + [0.75, 1.125] * 8,
+                    [1.0, 1.5] * 8 + [2**-9, 3 * 2**-10] * 8,
+                ],
+                dtype=torch.bfloat16,
+            )[:, :k]
         elif operation in ("dequantize_nvfp4", "matmul_nvfp4_w4a16"):
             a, b_packed, b_scales, b_tensor_scale = module["_trace_inputs"]()
             k = a.shape[1]

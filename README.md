@@ -90,7 +90,7 @@ Run the lessons plus the additional examples from the notes:
 pixi run gpu-check
 ```
 
-Lesson 14 adds scalar MXFP4 and NVFP4 decode followed by stage 15 BF16 matmul, as well as fused MXFP4, MXFP8, and NVFP4 kernels. The fused kernels decode quantized tiles into BF16 for WMMA and can stage B in LDS or directly in registers. The fused benchmarks time Torch's compiled decode and BF16 matmul from the same quantized inputs.
+Lesson 14 includes standalone MXFP4 decoding and a [checkpoint-native NVFP4 decoder series](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/01-nvfp4-format/README.md), followed by BF16 matmul and fused MXFP4, MXFP8, and NVFP4 kernels. The fused kernels decode quantized tiles into BF16 for WMMA and can stage B in LDS or directly in registers. The fused benchmarks time Torch's compiled decode and BF16 matmul from the same quantized inputs.
 
 The GPU check covers padding, aliasing, scalar and nested coordinates, full and subset composition, coalescing (including size-1 and unmergeable cases), every position across all four 2-D divide groupings, and actual loads through sliced 1-D and 2-D tensor views. The selected matrix tile returns values from offsets `20,21,22,23,28,29,30,31`.
 
