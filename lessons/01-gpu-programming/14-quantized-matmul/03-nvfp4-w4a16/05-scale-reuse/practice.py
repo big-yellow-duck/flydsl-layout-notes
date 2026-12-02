@@ -325,6 +325,7 @@ def _create_staging_views(
     group_row,
     group_col,
     RIGHT_IN_REGISTERS=False,
+    CHECKPOINT_NATIVE=False,
 ):
     WAVE_GROUPS = WAVE_GROUPS_M * WAVE_GROUPS_N
 
@@ -364,14 +365,16 @@ def _create_staging_views(
         a_group_staging_view = fx.slice(a_lds_all, (group_row, group_col, None, None))
     b_group_staging_view = None
     if fx.const_expr(not RIGHT_IN_REGISTERS):
+        # Checkpoint lanes publish contiguous K chunks for one column.
+        k_stride, n_stride = (1, STAGE_K) if CHECKPOINT_NATIVE else (GROUP_TILE_N, 1)
         b_lds_all = lds.b.view(
             fx.make_layout(
                 (WAVE_GROUPS_M, WAVE_GROUPS_N, STAGE_K, GROUP_TILE_N),
                 (
                     WAVE_GROUPS_N * STAGE_K * GROUP_TILE_N,
                     STAGE_K * GROUP_TILE_N,
-                    GROUP_TILE_N,
-                    1,
+                    k_stride,
+                    n_stride,
                 ),
             )
         )
@@ -502,6 +505,13 @@ def _decode_e2m1_lookup(code, magnitude_byte):
     return bits.bitcast(fx.Float32)
 
 
+def _lookup_weight(word, even_magnitudes, odd_magnitudes, value_id):
+    code = (word >> (value_id * 4)) & 15
+    magnitudes = even_magnitudes if value_id % 2 == 0 else odd_magnitudes
+    magnitude_byte = (magnitudes >> (8 * (value_id // 2))) & 255
+    return _decode_e2m1_lookup(code, magnitude_byte)
+
+
 @flyc.kernel
 def _matmul_nvfp4_w4a16(
     a: fx.Tensor,
@@ -527,6 +537,9 @@ def _matmul_nvfp4_w4a16(
     LEFT_CACHE_MODIFIER: fx.Constexpr,
     LEFT_IN_REGISTERS: fx.Constexpr,
     RIGHT_IN_REGISTERS: fx.Constexpr,
+    CHECKPOINT_NATIVE: fx.Constexpr,
+    CHECKPOINT_COPY_BYTES: fx.Constexpr,
+    SCALE_IS_DIVISOR: fx.Constexpr,
     GROUP_M: fx.Constexpr,
     SPLIT_K: fx.Constexpr,
 ):
@@ -551,12 +564,31 @@ def _matmul_nvfp4_w4a16(
 
     # 1. Bound the physical buffers. Whole rows past M or K land beyond them.
     a_buffer = fx.rocdl.make_buffer_tensor(a, max_size=False)
-    # Flat packed nibbles use ceil(K*N/2) bytes. Scales belong to K blocks.
     SCALE_ROWS = fx.ceildiv(k, NV_BLOCK_K).value
     b_packed_buffer = fx.rocdl.make_buffer_tensor(b_packed, max_size=False)
     b_scale_buffer = fx.rocdl.make_buffer_tensor(b_scales, max_size=False)
-    b_packed_resource = fx.rocdl.get_buffer_rsrc(fx.get_iter(b_packed_buffer))
-    b_scale_resource = fx.rocdl.get_buffer_rsrc(fx.get_iter(b_scale_buffer))
+    if fx.const_expr(CHECKPOINT_NATIVE):
+        packed_rows = fx.make_view(
+            fx.get_iter(b_packed_buffer), fx.make_layout((n, k // 2), (k // 2, 1))
+        )
+        scale_rows = fx.make_view(
+            fx.get_iter(b_scale_buffer),
+            fx.make_layout((n, SCALE_ROWS), (SCALE_ROWS, 1)),
+        )
+        packed_groups = fx.flat_divide(packed_rows, (1, NV_BLOCK_K // 2))
+        scale_groups = fx.flat_divide(scale_rows, (1, 1))
+        checkpoint_packed_copy = fx.make_copy_atom(
+            fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER)
+            if CHECKPOINT_COPY_BYTES == NV_BLOCK_K // 2
+            else fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER),
+            fx.Uint8,
+        )
+        checkpoint_scale_copy = fx.make_copy_atom(
+            fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8
+        )
+    else:
+        b_packed_resource = fx.rocdl.get_buffer_rsrc(fx.get_iter(b_packed_buffer))
+        b_scale_resource = fx.rocdl.get_buffer_rsrc(fx.get_iter(b_scale_buffer))
     c_buffer = fx.rocdl.make_buffer_tensor(c, max_size=False)
     a_global_view = fx.make_view(
         fx.get_iter(a_buffer),
@@ -664,6 +696,7 @@ def _matmul_nvfp4_w4a16(
         group_row,
         group_col,
         RIGHT_IN_REGISTERS,
+        CHECKPOINT_NATIVE,
     )
 
     thread_mma = mma.thr_slice(thread_id_in_wave_group)
@@ -708,9 +741,21 @@ def _matmul_nvfp4_w4a16(
     a_global_thread_copy = make_a_global_copy(a_gmem_load)
     a_global_destination = a_global_thread_copy.retile(a_staging_fragment)
 
-    # Read eight adjacent N values per lane. Packed weights and scale bytes
-    # stay in registers until publish_stage expands them into this group's LDS.
-    if fx.const_expr(not RIGHT_IN_REGISTERS):
+    if fx.const_expr(CHECKPOINT_NATIVE and not RIGHT_IN_REGISTERS):
+        # Each lane stages whole scale blocks. Adjacent blocks of one column
+        # are consecutive in the checkpoint and in the stage's LDS layout.
+        CHECKPOINT_K_GROUPS = STAGE_K // NV_BLOCK_K
+        CHECKPOINT_GROUPS = GROUP_TILE_N * CHECKPOINT_K_GROUPS
+        CHECKPOINT_GROUPS_PER_THREAD = fx.ceildiv(
+            CHECKPOINT_GROUPS, THREADS_PER_GROUP
+        ).value
+        checkpoint_words = fx.make_rmem_tensor(
+            2 * CHECKPOINT_GROUPS_PER_THREAD, fx.Uint32
+        )
+        checkpoint_scales = fx.make_rmem_tensor(CHECKPOINT_GROUPS_PER_THREAD, fx.Uint8)
+    elif fx.const_expr(not RIGHT_IN_REGISTERS):
+        # The fused staging trace uses eight adjacent N values per lane.
+        # Hold packed weights and scales until publish_stage expands them into LDS.
         B_N_THREADS = GROUP_TILE_N // 8
         B_K_THREADS = THREADS_PER_GROUP // B_N_THREADS
         B_ROWS_PER_THREAD = STAGE_K // B_K_THREADS
@@ -779,10 +824,13 @@ def _matmul_nvfp4_w4a16(
         b_first_column = output_group_col * GROUP_TILE_N + wave_n * MMA_N
         b_first_column = b_first_column + thread_id_in_wave_group % MMA_N
     else:
-        # Reinterpret B as (N,K) for WMMA without moving its physical data.
+        # Describe the staged tile as (N,K) in the order WMMA expects.
         b_group_staging_transposed_view = fx.make_view(
             fx.get_iter(b_group_staging_view),
-            fx.make_layout((GROUP_TILE_N, STAGE_K), (1, GROUP_TILE_N)),
+            fx.make_layout(
+                (GROUP_TILE_N, STAGE_K),
+                (STAGE_K, 1) if CHECKPOINT_NATIVE else (1, GROUP_TILE_N),
+            ),
         )
         b_group_staging_transposed_tiled = fx.flat_divide(
             b_group_staging_transposed_view, (GROUP_TILE_N, MMA_K)
@@ -802,6 +850,64 @@ def _matmul_nvfp4_w4a16(
         b_r_tile = thread_mma.make_fragment_B(b_group_staging_transposed_initial_view)
 
         b_r_destination = b_lds2reg_thread_copy.retile(b_r_tile)
+
+    def copy_checkpoint_group(column, k_group, packed_bytes, scale_byte):
+        packed_source = fx.slice(packed_groups, (0, None, column, k_group))
+        scale_source = fx.slice(scale_groups, (0, None, column, k_group))
+        if fx.const_expr(CHECKPOINT_COPY_BYTES == NV_BLOCK_K // 2):
+            fx.copy(checkpoint_packed_copy, packed_source, packed_bytes)
+        else:
+            source_bytes = fx.flat_divide(packed_source, (1,))
+            dest_bytes = fx.flat_divide(packed_bytes, (1,))
+            for byte in fx.range_constexpr(NV_BLOCK_K // 2):
+                fx.copy(
+                    checkpoint_packed_copy,
+                    fx.slice(source_bytes, (None, byte)),
+                    fx.slice(dest_bytes, (None, byte)),
+                )
+        fx.copy(checkpoint_scale_copy, scale_source, scale_byte)
+
+    def load_checkpoint_group(column, k_group):
+        packed_bytes = fx.make_rmem_tensor(NV_BLOCK_K // 2, fx.Uint8)
+        scale_byte = fx.make_rmem_tensor(1, fx.Uint8)
+        if fx.const_expr(HAS_N_TAIL or HAS_K_TAIL):
+            packed_bytes.fill(0)
+            scale_byte.fill(0)
+            if (column < n) & (k_group < SCALE_ROWS):
+                copy_checkpoint_group(column, k_group, packed_bytes, scale_byte)
+        else:
+            copy_checkpoint_group(column, k_group, packed_bytes, scale_byte)
+        return packed_bytes.load().bitcast(fx.Uint32), fx.Uint8(scale_byte[0])
+
+    def load_checkpoint_registers(tile_k):
+        for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):
+            column = b_first_column + column_slot * MMA_N * WAVES_N
+            for scale_slot in fx.range_constexpr(B_REGISTER_SCALE_SLOTS):
+                words, scale = load_checkpoint_group(
+                    column, tile_k * B_REGISTER_SCALE_SLOTS + scale_slot
+                )
+                slot = column_slot * B_REGISTER_SCALE_SLOTS + scale_slot
+                b_register_codes[2 * slot] = words[0]
+                b_register_codes[2 * slot + 1] = words[1]
+                b_register_scale_bytes[slot] = scale
+
+    def load_checkpoint_stage(tile_k, checkpoint_words, checkpoint_scales):
+        for slot in fx.range_constexpr(CHECKPOINT_GROUPS_PER_THREAD):
+            group_id = thread_id_in_wave_group + slot * THREADS_PER_GROUP
+            local_column = group_id // CHECKPOINT_K_GROUPS
+            local_k_group = group_id % CHECKPOINT_K_GROUPS
+            column = output_group_col * GROUP_TILE_N + local_column
+            k_group = tile_k * CHECKPOINT_K_GROUPS + local_k_group
+            valid = (
+                True
+                if CHECKPOINT_GROUPS % THREADS_PER_GROUP == 0
+                else group_id < CHECKPOINT_GROUPS
+            )
+            if valid:
+                words, scale = load_checkpoint_group(column, k_group)
+                checkpoint_words[2 * slot] = words[0]
+                checkpoint_words[2 * slot + 1] = words[1]
+                checkpoint_scales[slot] = scale
 
     def load_b_registers(tile_k):
         # Gather each owning lane's column into chunks of eight K codes.
@@ -842,7 +948,10 @@ def _matmul_nvfp4_w4a16(
                                 b_byte_offset, fx.ceildiv(k * n, 2).value
                             )
                         byte = _load_buffer_word(
-                            b_packed_resource, b_byte_offset, fx.Uint8, RIGHT_CACHE_MODIFIER
+                            b_packed_resource,
+                            b_byte_offset,
+                            fx.Uint8,
+                            RIGHT_CACHE_MODIFIER,
                         )
                         code = (byte.to(fx.Uint32) >> ((b_position % 2) * 4)) & 15
                         word = word | (code << (value_id * 4))
@@ -879,7 +988,11 @@ def _matmul_nvfp4_w4a16(
         a_group_view = fx.slice(a_group_tiles, (None, None, group_row, 0))
         a_source = a_global_thread_copy.partition_S(a_group_view)
 
-        if fx.const_expr(RIGHT_IN_REGISTERS):
+        if fx.const_expr(CHECKPOINT_NATIVE and RIGHT_IN_REGISTERS):
+            load_checkpoint_registers(tile_k)
+        elif fx.const_expr(CHECKPOINT_NATIVE):
+            load_checkpoint_stage(tile_k, checkpoint_words, checkpoint_scales)
+        elif fx.const_expr(RIGHT_IN_REGISTERS):
             load_b_registers(tile_k)
         else:
             # A complete N group can stay wide. In an earlier NVFP4 block,
@@ -949,6 +1062,9 @@ def _matmul_nvfp4_w4a16(
             if fx.const_expr(RIGHT_IN_REGISTERS):
                 b_register_codes.fill(0)
                 b_register_scale_bytes.fill(0)
+            elif fx.const_expr(CHECKPOINT_NATIVE):
+                checkpoint_words.fill(0)
+                checkpoint_scales.fill(0)
             else:
                 b_packed_fragment.fill(0)
                 b_scale_fragment.fill(0)
@@ -958,6 +1074,42 @@ def _matmul_nvfp4_w4a16(
             load_nonempty_stage(tile_k)
 
     tensor_scale = fx.Float32(b_tensor_scale[0])
+    if fx.const_expr(SCALE_IS_DIVISOR):
+        tensor_scale = fx.Float32(1.0) / tensor_scale
+
+    def publish_checkpoint_stage(tile_k):
+        for slot in fx.range_constexpr(CHECKPOINT_GROUPS_PER_THREAD):
+            group_id = thread_id_in_wave_group + slot * THREADS_PER_GROUP
+            valid = (
+                True
+                if CHECKPOINT_GROUPS % THREADS_PER_GROUP == 0
+                else group_id < CHECKPOINT_GROUPS
+            )
+            if valid:
+                block_scale = _decode_e4m3_scale(fx.Int32(checkpoint_scales[slot]))
+                if fx.const_expr(HAS_K_TAIL or HAS_EMPTY_K_STAGES):
+                    k_group = (
+                        tile_k * CHECKPOINT_K_GROUPS + group_id % CHECKPOINT_K_GROUPS
+                    )
+                    valid_k = k_group < SCALE_ROWS
+                # Each linear group covers 16 adjacent LDS values in (N,K) order.
+                for word_slot in fx.range_constexpr(2):
+                    word = fx.Uint32(checkpoint_words[2 * slot + word_slot])
+                    even, odd = _lookup_e2m1_magnitudes(word)
+                    decoded = fx.make_rmem_tensor(8, fx.BFloat16)
+                    for value_id in fx.range_constexpr(8):
+                        value = _lookup_weight(word, even, odd, value_id)
+                        scaled = (value * block_scale) * tensor_scale
+                        if fx.const_expr(HAS_K_TAIL or HAS_EMPTY_K_STAGES):
+                            scaled = valid_k.select(scaled, fx.Float32(0.0))
+                        decoded[value_id] = scaled.to(fx.BFloat16)
+                    destination = fx.make_view(
+                        fx.get_iter(b_group_staging_view)
+                        + group_id * NV_BLOCK_K
+                        + word_slot * 8,
+                        fx.make_layout(8, 1),
+                    )
+                    fx.copy(copy_128b, decoded, destination)
 
     def publish_b_registers(tile_k):
         for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):
@@ -977,14 +1129,9 @@ def _matmul_nvfp4_w4a16(
                     even_magnitudes, odd_magnitudes = _lookup_e2m1_magnitudes(word)
                     for value_id in fx.range_constexpr(8):
                         local_k = chunk * 8 + value_id
-                        code = (word >> (value_id * 4)) & 15
-                        packed_magnitudes = (
-                            even_magnitudes if value_id % 2 == 0 else odd_magnitudes
+                        value = _lookup_weight(
+                            word, even_magnitudes, odd_magnitudes, value_id
                         )
-                        magnitude_byte = (
-                            packed_magnitudes >> (8 * (value_id // 2))
-                        ) & 255
-                        value = _decode_e2m1_lookup(code, magnitude_byte)
                         value = ((value * block_scale) * tensor_scale).to(fx.BFloat16)
                         if fx.const_expr(HAS_K_TAIL or HAS_EMPTY_K_STAGES):
                             valid_k = tile_k * STAGE_K + local_k < k
@@ -1002,6 +1149,8 @@ def _matmul_nvfp4_w4a16(
             fx.copy(copy_128b, a_staging_fragment, a_staging_destination)
         if fx.const_expr(RIGHT_IN_REGISTERS):
             publish_b_registers(tile_k)
+        elif fx.const_expr(CHECKPOINT_NATIVE):
+            publish_checkpoint_stage(tile_k)
         else:
             # Keep just one scale slot's decoded FP32 values live at a time.
             b_decoded_scales = fx.make_rmem_tensor(8, fx.Float32)
@@ -1022,14 +1171,9 @@ def _matmul_nvfp4_w4a16(
                     even_magnitudes, odd_magnitudes = _lookup_e2m1_magnitudes(b_packed_word)
                     b_staging_fragment = fx.make_rmem_tensor(8, fx.BFloat16)
                     for value_id in fx.range_constexpr(8):
-                        nibble = (b_packed_word >> (value_id * 4)) & 15
-                        packed_magnitudes = (
-                            even_magnitudes if value_id % 2 == 0 else odd_magnitudes
+                        value = _lookup_weight(
+                            b_packed_word, even_magnitudes, odd_magnitudes, value_id
                         )
-                        magnitude_byte = (
-                            packed_magnitudes >> (8 * (value_id // 2))
-                        ) & 255
-                        value = _decode_e2m1_lookup(nibble, magnitude_byte)
                         b_block_scale = fx.Float32(b_decoded_scales[value_id])
                         scaled = (value * b_block_scale) * tensor_scale
                         if fx.const_expr(HAS_K_TAIL or HAS_EMPTY_K_STAGES):
@@ -1215,6 +1359,9 @@ def _launch_matmul_nvfp4_w4a16(
     LEFT_CACHE_MODIFIER: fx.Constexpr,
     LEFT_IN_REGISTERS: fx.Constexpr,
     RIGHT_IN_REGISTERS: fx.Constexpr,
+    CHECKPOINT_NATIVE: fx.Constexpr,
+    CHECKPOINT_COPY_BYTES: fx.Constexpr,
+    SCALE_IS_DIVISOR: fx.Constexpr,
     GROUP_M: fx.Constexpr,
     SPLIT_K: fx.Constexpr,
 ):
@@ -1246,6 +1393,9 @@ def _launch_matmul_nvfp4_w4a16(
         LEFT_CACHE_MODIFIER=LEFT_CACHE_MODIFIER,
         LEFT_IN_REGISTERS=LEFT_IN_REGISTERS,
         RIGHT_IN_REGISTERS=RIGHT_IN_REGISTERS,
+        CHECKPOINT_NATIVE=CHECKPOINT_NATIVE,
+        CHECKPOINT_COPY_BYTES=CHECKPOINT_COPY_BYTES,
+        SCALE_IS_DIVISOR=SCALE_IS_DIVISOR,
         GROUP_M=GROUP_M,
         SPLIT_K=SPLIT_K,
     ).launch(
@@ -1327,8 +1477,14 @@ def matmul_nvfp4_w4a16(
     out=None,
     config=None,
     stream=None,
+    scale_is_divisor=False,
 ):
-    """BF16 A times packed NVFP4 B, decoding B into LDS as WMMA consumes it."""
+    """Multiply BF16 A by NVFP4 B.
+
+    Checkpoint inputs have packed shape (N, K/2) and scale shape (N, K/16).
+    For a stored encode scale, set scale_is_divisor to take its reciprocal.
+    The staging trace passes a flat K-major weight tensor with (K-block, N) scales.
+    """
     c = out
     for name, tensor in (
         ("activations", a),
@@ -1339,8 +1495,13 @@ def matmul_nvfp4_w4a16(
             raise TypeError(f"{name} must be a torch.Tensor")
     if a.dtype != torch.bfloat16 or not a.is_cuda:
         raise TypeError("activations must be a BF16 ROCm GPU tensor")
-    if b_packed.dtype != torch.uint8 or b_scales.dtype != torch.uint8:
-        raise TypeError("packed_weights and scales must use torch.uint8")
+    if b_packed.dtype != torch.uint8 or b_scales.dtype not in (
+        torch.uint8,
+        torch.float8_e4m3fn,
+    ):
+        raise TypeError(
+            "packed_weights must use uint8 and scales must use E4M3FN bytes"
+        )
     if any(t.device != a.device for t in (b_packed, b_scales)):
         raise ValueError("all tensors must be on the same device")
     for name, tensor in (
@@ -1361,23 +1522,38 @@ def matmul_nvfp4_w4a16(
     if a.ndim != 2:
         raise ValueError("activations must be a 2-D row-major matrix")
     m, k = a.shape
-    if b_packed.ndim != 1 or b_scales.ndim != 2:
-        raise ValueError("packed weights must be flat and scales must be 2-D")
-    n = b_scales.shape[1]
-    if b_packed.numel() != math.ceil(k * n / 2) or b_scales.shape != (
-        math.ceil(k / NV_BLOCK_K),
-        n,
-    ):
-        raise ValueError("packed weights or scale shape does not match K and N")
+    if b_scales.ndim != 2 or b_packed.ndim not in (1, 2):
+        raise ValueError(
+            "use 2-D scales and either packed checkpoint rows or flat weights"
+        )
+    checkpoint_native = b_packed.ndim == 2
+    if checkpoint_native:
+        n = b_packed.shape[0]
+        if (
+            k % NV_BLOCK_K
+            or b_packed.shape != (n, k // 2)
+            or b_scales.shape != (n, k // NV_BLOCK_K)
+        ):
+            raise ValueError(
+                "checkpoint weights and scales must have shapes (N,K/2) and "
+                "(N,K/16) with K divisible by 16"
+            )
+    else:
+        n = b_scales.shape[1]
+        if b_packed.numel() != math.ceil(k * n / 2) or b_scales.shape != (
+            math.ceil(k / NV_BLOCK_K),
+            n,
+        ):
+            raise ValueError("packed weights or scale shape does not match K and N")
     if not isinstance(b_tensor_scale, torch.Tensor) or (
         b_tensor_scale.dtype != torch.float32
-        or b_tensor_scale.shape != (1,)
+        or b_tensor_scale.shape not in ((), (1,))
         or b_tensor_scale.device != b_packed.device
         or b_tensor_scale.layout != torch.strided
         or b_tensor_scale.is_neg()
     ):
         raise ValueError(
-            "b_tensor_scale must be a one-element FP32 tensor on the input GPU"
+            "b_tensor_scale must be an FP32 scalar or length-one tensor on the input GPU"
         )
     if torch.is_grad_enabled() and b_tensor_scale.requires_grad:
         raise RuntimeError("NVFP4 dequantization does not support autograd")
@@ -1423,6 +1599,10 @@ def matmul_nvfp4_w4a16(
         config = default_config(shape, arch=arch)
     validate_config(config, shape)
 
+    checkpoint_copy_bytes = NV_BLOCK_K // 2
+    if checkpoint_native and b_packed.data_ptr() % checkpoint_copy_bytes:
+        checkpoint_copy_bytes = 1
+
     supplied_out = c is not None
     with torch.cuda.device(a.device), torch.cuda.stream(stream):
         current_stream = torch.cuda.current_stream(a.device)
@@ -1441,8 +1621,8 @@ def matmul_nvfp4_w4a16(
         _launch_matmul_nvfp4_w4a16(
             a,
             b_packed,
-            b_scales,
-            b_tensor_scale,
+            b_scales.view(torch.uint8),
+            b_tensor_scale.reshape(1),
             c,
             partials,
             counters,
@@ -1462,6 +1642,9 @@ def matmul_nvfp4_w4a16(
             LEFT_CACHE_MODIFIER=config.left_cache_modifier,
             LEFT_IN_REGISTERS=config.left_in_registers,
             RIGHT_IN_REGISTERS=config.right_in_registers,
+            CHECKPOINT_NATIVE=checkpoint_native,
+            CHECKPOINT_COPY_BYTES=checkpoint_copy_bytes,
+            SCALE_IS_DIVISOR=scale_is_divisor,
             GROUP_M=config.traversal_group_m,
             SPLIT_K=config.split_k,
         )
@@ -1471,13 +1654,17 @@ def matmul_nvfp4_w4a16(
 
 
 def _reference_b(b_packed, b_scales, b_tensor_scale, k):
-    n = b_scales.shape[1]
-    codes = torch.stack((b_packed & 15, b_packed >> 4), dim=1).flatten()
-    codes = codes[: k * n].reshape(k, n)
+    block_scales = b_scales.view(torch.float8_e4m3fn).float()
+    codes = torch.stack((b_packed & 15, b_packed >> 4), dim=-1)
+    if b_packed.ndim == 2:
+        codes = codes.reshape(b_packed.shape[0], k).T
+        block_scales = block_scales.T
+    else:
+        n = b_scales.shape[1]
+        codes = codes.flatten()[: k * n].reshape(k, n)
     levels = torch.tensor([0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0])
     magnitude = levels[(codes & 7).long()]
     values = torch.where((codes & 8) != 0, -magnitude, magnitude)
-    block_scales = b_scales.view(torch.float8_e4m3fn).float()
     row_scales = block_scales.repeat_interleave(NV_BLOCK_K, dim=0)[:k]
     return (values * row_scales * b_tensor_scale).bfloat16()
 
@@ -1497,11 +1684,14 @@ def _trace_inputs():
     return a, b_packed, b_scales, b_tensor_scale
 
 
-def _check_matmul(inputs, config):
+def _check_matmul(inputs, config, *, scale_is_divisor=False):
     a_cpu, b_packed_cpu, b_scales_cpu, b_tensor_scale_cpu = inputs
     m, k = a_cpu.shape
-    n = b_scales_cpu.shape[1]
-    expected_b = _reference_b(b_packed_cpu, b_scales_cpu, b_tensor_scale_cpu, k)
+    multiplier = (
+        b_tensor_scale_cpu.reciprocal() if scale_is_divisor else b_tensor_scale_cpu
+    )
+    expected_b = _reference_b(b_packed_cpu, b_scales_cpu, multiplier, k)
+    n = expected_b.shape[1]
     expected = (a_cpu.float() @ expected_b.float()).bfloat16()
     a, b_packed, b_scales, b_tensor_scale = (tensor.cuda() for tensor in inputs)
     storage = torch.full((m * n + 16,), -99, dtype=torch.bfloat16, device=a.device)
@@ -1510,7 +1700,13 @@ def _check_matmul(inputs, config):
         c.fill_(float("nan"))
         assert (
             matmul_nvfp4_w4a16(
-                a, b_packed, b_scales, b_tensor_scale, out=c, config=config
+                a,
+                b_packed,
+                b_scales,
+                b_tensor_scale,
+                out=c,
+                config=config,
+                scale_is_divisor=scale_is_divisor,
             )
             is c
         )
@@ -1526,19 +1722,22 @@ def _check_matmul(inputs, config):
     return c
 
 
-def _random_inputs(shape, seed=13):
+def _random_inputs(shape, seed=13, *, checkpoint_native=False):
     m, n, k = shape
     rng = torch.Generator().manual_seed(seed)
     a = torch.randn(m, k, generator=rng).bfloat16()
-    b_packed = torch.randint(
-        256, (math.ceil(k * n / 2),), generator=rng, dtype=torch.uint8
-    )
+    if checkpoint_native:
+        packed_shape, scale_shape = (n, k // 2), (n, k // NV_BLOCK_K)
+    else:
+        packed_shape, scale_shape = (
+            (math.ceil(k * n / 2),),
+            (math.ceil(k / NV_BLOCK_K), n),
+        )
+    b_packed = torch.randint(256, packed_shape, generator=rng, dtype=torch.uint8)
     scale_codes = torch.tensor(
         [0, 1, 0x18, 0x31, 0x38, 0x3C, 0x42, 0x48], dtype=torch.uint8
     )
-    b_scales = scale_codes[
-        torch.randint(len(scale_codes), (math.ceil(k / 16), n), generator=rng)
-    ]
+    b_scales = scale_codes[torch.randint(len(scale_codes), scale_shape, generator=rng)]
     b_tensor_scale = torch.tensor([0.625], dtype=torch.float32)
     return a, b_packed, b_scales, b_tensor_scale
 
@@ -1563,6 +1762,16 @@ def solve():
         k_unroll=2,
     )
     _check_matmul(_trace_inputs(), single_row_slot)
+
+    # Check native scale groups at an N edge and a short final K stage with split-K.
+    a, packed, scales, _ = _random_inputs((3, 33, 80), checkpoint_native=True)
+    for right_in_registers in (False, True):
+        cfg = replace(TRACE_CONFIG, split_k=4, right_in_registers=right_in_registers)
+        _check_matmul(
+            (a, packed, scales.view(torch.float8_e4m3fn), torch.tensor(2.0)),
+            cfg,
+            scale_is_divisor=True,
+        )
     return f"C[0, 1] = {c[0, 1].item()}, C[1, 1] = {c[1, 1].item()}"
 
 

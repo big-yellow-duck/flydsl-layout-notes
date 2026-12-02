@@ -2,7 +2,7 @@
 
 Step 04 reuses each packed E4M3 scale word but converts its bytes inside the weight loop. Decode the eight scale bytes once for each lane-owned scale slot. Keep those FP32 values live while publishing the rows that share them. [Step 04 · Register lookup](../04-lut-decode/README.md)
 
-## Follow the first lane
+## Follow the first lane in the K-major staging trace
 
 Use the same `(M,N,K) = (2,9,17)` example and `16×64×32` group tile. Lane 0 owns B columns `0–7` and eight K positions. The first four positions use scale row 0 and the next four use scale row 1.
 
@@ -14,9 +14,25 @@ In `publish_stage`, the outer loop selects a scale word and fills `b_decoded_sca
 
 For this geometry, the source describes 16 E4M3 conversions per lane per stage. Step 04 describes 64. Generated instructions can differ because the compiler can eliminate repeated work.
 
+## Read checkpoint-native B
+
+The layer 0 down and gate projections in both Qwen3.8-27B NVFP4 exports store weights as `uint8[N, K/2]` and scales as `E4M3FN[N, K/16]`. Down stores 5,120 rows of 8,704 packed bytes and 1,088 scale bytes. Gate stores 17,408 rows of 2,560 packed bytes and 320 scale bytes. With `A[M,K]`, the matmul uses the transpose of the logical weight matrix `W[N,K]`. [Unsloth Safetensors](https://huggingface.co/unsloth/Qwen3.8-27B-NVFP4/blob/main/model.safetensors) · [NVIDIA Safetensors](https://huggingface.co/nvidia/Qwen3.8-27B-NVFP4/blob/main/model-00001-of-00003.safetensors)
+
+For checkpoint inputs, the LDS path assigns each lane a column and a 16-weight K group. It reads eight consecutive bytes from `b_packed[column, group * 8 : group * 8 + 8]` and one scale from `b_scales[column, group]`. It decodes the scale once, applies it to two eight-weight LUT words, and publishes two eight-value BF16 spans to LDS. The register path uses the same group loads and writes the decoded values directly to the WMMA operand fragment. Both routes read the checkpoint layout directly.
+
+For an Unsloth export, pass `weight_packed`, `weight_scale`, and `weight_global_scale` with `scale_is_divisor=True`. For NVIDIA ModelOpt, pass `weight`, `weight_scale`, and the scalar `weight_scale_2` using the default multiplier convention. Pass the tensors on the same ROCm device as the BF16 activations. [Scale conventions in vLLM](https://github.com/vllm-project/vllm/blob/main/vllm/model_executor/layers/quantization/utils/nvfp4_emulation_utils.py)
+
+```python
+c = matmul_nvfp4_w4a16(
+    a, weight_packed, weight_scale, weight_global_scale, scale_is_divisor=True
+)
+```
+
+GPU checks compared both B routes against an independent decode and BF16 matmul using the first 37 output rows of each down and gate projection in both exports. The archived timing tables below use the K-major staging inputs.
+
 ## Practice
 
-Fill `row_slot` in [practice.py](practice.py). Map the pair `(scale_slot, row_in_scale)` to the index in `b_packed_fragment` using `ROW_SLOTS_PER_SCALE`. The expected checkpoint is **`C[0, 1] = 0.75, C[1, 1] = 1.25`**. The checker covers partial tiles, split-K, both A staging paths, and a geometry with one owned row per scale slot. [Worked solution](solution.py)
+Fill `row_slot` in [practice.py](practice.py). Map the pair `(scale_slot, row_in_scale)` to the index in `b_packed_fragment` using `ROW_SLOTS_PER_SCALE`. The expected checkpoint is **`C[0, 1] = 0.75, C[1, 1] = 1.25`**. The checker covers partial tiles, split-K, both A staging paths, and a geometry with one owned row per scale slot. It also checks checkpoint rows through both B routes. [Worked solution](solution.py)
 
 ```bash
 pixi run python lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/05-scale-reuse/practice.py
