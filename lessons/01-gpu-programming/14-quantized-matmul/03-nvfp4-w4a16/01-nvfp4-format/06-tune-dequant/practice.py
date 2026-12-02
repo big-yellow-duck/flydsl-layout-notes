@@ -190,14 +190,16 @@ def _dequantize_tuned(
         if scale_is_divisor:
             multiplier = fx.Float32(1.0) / multiplier
 
-        half_scale = (  # noqa: F841 -- consumed by TODO 1
-            fx.Vector.from_elements(
-                (block_scale.to(fx.Float16), block_scale.to(fx.Float16)), fx.Float16
-            )
-            if packed_multiply
-            else None
-        )
         if use_lut:
+            # Both weights in each FP16 pair use this lane's block scale.
+            half_scale = (  # noqa: F841 -- consumed by TODO 1
+                fx.Vector.from_elements(
+                    (block_scale.to(fx.Float16), block_scale.to(fx.Float16)),
+                    fx.Float16,
+                )
+                if packed_multiply
+                else None
+            )
             for word_slot in fx.range_constexpr(weights_per_lane // WORD_K):
                 first_byte = word_slot * BYTES_PER_WORD
                 word = fx.Uint32(0)
