@@ -268,6 +268,81 @@ def reuse_across_m_tiles():
     d.save(f"{BASE}/04-tune-matmul/reuse-across-m-tiles")
 
 
+def b_lds_rows():
+    d = Diagram(320, "Where does channel 1 start in B LDS?")
+    describe(
+        d, "At K32, the row pitch and the physical channel row determine the address."
+    )
+    d.text(
+        32,
+        72,
+        "Follow logical channel 1 at K=0. Each BF16 value occupies two bytes.",
+        20,
+    )
+    for i, (mode, placement, offset, color) in enumerate(
+        [
+            ("Baseline", "row 1 × pitch 32", "64 bytes", BLUE),
+            ("Padding", "row 1 × pitch 40", "80 bytes", GOLD),
+            ("Padding + swizzle", "row 4 × pitch 40", "320 bytes", TEAL),
+        ]
+    ):
+        x = 32 + 300 * i
+        d.text(x, 122, mode, 20)
+        d.cell(x, 156, placement, color, 282)
+        d.cell(x, 207, offset, color, 282)
+    d.text(
+        32, 278, "The publisher and WMMA fragment reader use the same physical row.", 18
+    )
+    d.save(f"{BASE}/05-lds-bank-conflicts/b-lds-rows")
+
+
+def channel_pairs():
+    d = Diagram(315, "Pair channels at the same K position")
+    describe(
+        d,
+        "The low nibble still comes first. Its neighbor now belongs to the next channel.",
+    )
+    d.text(32, 80, "Checkpoint bytes", 20)
+    d.cell(235, 65, "channel 0, K=0–1    0x22", BLUE, 340)
+    d.cell(587, 65, "channel 1, K=0–1    0x44", GOLD, 340)
+    d.text(32, 155, "Prepared bytes", 20)
+    d.cell(235, 140, "K=0, channels 0–1    0x42", TEAL, 340)
+    d.cell(587, 140, "K=1, channels 0–1    0x42", TEAL, 340)
+    d.text(
+        32,
+        228,
+        "Four bytes supply eight channels to one lane. Scale bytes follow channel order.",
+        19,
+    )
+    d.text(
+        32, 267, "The original FP32 tensor divisor is passed to the fused kernel.", 19
+    )
+    d.save(f"{BASE}/06-repacked-weights/channel-pairs")
+
+
+def fixed_scale_lookup():
+    d = Diagram(305, "Follow one weight through the fixed-scale lookup")
+    describe(d, "Channel 0, K=16. A lane loads all 16 weights in this scale group.")
+    d.card(32, 83, 258, "Eight packed bytes", "Low nibble 2 means 1.0.", BLUE)
+    d.arrow(297, 127, 341, 127)
+    d.card(350, 83, 253, "Scale byte 0x3c", "Row 60 uses scale 1.5.", GOLD)
+    d.arrow(611, 127, 655, 127)
+    d.card(665, 83, 263, "BF16 table entry 2", "1.0 × 1.5 ÷ 2 = 0.75", TEAL)
+    d.text(
+        32,
+        209,
+        "At load time, divisor 2 is folded into all 256 rows of eight magnitudes.",
+        19,
+    )
+    d.text(
+        32,
+        253,
+        "At inference, nibble signs and the lookup row produce the BF16 values staged in LDS.",
+        18,
+    )
+    d.save(f"{BASE}/06-repacked-weights/fixed-scale-lookup")
+
+
 if __name__ == "__main__":
     vector_groups()
     checkpoint_rows()
@@ -282,3 +357,6 @@ if __name__ == "__main__":
     decode_then_matmul()
     decoded_scale_reuse()
     reuse_across_m_tiles()
+    b_lds_rows()
+    channel_pairs()
+    fixed_scale_lookup()

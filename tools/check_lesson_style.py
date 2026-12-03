@@ -301,6 +301,37 @@ def public_api_checks():
                 ],
                 dtype=torch.bfloat16,
             )[:, :k]
+        elif operation in {
+            "matmul_mxfp4_padded_lds",
+            "matmul_mxfp4_repacked",
+            "matmul_nvfp4_padded_lds",
+            "matmul_nvfp4_repacked",
+        }:
+            a = torch.zeros((2, 32), dtype=torch.bfloat16, device="cuda")
+            a[0, 16] = 1
+            a[1, 15:17] = 1
+            packed = torch.tensor(
+                [[0x22] * 16, [0x44] * 16], dtype=torch.uint8, device="cuda"
+            )
+            nvfp4 = "nvfp4" in operation
+            scales = torch.tensor(
+                [[0x38, 0x3C], [0x38, 0x38]] if nvfp4 else [[127], [127]],
+                dtype=torch.uint8,
+                device="cuda",
+            )
+            if operation.endswith("_repacked"):
+                repack = module[
+                    "repack_nvfp4_weights" if nvfp4 else "repack_mxfp4_weights"
+                ]
+                args = (a, repack(packed, scales))
+            else:
+                args = (a, packed, scales)
+            if nvfp4:
+                args += (torch.tensor(0.5, device="cuda"),)
+            reference = torch.tensor(
+                [[0.75, 1.0], [1.25, 2.0]] if nvfp4 else [[1, 2], [2, 4]],
+                dtype=a.dtype,
+            )
         elif operation in ("dequantize_nvfp4", "matmul_nvfp4_w4a16"):
             a, b_packed, b_scales, b_tensor_scale = module["_trace_inputs"]()
             k = a.shape[1]

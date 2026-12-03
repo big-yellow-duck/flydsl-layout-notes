@@ -8,6 +8,8 @@ The lessons use checkpoint-native NVFP4 weight rows with two E2M1 weights per by
 | [02 · Unfused dequant and matmul](02-dequant-matmul/README.md) | Materialize BF16 weights and multiply with their transposed view. |
 | [03 · Fused dequant and matmul](03-fused-dequant-matmul/README.md) | Reuse a decoded scale across two LUT words and feed each tile directly to WMMA. |
 | [04 · Tune matmul across M](04-tune-matmul/README.md) | Reuse a decoded B tile across more rows and select the faster pipeline for each Qwen projection. |
+| [05 · Choose the B layout in LDS](05-lds-bank-conflicts/README.md) | Tune baseline, padding and padded row swizzling with checkpoint-native fused matmul. |
+| [06 · Repack weights for fused inference](06-repacked-weights/README.md) | Tile K16 scale groups and prepare a 4 KiB fixed-scale lookup table for fused inference. |
 
 [Checkpoint-native pipeline timings](results/README.md#checkpoint-native-fused-versus-unfused)
 

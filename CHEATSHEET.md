@@ -74,6 +74,8 @@ For checkpoint rows `W[N,K]`, read the nibble of `packed[n, k // 2]` and the E4M
 
 The unfused matmul contracts K through the transposed view of dense BF16 `W`. The fused matmul reuses one decoded scale across two LUT words and feeds the tile directly to WMMA. [NVFP4 W4A16 matmul](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/README.md)
 
+For fused NVFP4 inference, checkpoint rows can use an eight-BF16 LDS pad or a padded row swizzle. For fixed-scale inference, repack K16 weight groups into 64 × 64 tiles and bind the tensor scale in a 4 KiB BF16 lookup table. The runtime-scale path pairs adjacent channels. [NVFP4 LDS staging](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/05-lds-bank-conflicts/README.md) · [NVFP4 repacked weights](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/06-repacked-weights/README.md)
+
 ### MXFP8 block scales
 
 Both A and B use one E4M3FN code per byte. With `Q = ceil(K/32)`, A's scale tensor is `(M,Q)` and B's is `(Q,N)`. For K coordinate `k`, read `a_scales[m,k//32]` and `b_scales[k//32,n]`. Shifting E4M3 into FP16 fields gives the original value multiplied by `2⁻⁸`. In FP32, `ldexp(value, scale_byte - 119)` corrects the exponent bias and applies E8M0. Handle element and scale NaNs explicitly before storing BF16. [Vector MXFP8 decoder](lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/01-mxfp8-format/02-vector-dequant/README.md)
