@@ -259,8 +259,8 @@ def matmul_bf16(input, other, *, out=None, layout_mode="swizzle", stream=None):
     if torch.version.hip is None:
         raise RuntimeError("matmul_bf16 requires ROCm")
     arch = torch.cuda.get_device_properties(a.device).gcnArchName.split(":")[0]
-    if arch not in ("gfx1151", "gfx1152"):
-        raise RuntimeError(f"matmul_bf16 requires gfx1151/gfx1152; detected {arch}")
+    if arch not in ("gfx1151", "gfx1152", "gfx1201"):
+        raise RuntimeError(f"matmul_bf16 requires gfx1151/gfx1152/gfx1201; detected {arch}")
     shape = (a.shape[0], b.shape[1], a.shape[1])
     if (
         min(shape) <= 0
@@ -309,9 +309,9 @@ def solve(layout_mode="swizzle"):
     if layout_mode not in ("packed", "swizzle", "padded"):
         raise ValueError(f"Unknown LDS layout: {layout_mode}")
     architecture = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
-    if architecture not in ("gfx1151", "gfx1152"):
+    if architecture not in ("gfx1151", "gfx1152", "gfx1201"):
         raise RuntimeError(
-            f"This lesson supports gfx1151/gfx1152; detected {architecture}"
+            f"This lesson supports gfx1151/gfx1152/gfx1201; detected {architecture}"
         )
     # Fixed comparison workload: 16 x 16 output tiles, each with 16 K tiles.
     shapes = [(1024, 1024, 1024)]

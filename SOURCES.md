@@ -20,6 +20,8 @@ Pinned FlyDSL links preserve the reference snapshot. NVIDIA's `latest` pages may
 
 ## Native execution validation
 
+The BF16 matmul portability checks on 2026-12-03 used an AMD Radeon AI PRO R9700 (`gfx1201`), FlyDSL 0.4.1, ROCm 10.1.0, PyTorch 2.13.0+rocm10.1.0, and HIP 7.16.26385. Direct register staging uses the fragment’s leading value mode and the tiled MMA’s operand coordinates. The 16-position matrix K step supplies 16 values per lane on gfx11 and eight on gfx12. [AMD gfx11 WMMA guide](https://gpuopen.com/learn/wmma_on_rdna3/) · [AMD gfx12 WMMA guide](https://gpuopen.com/learn/using_matrix_core_amd_rdna4/)
+
 The BF16 and quantized matmul configuration naming was verified with FlyDSL 0.4.1, PyTorch 2.13.0+rocm10.1.0, and HIP 7.16.26385 on AMD Radeon 8060S Graphics (`gfx1151`). All 40 native solutions and the additional mapping and view checks passed under `pixi run gpu-check`. The grouped split-K checker passed all 35 cases. The course structure, public GPU API, and practice checks passed. The tutorials define their shape defaults in Python and use the current field names for explicit configurations.
 
 On 2026-11-13, matmul lessons 10, 10a–10c, and 12 were updated to represent all wave groups in one LDS view and select each group's tile with `fx.slice`. `pixi run gpu-check` passed all 35 native solutions and the additional mapping/view checks on AMD Radeon 8060S Graphics (`gfx1151`), using FlyDSL 0.4.1, PyTorch 2.13.0+rocm10.1.0, and HIP 7.16.26385. The skinny solutions covered all three documented shapes and split counts 1, 2, and 4, including both operand paths in lesson 12. The full lesson structure/public API/starter/completed-practice suite, targeted Ruff checks, and changed README local-link checks also passed.

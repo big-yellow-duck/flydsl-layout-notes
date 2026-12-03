@@ -453,9 +453,10 @@ def _matmul_bf16(
     a_r_tile = thread_mma.make_fragment_A(a_group_staging_mma_initial_view)
     if fx.const_expr(LEFT_IN_REGISTERS):
         # Divide the three fragment axes into three inner and three outer axes.
-        # For example, (16, 2, 2) becomes (16, 2, 1, 1, 1, 2) for two K steps.
+        # The WMMA tile supplies the per-lane width for this target.
+        A_VALUES_PER_LANE = fx.size(a_r_tile.shape[0]).to_py_value()
         a_compute_tiled = fx.flat_divide(
-            a_compute_fragment, (MMA_K, GROUP_TILE_M // (MMA_M * WAVES_M), 1)
+            a_compute_fragment, (A_VALUES_PER_LANE, GROUP_TILE_M // (MMA_M * WAVES_M), 1)
         )
         a_r_destination = a_r_tile
     else:
@@ -996,7 +997,7 @@ def _capture_id(stream):
 
 
 def matmul_bf16(input, other, *, out=None, config=None, stream=None):
-    """Launch contiguous 2-D BF16 matmul on gfx1151/gfx1152.
+    """Launch contiguous 2-D BF16 matmul on gfx1151/gfx1152/gfx1201.
 
     All positive M,N,K are supported with contiguous BF16 inputs.
     Supply config to override the shape-based default. Split-K scratch is cached
@@ -1051,8 +1052,8 @@ def matmul_bf16(input, other, *, out=None, config=None, stream=None):
     if torch.version.hip is None:
         raise RuntimeError("matmul_bf16 requires ROCm")
     arch = torch.cuda.get_device_properties(a.device).gcnArchName.split(":")[0]
-    if arch not in ("gfx1151", "gfx1152"):
-        raise RuntimeError(f"matmul_bf16 requires gfx1151/gfx1152; detected {arch}")
+    if arch not in ("gfx1151", "gfx1152", "gfx1201"):
+        raise RuntimeError(f"matmul_bf16 requires gfx1151/gfx1152/gfx1201; detected {arch}")
     shape = (a.shape[0], b.shape[1], a.shape[1])
     if config is None:
         config = default_config(shape)

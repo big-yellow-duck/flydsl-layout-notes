@@ -26,15 +26,17 @@ The examples keep layout construction, thread ownership, and memory access visib
 
 ## Set up and start
 
-The included Pixi environment pins FlyDSL 0.4.1, ROCm 10, and PyTorch 2.13.0+rocm10.0.0 for Linux x86-64 (glibc 2.35 or newer). The same lock includes ROCm and PyTorch device packages for both AMD `gfx1151` and `gfx1152` (including Radeon 860M), so both machines use the same commands. Activation does not set `PYTORCH_ROCM_ARCH`; kernels target the detected GPU.
+The Pixi environment pins FlyDSL 0.4.1, ROCm 10.1.0, and PyTorch 2.13.0+rocm10.1.0 for Linux x86-64 (glibc 2.35 or newer). On activation, it reads the AMD GPU targets from the Linux KFD driver and installs the matching ROCm and PyTorch device wheels from AMD's wheel index. The first activation may take a while. GPU targets need matching wheels in both pinned releases.
 
-Install [Pixi](https://pixi.sh/) (setup checked with 0.85.0), ensure the host GPU driver and `/dev/kfd` and render-node permissions are available, then run:
+Install [Pixi](https://pixi.sh/) 0.81.0 or newer, ensure the host GPU driver and permissions for `/dev/kfd` and the render nodes are available, then open a shell from the repository:
 
 ```bash
-pixi install --locked
-pixi run gpu-check
-pixi run python lessons/00-layout-algebra/00-shapes-and-strides/practice.py
+pixi shell
+python examples/gpu_layout_check.py
+python lessons/00-layout-algebra/00-shapes-and-strides/practice.py
 ```
+
+From outside the shell, `pixi run gpu-check` and `pixi run python ...` also activate the environment. `pixi install --locked` installs the shared packages ahead of time. The device wheels are installed on activation.
 
 The starter reports `Practice not finished: ...` and exits with status 1. Read the lesson's **Practice** section and replace the numbered `None` TODOs in the private GPU kernel (for example, `_matmul_bf16`). Keep the supplied stores, launch, and checker. A completed exercise prints `Exercise passed: ...`; incorrect results fail the host assertions.
 
@@ -43,8 +45,6 @@ After your attempt, compare with the worked solution:
 ```bash
 pixi run python lessons/00-layout-algebra/00-shapes-and-strides/solution.py
 ```
-
-Exercises require the GPU environment; plain system Python is not enough. The first install downloads the ROCm SDK and PyTorch and can be large. To support another AMD GPU, add its matching `device-gfx...` extra to both `rocm` and `torch` in `pixi.toml`, run `pixi lock` and `pixi install --locked`, then validate with `pixi run gpu-check` on that GPU. Included device packages do not imply that every GPU has been tested. With an already configured FlyDSL/ROCm PyTorch environment, use `python` in place of `pixi run python`.
 
 ## How to read a kernel
 

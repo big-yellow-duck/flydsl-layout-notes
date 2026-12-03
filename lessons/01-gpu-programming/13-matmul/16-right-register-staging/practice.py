@@ -516,9 +516,10 @@ def _matmul_bf16(
     a_r_tile = thread_mma.make_fragment_A(a_group_staging_mma_initial_view)
     if fx.const_expr(LEFT_IN_REGISTERS):
         # Divide the three fragment axes into three inner and three outer axes.
-        # For example, (16, 2, 2) becomes (16, 2, 1, 1, 1, 2) for two K steps.
+        # The WMMA tile supplies the per-lane width for this target.
+        A_VALUES_PER_LANE = fx.size(a_r_tile.shape[0]).to_py_value()
         a_compute_tiled = fx.flat_divide(
-            a_compute_fragment, (MMA_K, GROUP_TILE_M // (MMA_M * WAVES_M), 1)
+            a_compute_fragment, (A_VALUES_PER_LANE, GROUP_TILE_M // (MMA_M * WAVES_M), 1)
         )
         a_r_destination = a_r_tile
     else:
@@ -540,14 +541,21 @@ def _matmul_bf16(
         b_r_destination = b_r_tile
         b_staging_fragment = thread_mma.make_fragment_B(b_group_model)
         b_compute_fragment = fx.make_fragment_like(b_staging_fragment)
-        B_COLUMNS_PER_THREAD = GROUP_TILE_N // (MMA_N * WAVES_N)
+        B_VALUES_PER_LANE = fx.size(b_r_tile.shape[0]).to_py_value()
+        B_COLUMNS_PER_THREAD = fx.size(b_r_tile.shape[1]).to_py_value()
         b_compute_tiled = fx.flat_divide(
-            b_compute_fragment, (MMA_K, B_COLUMNS_PER_THREAD, 1)
+            b_compute_fragment, (B_VALUES_PER_LANE, B_COLUMNS_PER_THREAD, 1)
         )
-        # gfx11 WMMA duplicates each lane's B column in the other half-wave.
-        wave_n = thread_id_in_wave_group // 32 // WAVES_M
-        b_first_column = output_group_col * GROUP_TILE_N + wave_n * MMA_N
-        b_first_column = b_first_column + thread_id_in_wave_group % MMA_N
+        b_coordinate_view = fx.make_view(
+            fx.make_int_tuple((0, 0)),
+            fx.make_identity_layout((GROUP_TILE_N, STAGE_K)),
+        )
+        b_lane_coordinates = thread_mma.partition_B(b_coordinate_view)
+        b_scalar_load = fx.make_copy_atom(
+            fx.rocdl.BufferCopy16b(RIGHT_CACHE_MODIFIER), fx.BFloat16
+        )
+        b_flat = fx.make_view(fx.get_iter(b_buffer), fx.make_layout(k * n, 1))
+        b_elements = fx.flat_divide(b_flat, (1,))
     else:
         # Reinterpret B as (N,K) for WMMA without moving its physical data.
         b_group_staging_transposed_view = fx.make_view(
@@ -576,28 +584,22 @@ def _matmul_bf16(
         b_r_destination = b_lds2reg_thread_copy.retile(b_r_tile)
 
     def load_b_registers(tile_k):
-        b_resource = fx.rocdl.get_buffer_rsrc(fx.get_iter(b_buffer))
+        scalar = fx.make_rmem_tensor((1,), fx.BFloat16)
         for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):
-            # TODO 1. Compute the global column for this WMMA B slot.
-            b_column = None
-            if b_column is None:
-                raise NotImplementedError("Fill in b_column.")
             for step in fx.range_constexpr(STAGE_K // MMA_K):
-                for value_id in fx.range_constexpr(MMA_K):
-                    b_row = tile_k * STAGE_K + step * MMA_K + value_id
+                for value_id in fx.range_constexpr(B_VALUES_PER_LANE):
+                    slot = (value_id, column_slot, step)
+                    coordinate = b_lane_coordinates[slot]
+                    # TODO 1. Compute the global column for this WMMA B slot.
+                    b_column = None
+                    if b_column is None:
+                        raise NotImplementedError("Fill in b_column.")
+                    b_row = tile_k * STAGE_K + fx.get_scalar(coordinate[1])
                     b_offset = b_row * n + b_column
                     if fx.const_expr(HAS_N_TAIL):
                         b_offset = (b_column < n).select(b_offset, k * n)
-                    bits = fx.rocdl.raw_ptr_buffer_load(
-                        fx.Uint16.ir_type,
-                        b_resource,
-                        fx.Int32(b_offset * 2),
-                        fx.Int32(0),
-                        aux=RIGHT_CACHE_MODIFIER,
-                    )
-                    b_staging_fragment[(value_id, column_slot, step)] = fx.Uint16(
-                        bits
-                    ).bitcast(fx.BFloat16)
+                    fx.copy(b_scalar_load, fx.slice(b_elements, (None, b_offset)), scalar)
+                    b_staging_fragment[slot] = scalar[0]
 
     def load_b_edge(tile_k, b_group_view, b_source):
         coordinate_block = fx.slice(
@@ -1021,7 +1023,7 @@ def _capture_id(stream):
 
 
 def matmul_bf16(input, other, *, out=None, config=None, stream=None):
-    """Launch contiguous 2-D BF16 matmul on gfx1151/gfx1152.
+    """Launch contiguous 2-D BF16 matmul on gfx1151/gfx1152/gfx1201.
 
     All positive M,N,K are supported with contiguous BF16 inputs.
     Supply config to override the shape-based default. Split-K scratch is cached
@@ -1076,8 +1078,8 @@ def matmul_bf16(input, other, *, out=None, config=None, stream=None):
     if torch.version.hip is None:
         raise RuntimeError("matmul_bf16 requires ROCm")
     arch = torch.cuda.get_device_properties(a.device).gcnArchName.split(":")[0]
-    if arch not in ("gfx1151", "gfx1152"):
-        raise RuntimeError(f"matmul_bf16 requires gfx1151/gfx1152; detected {arch}")
+    if arch not in ("gfx1151", "gfx1152", "gfx1201"):
+        raise RuntimeError(f"matmul_bf16 requires gfx1151/gfx1152/gfx1201; detected {arch}")
     shape = (a.shape[0], b.shape[1], a.shape[1])
     if config is None:
         config = default_config(shape)

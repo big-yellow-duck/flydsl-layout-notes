@@ -1,4 +1,4 @@
-"""GPU correctness and lifetime checks for the practice matmul launcher API.
+"""GPU correctness and lifetime checks for the worked matmul launcher API.
 
 Run: pixi run pytest lessons/01-gpu-programming/13-matmul/09-split-k/test_matmul_api.py -q
 """
@@ -12,7 +12,7 @@ import pytest
 import torch
 
 SPEC = importlib.util.spec_from_file_location(
-    "split_k_practice_api", Path(__file__).with_name("practice.py")
+    "split_k_solution_api", Path(__file__).with_name("solution.py")
 )
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
@@ -22,6 +22,7 @@ if GPU:
     GPU = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0] in (
         "gfx1151",
         "gfx1152",
+        "gfx1201",
     )
 pytestmark = pytest.mark.skipif(
     not GPU, reason="Requires the pinned ROCm GPU environment"
@@ -119,10 +120,10 @@ def test_result_out_identity_and_reuse(shape):
 
 
 @pytest.mark.parametrize("split_k", (1, 2, 4))
-@pytest.mark.parametrize("scope", ("thread", "cta"))
-def test_low_level_solver(split_k, scope):
-    config = MODULE.Config(split_k=split_k, counter_scope=scope)
-    MODULE.solve(config, MODULE.SHAPES[0])
+def test_low_level_solver(split_k):
+    shape = MODULE.SHAPES[0]
+    config = replace(MODULE.CONFIGS_BY_SHAPE[shape], split_k=split_k)
+    MODULE.solve(config, shape)
 
 
 @pytest.mark.parametrize(

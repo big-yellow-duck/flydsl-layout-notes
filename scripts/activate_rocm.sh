@@ -1,3 +1,4 @@
+"${CONDA_PREFIX}/bin/python" "${PIXI_PROJECT_ROOT}/scripts/install_rocm_devices.py" || exit $?
 export ROCM_PATH="$(rocm-sdk path --root)"
 export ROCM_HOME="${ROCM_PATH}"
 export HIP_PATH="${ROCM_PATH}"

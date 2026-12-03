@@ -220,9 +220,9 @@ def main():
     torch.set_num_threads(1)
     args = arguments()
     architecture = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
-    if architecture not in ("gfx1151", "gfx1152"):
+    if architecture not in ("gfx1151", "gfx1152", "gfx1201"):
         raise SystemExit(
-            f"this course's WMMA benchmark supports gfx1151/gfx1152; detected {architecture}"
+            f"this course's WMMA benchmark supports gfx1151/gfx1152/gfx1201; detected {architecture}"
         )
     modules = {stage: load_lesson(stage, args.source) for stage in args.stage}
     try:

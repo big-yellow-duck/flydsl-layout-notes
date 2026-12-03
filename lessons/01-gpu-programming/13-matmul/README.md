@@ -164,7 +164,7 @@ The [2D wave-group sweep](10-wave-local-tiles/results/20261116-2d-wave-groups/RE
 
 ## Scope and next experiments
 
-These twenty-two stages execute on Radeon 8060S (`gfx1151`) with FlyDSL 0.4.1 and the shared Pixi environment. WMMA uses the gfx11 wave32 convention intended for gfx1151/gfx1152; hardware validation on gfx1152 remains pending. Main-path skinny kernels keep one LDS stage per operand per independent group, with A bypassing LDS where selected in 12. Agent-scope split-K arrival counters still finalize partials in the same kernel.
+The WMMA stages use the target’s wave32 operand layout. Each matrix K step still covers 16 values, while direct staging derives the per-lane width from the WMMA fragment. All twenty-two worked stages passed their correctness checks on Radeon AI PRO R9700 (`gfx1201`) with FlyDSL 0.4.1 and ROCm 10.1.0. The published measurements identify their GPU and workload separately. Main-path skinny kernels keep one LDS stage per operand per independent group, with A bypassing LDS where selected in 12. Agent-scope split-K arrival counters still finalize partials in the same kernel.
 
 The [roadmap](../../../ROADMAP.md#matmul-continuation-planned) continues with deeper prefetch pipelines, shape/resource tuning, and a named-library challenge. Those stages are planned. Preserve the fixed 1024³ comparison while testing new optimizations; do not infer a general GPU result from one shape.
 

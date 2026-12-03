@@ -92,6 +92,22 @@ pixi run python lessons/01-gpu-programming/13-matmul/15-edge-load-widths/tune_lo
 
 The solution and practice use independently tuned defaults for all 15 benchmark shapes. For the near-square edge case `1030×1046×1022`, tuning reduced graph replay time from 0.09207 to 0.07586 ms, compared with 0.09161 ms for Torch. The mixed-width comparison above uses fixed geometry to measure the effect of the copy widths. [Configurations and raw samples](results/retuned-workloads.json)
 
+## Radeon AI PRO R9700 defaults
+
+The launcher selects the `gfx1201` settings from the input tensor’s device. Five of the 15 published shapes use a separate configuration. Each candidate had to reduce median paired time by at least 3% on all three verification seeds. Other shapes retain the existing defaults. The `gfx1151` and `gfx1152` paths keep their original configuration table, and an explicit `Config` still takes precedence.
+
+Each row reports median microseconds per BF16 matmul over three seeds, using synchronized graph replay with 32 matmuls per graph and a preallocated output.
+
+| M × N × K | Original default on gfx1201 | Selected on gfx1201 | PyTorch on gfx1201 |
+| --- | ---: | ---: | ---: |
+| 1024 × 1024 × 1024 | 25.72 | 25.72 | 25.85 |
+| 1030 × 1046 × 1022 | 43.84 | 35.89 | 41.12 |
+| 17 × 1046 × 8192 | 18.09 | 16.86 | 26.83 |
+| 31 × 1025 × 8193 | 23.97 | 23.97 | 43.13 |
+| 2048 × 2048 × 2048 | 317.76 | 158.11 | 156.28 |
+
+The selected configurations are faster than PyTorch by more than 3% on 13 shapes. Both square cases shown above are within 2%. [RDNA 4 search and paired verification](results/retuned-workloads-gfx1201.json) · [RDNA 3.5 verification](results/retuned-workloads.json)
+
 ## Revision question
 
 Why does the six-value suffix need both a 64-bit and a 32-bit copy when only six values are valid, and why can B keep the wide atom before its last K stage?

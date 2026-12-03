@@ -347,7 +347,7 @@ CONFIGS_BY_SHAPE = {
 
 
 def matmul_bf16(input, other, *, out=None, config=None, stream=None):
-    """Launch contiguous 2-D BF16 matmul on gfx1151/gfx1152.
+    """Launch contiguous 2-D BF16 matmul on gfx1151/gfx1152/gfx1201.
 
     Unsupported calls raise an error. Supply config for compatible shapes
     outside CONFIGS_BY_SHAPE. Split-K scratch is cached per device/stream/capture
@@ -402,8 +402,8 @@ def matmul_bf16(input, other, *, out=None, config=None, stream=None):
     if torch.version.hip is None:
         raise RuntimeError("matmul_bf16 requires ROCm")
     arch = torch.cuda.get_device_properties(a.device).gcnArchName.split(":")[0]
-    if arch not in ("gfx1151", "gfx1152"):
-        raise RuntimeError(f"matmul_bf16 requires gfx1151/gfx1152; detected {arch}")
+    if arch not in ("gfx1151", "gfx1152", "gfx1201"):
+        raise RuntimeError(f"matmul_bf16 requires gfx1151/gfx1152/gfx1201; detected {arch}")
     shape = (a.shape[0], b.shape[1], a.shape[1])
     if config is None:
         config = CONFIGS_BY_SHAPE.get(shape)
@@ -487,9 +487,9 @@ def solve(config=None, shape=(1024, 1024, 1024)):
         config = CONFIGS_BY_SHAPE[shape]
     validate_config(config, shape)
     architecture = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
-    if architecture not in ("gfx1151", "gfx1152"):
+    if architecture not in ("gfx1151", "gfx1152", "gfx1201"):
         raise RuntimeError(
-            f"This lesson supports gfx1151/gfx1152; detected {architecture}"
+            f"This lesson supports gfx1151/gfx1152/gfx1201; detected {architecture}"
         )
 
     boundaries = check_boundaries(config)

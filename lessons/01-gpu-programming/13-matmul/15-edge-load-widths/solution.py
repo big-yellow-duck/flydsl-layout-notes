@@ -2,9 +2,11 @@
 
 import argparse
 import ctypes
+import json
 import math
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -493,9 +495,10 @@ def _matmul_bf16(
     a_r_tile = thread_mma.make_fragment_A(a_group_staging_mma_initial_view)
     if fx.const_expr(LEFT_IN_REGISTERS):
         # Divide the three fragment axes into three inner and three outer axes.
-        # For example, (16, 2, 2) becomes (16, 2, 1, 1, 1, 2) for two K steps.
+        # The WMMA tile supplies the per-lane width for this target.
+        A_VALUES_PER_LANE = fx.size(a_r_tile.shape[0]).to_py_value()
         a_compute_tiled = fx.flat_divide(
-            a_compute_fragment, (MMA_K, GROUP_TILE_M // (MMA_M * WAVES_M), 1)
+            a_compute_fragment, (A_VALUES_PER_LANE, GROUP_TILE_M // (MMA_M * WAVES_M), 1)
         )
         a_r_destination = a_r_tile
     else:
@@ -1037,10 +1040,32 @@ SHAPES = (
 )
 
 
-def default_config(shape):
-    """A correctness default for every positive shape; examples can be tuned."""
+@lru_cache(maxsize=1)
+def _gfx1201_configs():
+    path = Path(__file__).with_name("results") / "retuned-workloads-gfx1201.json"
+    workloads = json.loads(path.read_text())["workloads"]
+    return {
+        tuple(workload["shape_MNK"]): Config(**workload["selected_config"])
+        for workload in workloads
+        if workload["selected_lane"] == "challenger"
+    }
+
+
+def default_config(shape, *, architecture=None):
+    """Pick the best verified configuration for a shape on the active GPU."""
+    shape = tuple(shape)
+    if (
+        architecture is None
+        and torch.version.hip is not None
+        and torch.cuda.is_available()
+    ):
+        architecture = torch.cuda.get_device_properties().gcnArchName.split(":")[0]
+    if architecture == "gfx1201":
+        tuned = _gfx1201_configs().get(shape)
+        if tuned is not None:
+            return tuned
     return CONFIGS_BY_SHAPE.get(
-        tuple(shape),
+        shape,
         Config(
             stage_k=32,
             waves_per_group_n=1,
@@ -1110,7 +1135,7 @@ def _capture_id(stream):
 
 
 def matmul_bf16(input, other, *, out=None, config=None, stream=None):
-    """Launch contiguous 2-D BF16 matmul on gfx1151/gfx1152.
+    """Launch contiguous 2-D BF16 matmul on gfx1151/gfx1152/gfx1201.
 
     All positive M,N,K are supported with contiguous BF16 inputs.
     Supply config to override the shape-based default. Split-K scratch is cached
@@ -1165,11 +1190,11 @@ def matmul_bf16(input, other, *, out=None, config=None, stream=None):
     if torch.version.hip is None:
         raise RuntimeError("matmul_bf16 requires ROCm")
     arch = torch.cuda.get_device_properties(a.device).gcnArchName.split(":")[0]
-    if arch not in ("gfx1151", "gfx1152"):
-        raise RuntimeError(f"matmul_bf16 requires gfx1151/gfx1152; detected {arch}")
+    if arch not in ("gfx1151", "gfx1152", "gfx1201"):
+        raise RuntimeError(f"matmul_bf16 requires gfx1151/gfx1152/gfx1201; detected {arch}")
     shape = (a.shape[0], b.shape[1], a.shape[1])
     if config is None:
-        config = default_config(shape)
+        config = default_config(shape, architecture=arch)
     if not isinstance(config, Config):
         raise TypeError("config must be a Config")
     validate_config(config, shape)

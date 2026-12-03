@@ -102,17 +102,18 @@ Loading B directly with the WMMA plan required many narrow global reads in the e
 
 ## Advance A privately while protecting B
 
-`a_staging_fragment` holds the prefetched A stage. `publish_stage()` copies it to `a_compute_fragment` so the next global load can reuse the staging registers. In the K=64 walkthrough, the compute fragment has shape `(16, 2, 4)` per thread, with 16 slots per WMMA operand, two M repetitions, and four K steps. `fx.flat_divide` exposes the K steps as separate tiles.
+`a_staging_fragment` holds the prefetched A stage. `publish_stage()` copies it to `a_compute_fragment` so the next global load can reuse the staging registers. In the gfx11 K=64 walkthrough, the compute fragment has shape `(16, 2, 4)` per thread, with 16 slots per WMMA operand, two M repetitions, and four K steps. `fx.flat_divide` exposes the K steps as separate tiles.
 
 ```python
+A_VALUES_PER_LANE = fx.size(a_r_tile.shape[0]).to_py_value()
 a_compute_tiled = fx.flat_divide(
-    a_compute_fragment, (MMA_K, GROUP_TILE_M // (MMA_M * WAVES_M), 1)
+    a_compute_fragment, (A_VALUES_PER_LANE, GROUP_TILE_M // (MMA_M * WAVES_M), 1)
 )
 a_source = fx.slice(a_compute_tiled, (None, None, None, 0, 0, inner_k))
 fx.copy(copy_16b, a_source, a_r_destination)
 ```
 
-The divided shape is `(16, 2, 1, 1, 1, 4)`. The three `None`s keep the inner `(16, 2, 1)` operand tile. The first two outer axes each have one tile, so their coordinates are zero. `inner_k` selects one of the four K steps. The copy stays within each lane and fills `a_r_tile` for `fx.gemm`.
+On gfx11, the divided shape is `(16, 2, 1, 1, 1, 4)`. The three `None`s keep the inner `(16, 2, 1)` operand tile. The first two outer axes each have one tile, so their coordinates are zero. `inner_k` selects one of the four K steps. The copy stays within each lane and fills `a_r_tile` for `fx.gemm`. On gfx1201, the fragment has eight BF16 values per lane for each K step, so the first mode becomes 8. Each step still covers 16 matrix K positions across the wave.
 
 The steady state remains prefetched:
 

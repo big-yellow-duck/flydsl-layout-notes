@@ -14,11 +14,11 @@ Use `(M,N,K) = (3,7,17)`, a `16×16×16` tile, and one wave32. On gfx11, lanes 0
 
 B is row-major, so the address in BF16 elements is `b_row * n + b_column`. At K=16, both lanes read element offset `16 * 7 + 1 = 113`. Slots K=17–31 address beyond the bounded B buffer and produce zeros. Columns beyond N explicitly select an out-of-range offset so they cannot read into the next physical row. The kernel stores each value in `b_staging_fragment[(value_id, column_slot, step)]`. The pipelined loop computes with the current registers while it fetches the next stage.
 
-With several wave tiles across N, `wave_n` selects the first tile column and `column_slot` advances by the width covered by all N waves. Staging in registers avoids LDS traffic and may duplicate global B reads across half-waves and M waves. The effect depends on the tile and K-stage settings.
+`thread_mma.partition_B` turns an identity view of the group’s `(N,K)` tile into each lane’s B coordinates. The load loop reads the leading value mode of `b_r_tile` for the per-lane width and uses `BufferCopy16b` for each strided B value. On gfx1201, lanes 1 and 17 still supply column 1, but lane 1 supplies K=0–7 and lane 17 supplies K=8–15. The copy plan derives those coordinates for each N tile and K step. [AMD RDNA 4 WMMA guide](https://gpuopen.com/learn/using_matrix_core_amd_rdna4/)
 
 ## Practice
 
-Fill `b_column` in `load_b_registers` in [practice.py](practice.py). Start at `b_first_column` and advance by `MMA_N * WAVES_N` for each `column_slot`. The trace has **`C[0,1] = 6.0`**. The checker compares the entire output with Torch, changes A between launches, and checks poisoned backing storage and output guards. [Worked solution](solution.py)
+Fill `b_column` in `load_b_registers` in [practice.py](practice.py). Add the output group’s starting column to the N coordinate for the current fragment slot. The trace has **`C[0,1] = 6.0`**. The checker compares the entire output with Torch, changes A between launches, and checks poisoned backing storage and output guards. [Worked solution](solution.py)
 
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/16-right-register-staging/practice.py
