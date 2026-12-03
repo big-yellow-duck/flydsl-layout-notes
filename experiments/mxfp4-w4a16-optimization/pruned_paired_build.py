@@ -37,6 +37,7 @@ def prebuild(
     config_dict: dict[str, Any],
     *,
     checkpoint_kernel: Path | None = None,
+    fenced_decode_boundaries: tuple[int, ...] = (),
 ) -> dict[str, Any]:
     """Compile one specialization into the inherited FlyDSL disk cache.
 
@@ -111,13 +112,16 @@ def prebuild(
     os.environ.setdefault("FLYDSL_RUNTIME_ENABLE_CACHE", "1")
     os.environ.setdefault("FLYDSL_RUNTIME_RUN_ONLY", "0")
     try:
-        bridge = lesson[
-            {
-                3: "_launch_matmul_mxfp4_w4a16",
-                4: "_launch_matmul_mxfp4_channel_packed",
-                5: "_launch_matmul_mxfp4_paired_k",
-            }[lesson_id]
-        ]
+        bridge_name = {
+            3: "_launch_matmul_mxfp4_w4a16",
+            4: "_launch_matmul_mxfp4_channel_packed",
+            5: "_launch_matmul_mxfp4_paired_k",
+        }[lesson_id]
+        bridge = (
+            lesson[bridge_name]
+            if bridge_name in lesson
+            else getattr(lesson["_fused"], bridge_name)
+        )
         kwargs = {
             "GROUP_TILE_M": config.group_tile_m,
             "GROUP_TILE_N": config.group_tile_n,
@@ -135,11 +139,17 @@ def prebuild(
         }
         if lesson_id in (3, 4):
             kwargs["RIGHT_IN_REGISTERS"] = config.right_in_registers
+            if hasattr(config, "_lds_plan"):
+                kwargs["LDS_PLAN"] = config._lds_plan
         else:
             kwargs.update(
                 PACK_CHANNELS=pack_channels,
                 MIDPOINT_BOUNDARY=config.midpoint_boundary,
                 B_LDS_PADDING=config.b_lds_padding,
+            )
+        if fenced_decode_boundaries:
+            kwargs.update(
+                DECODE_WORD_BOUNDARIES=fenced_decode_boundaries, FENCE_DECODES=True
             )
         bridge(
             a,

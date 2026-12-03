@@ -220,6 +220,77 @@ def lut_scale_reuse():
     d.save(f"{BASE}/01-mxfp4-format/05-scale-reuse/scale-group-ownership")
 
 
+def reuse_across_m_tiles():
+    d = Diagram(365, "Taller M tiles share the MXFP4 decode")
+    describe(
+        d,
+        "At M = 512, thirty-two 16-row workgroups decode the same B slice. "
+        "Two 256-row workgroups each decode it once for their own rows.",
+    )
+    d.text(32, 70, "Qwen down at M = 512. Follow channels 0–63 and K positions 32–63.", 20)
+    d.text(32, 113, "16 M rows per workgroup, one wave32", 21)
+    for x, rows in ((32, "Rows 0–15"), (256, "Rows 16–31"), (704, "Rows 496–511")):
+        d.cell(x, 146, rows, BLUE, 224)
+    d.text(575, 154, "…", 22)
+    d.text(32, 199, "32 decodes of this slice across M", 20)
+
+    d.text(32, 239, "256 M rows per workgroup, 2 × 4 wave32s", 21)
+    d.cell(32, 272, "Rows 0–255", TEAL, 448)
+    d.cell(480, 272, "Rows 256–511", TEAL, 448)
+    d.text(32, 325, "2 decodes of this slice across M", 20)
+    d.save(f"{BASE}/04-tune-matmul/reuse-across-m-tiles")
+
+
+def decode_between_wmma():
+    d = Diagram(330, "Decode the next B stage between WMMA steps")
+    describe(
+        d,
+        "Lane 0 decodes two next-stage words into registers. Current-stage WMMA "
+        "reads the current LDS tile. After the reader barrier the lane publishes both words to LDS.",
+    )
+    d.text(32, 70, "Stage 0 is in LDS. The packed inputs for stage 1 are in registers.", 20)
+    d.text(32, 111, "Follow lane 0 in the 32 × 64 × 32 tile with four wave32s.", 20)
+    cards = (
+        ("WMMA step 0", "Current K = 0–15", BLUE),
+        ("Decode next slot 0", "Channel 0, K = 32–39", GOLD),
+        ("WMMA step 1", "Current K = 16–31", BLUE),
+        ("Decode next slot 1", "Channel 32, K = 32–39", GOLD),
+    )
+    for i, (title, detail, color) in enumerate(cards):
+        x = 32 + 227 * i
+        d.card(x, 151, 212, title, detail, color)
+        if i < len(cards) - 1:
+            d.arrow(x + 213, 195, x + 226, 195)
+    d.text(32, 255, "Wait for current LDS readers, then write both decoded words into the B tile.", 20)
+    d.text(32, 292, "The publication barrier makes stage 1 visible to the next WMMA steps.", 20)
+    archive = Path(__file__).resolve().parents[1] / "experiments/mxfp4-w4a16-optimization/interleave-dequant"
+    d.save(archive / "decode-between-wmma")
+
+
+def lds_bank_groups():
+    d = Diagram(430, "K32 padding and row swizzling spread 16-byte words")
+    describe(
+        d,
+        "Padding a B row to 40 BF16 values spreads fragment reads. The logical "
+        "store rows 0 and 1 map to physical rows 0 and 4.",
+    )
+    d.text(32, 70, "Each cell shows the first of four banks touched by one lane's 16-byte word.", 20)
+    rows = (
+        ("Lane", tuple(range(8)), BLUE),
+        ("Unpadded B read", (0, 16, 0, 16, 0, 16, 0, 16), GOLD),
+        ("Swizzled B read", (0, 16, 8, 24, 20, 4, 28, 12), TEAL),
+        ("Padded B store", (0, 4, 8, 12, 20, 24, 28, 0), GOLD),
+        ("Swizzled B store", tuple(range(0, 32, 4)), TEAL),
+    )
+    for row, (label, values, color) in enumerate(rows):
+        y = 115 + row * 51
+        d.text(32, y + 8, label, 19)
+        for lane, value in enumerate(values):
+            d.cell(310 + lane * 77, y, value, color, 72)
+    d.text(32, 392, "Lane 4 stores channel 1, K=0–7, in physical row 4 at byte 320.", 20)
+    d.save(f"{BASE}/05-lds-bank-conflicts/lds-bank-groups")
+
+
 def paired_k_staging():
     d = Diagram(377, "Lane 3 reads two K words in one eight-byte copy")
     describe(d, "Byte offsets 24 to 31 contain two words for channels 24 to 31. "
@@ -249,3 +320,6 @@ if __name__ == "__main__":
     register_lookup()
     lut_word_ownership()
     lut_scale_reuse()
+    reuse_across_m_tiles()
+    decode_between_wmma()
+    lds_bank_groups()

@@ -7,5 +7,7 @@ Start with [stage 15's BF16 matmul](../../13-matmul/15-edge-load-widths/README.m
 | [01 · Read an MXFP4 weight](01-mxfp4-format/README.md) | Pack and decode E2M1 weights, then decode eight weights per lane with the [register LUT](01-mxfp4-format/03-register-lut/README.md). |
 | [02 · Decode MXFP4, then run BF16 matmul](02-dequant-matmul/README.md) | Use the LUT to write dense BF16 channel-first weights, then pass them to `F.linear`. |
 | [03 · Fuse decode into BF16 matmul](03-fused-dequant-matmul/README.md) | Use the same LUT during B staging and feed WMMA from LDS or registers. |
+| [04 · Tune matmul across M](04-tune-matmul/README.md) | Reuse decoded B across taller M tiles and choose between fused and two-launch matmul for the Quark projections. |
+| [05 · Remove LDS bank conflicts](05-lds-bank-conflicts/README.md) | Tune baseline, padded, and padded/swizzled LDS rows with `b_lds_mode`. |
 
 [Previous · Mixed-width BF16 edge loads](../../13-matmul/15-edge-load-widths/README.md) · [Quantized matmul](../README.md) · [Next · Read an MXFP4 weight](01-mxfp4-format/README.md)

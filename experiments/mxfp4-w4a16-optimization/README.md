@@ -6,6 +6,24 @@ The [paired-K staging archive](paired-k-b-staging/README.md) preserves former le
 
 `profile_pipeline.py` uses `rocprofv3` ROCTx-selected regions to separate the MXFP4 unpack kernel from the lesson-12 BF16 WMMA kernel. Counter passes are diagnostic and instrumented; use CUDA-graph timing for throughput comparisons.
 
+## Lesson 04 LDS bank conflicts
+
+The LDS profile covers both Quark projections across all 11 activation-row counts in the tile sweep. The unpadded B loads into WMMA fragments explain most of the fused kernels' conflict cycles. [Shape tables and operand analysis](results/lesson04-lds-gfx1151.md) · [Raw counters and probe source](results/lesson04-lds-gfx1151.json)
+
+The padded B layout and K32 staging lane exchange registered zero LDS bank-conflict cycles in all 360 padded dispatches. Fused timings compare lesson 04 with the matched padded settings and with settings selected again after padding. [Profiles and timing tables](results/padded-lds-gfx1151.md) · [Raw samples](results/padded-lds-gfx1151.json)
+
+Lesson 05 puts the K32 row swizzle in the LDS layout, where the staging and WMMA copies share the same logical coordinates. A fresh profile and matched timing comparison use the previous padded kernel as the control. [Default layout results](results/default-lds-gfx1151.md) · [Raw samples](results/default-lds-gfx1151.json)
+
+The three-mode lesson 05 tuner compares the checkpoint-to-output graph with AITER PR #8835 on the same weights. The comparison also times the PR with reusable prepared weights. [Full operator timings and winning schedules](results/lesson05-vs-aiter-full-graph-gfx1151.md)
+
+## Archived interleaved decode
+
+The [interleave-dequant archive](interleave-dequant/README.md) contains the former lesson 05 walkthrough, practice, solution, and diagram.
+
+The Quark down and gate/up sweep tunes publication-time decode and fenced interleaving independently at M=16 through M=512. It verifies the selected configurations on four fresh seeds and profiles both matched and tuned schedules with ROCprofiler. [Full timing and profiler tables](results/interleaved-retune-gfx1151.md) · [Trial and dispatch samples](results/interleaved-retune-gfx1151.json)
+
+The M=512, 1024, 2048, and 4096 follow-up measures the same projections with fixed and independently tuned launch settings. It also toggles the fence at the same decode placement and compares against a two-launch path that decodes the weights once per matmul. [Higher-M results and profiles](results/interleaved-high-m-gfx1151.md) · [Raw samples](results/interleaved-high-m-gfx1151.json)
+
 ## AMD Quark Qwen3.8-27B MXFP4 against vLLM on gfx1151
 
 This is a linear-layer microbenchmark of [AMD's Quark checkpoint](https://huggingface.co/amd/Qwen3.8-27B-Quark-AWQ-MXFP4). The [tensor fetcher](fetch_qwen38_quark_linears.py) reads the safetensors header and downloads the byte ranges for six representative TP=1 projections. It assembles vLLM's fused projections in checkpoint shard order. The harness uses the resulting checkpoint weights and E8M0 scales with seeded synthetic activations. [Checkpoint configuration](https://huggingface.co/amd/Qwen3.8-27B-Quark-AWQ-MXFP4/blob/93245f7c00f1a8964b66a97c6e02e2fd09080be4/config.json)

@@ -1,0 +1,2923 @@
+{
+  "gpu": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "flydsl": "0.4.1",
+  "torch": "2.13.0+rocm10.1.0",
+  "hip": "7.16.26385",
+  "model": "amd/Qwen3.8-27B-Quark-AWQ-MXFP4",
+  "revision": "93245f7c00f1a8964b66a97c6e02e2fd09080be4",
+  "method": "GPU events inside warmed graphs, with preallocated BF16 output. Shuffled timing batches, full decoded FP32 reference, sign-flipped and restored graph replays, and output guards.",
+  "calls_per_graph": 2,
+  "batches": 7,
+  "replays": 4,
+  "decode_fence_mask": 148,
+  "source_sha256": {
+    "experiments/mxfp4-w4a16-optimization/benchmark_interleaved_dequant.py": "890dab55851b98b3a1317cadcf5ece3ca823163ceb584e3f50768acf4573db61",
+    "lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/05-interleave-dequant/solution.py": "031fd69c42a3d17daef9b7a6b599b14e74f2a6862eaccb520082382b28360bb4",
+    "lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/04-tune-matmul/solution.py": "9b3f57f99be2aa785b9a28d196c7632d6bba4e8821d9e24c326de34fdf4f318e",
+    "lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/03-fused-dequant-matmul/solution.py": "7ae252b7abb2237b3ce0ee91d11cc6df8929bbc7a084e699d5f4733401ca51b8",
+    "lessons/01-gpu-programming/14-quantized-matmul/benchmark.py": "09a599ccc43bd35f64e43b9151683e43a534c7230f63b328ce7697f7d896b8a8"
+  },
+  "cases": [
+    {
+      "projection": "mlp_down",
+      "shape": [
+        16,
+        5120,
+        17408
+      ],
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 64,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 2,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 2,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "lds_bytes": 8192,
+      "decode_word_boundaries": {
+        "publish": [],
+        "after_last_step": [
+          0,
+          0,
+          0,
+          0,
+          4
+        ],
+        "after_first_step": [
+          0,
+          4,
+          4,
+          4,
+          4
+        ],
+        "interleave": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "fenced_interleave": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "median_ms": {
+        "publish": 0.4360230006277561,
+        "after_last_step": 0.4361158721148968,
+        "after_first_step": 0.43508131057024,
+        "interleave": 0.4336334429681301,
+        "fenced_interleave": 0.43854793906211853
+      },
+      "rounds": [
+        {
+          "seed": 7411,
+          "samples_ms": {
+            "publish": [
+              0.42305300384759903,
+              0.4298861175775528,
+              0.43196024745702744,
+              0.4293302446603775,
+              0.42935512214899063,
+              0.4299512580037117,
+              0.4286137521266937
+            ],
+            "after_last_step": [
+              0.4173319935798645,
+              0.4315646290779114,
+              0.4331574961543083,
+              0.439750500023365,
+              0.43922950327396393,
+              0.42809274792671204,
+              0.4252222403883934
+            ],
+            "after_first_step": [
+              0.42285773903131485,
+              0.43130912631750107,
+              0.42810775339603424,
+              0.4323660060763359,
+              0.4456870034337044,
+              0.4328268766403198,
+              0.43384387344121933
+            ],
+            "interleave": [
+              0.41366486996412277,
+              0.4252472519874573,
+              0.4327870011329651,
+              0.4309432581067085,
+              0.42946525663137436,
+              0.431424118578434,
+              0.42736636847257614
+            ],
+            "fenced_interleave": [
+              0.42934513092041016,
+              0.43651900440454483,
+              0.4347153753042221,
+              0.4338037446141243,
+              0.43428975343704224,
+              0.435522124171257,
+              0.4358077496290207
+            ]
+          },
+          "batch_order": [
+            [
+              "after_last_step",
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "interleave",
+              "after_last_step",
+              "publish",
+              "after_first_step",
+              "fenced_interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "after_first_step",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "interleave",
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "after_last_step",
+              "interleave",
+              "publish",
+              "fenced_interleave",
+              "after_first_step"
+            ]
+          ]
+        },
+        {
+          "seed": 7412,
+          "samples_ms": {
+            "publish": [
+              0.5933374911546707,
+              0.5929966270923615,
+              0.5704881250858307,
+              0.4314391240477562,
+              0.4426908791065216,
+              0.438718244433403,
+              0.4409526214003563
+            ],
+            "after_last_step": [
+              0.5936880111694336,
+              0.5912733674049377,
+              0.48658087104558945,
+              0.43093812465667725,
+              0.4365491196513176,
+              0.43547698855400085,
+              0.44066711515188217
+            ],
+            "after_first_step": [
+              0.591819241642952,
+              0.5928914844989777,
+              0.4421200007200241,
+              0.43059762567281723,
+              0.436574250459671,
+              0.43779661506414413,
+              0.4368446245789528
+            ],
+            "interleave": [
+              0.5967840105295181,
+              0.5918343812227249,
+              0.5919096171855927,
+              0.43255649507045746,
+              0.4339739978313446,
+              0.43703487515449524,
+              0.43780162930488586
+            ],
+            "fenced_interleave": [
+              0.599824994802475,
+              0.6000452637672424,
+              0.598156750202179,
+              0.4388987421989441,
+              0.44238050282001495,
+              0.4400610029697418,
+              0.4407121166586876
+            ]
+          },
+          "batch_order": [
+            [
+              "publish",
+              "after_first_step",
+              "after_last_step",
+              "fenced_interleave",
+              "interleave"
+            ],
+            [
+              "publish",
+              "after_first_step",
+              "fenced_interleave",
+              "after_last_step",
+              "interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "publish",
+              "after_last_step",
+              "after_first_step"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "publish",
+              "fenced_interleave",
+              "interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "after_first_step",
+              "after_last_step",
+              "publish"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "publish",
+              "interleave",
+              "fenced_interleave"
+            ],
+            [
+              "publish",
+              "after_last_step",
+              "interleave",
+              "after_first_step",
+              "fenced_interleave"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "projection": "mlp_down",
+      "shape": [
+        128,
+        5120,
+        17408
+      ],
+      "config": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 0,
+        "left_cache_modifier": 2,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "lds_bytes": 18432,
+      "decode_word_boundaries": {
+        "publish": [],
+        "after_last_step": [
+          0,
+          0,
+          4
+        ],
+        "after_first_step": [
+          0,
+          4,
+          4
+        ],
+        "interleave": [
+          0,
+          2,
+          4
+        ],
+        "fenced_interleave": [
+          0,
+          2,
+          4
+        ]
+      },
+      "median_ms": {
+        "publish": 0.809482753276825,
+        "after_last_step": 0.8303230628371239,
+        "after_first_step": 0.8292409405112267,
+        "interleave": 0.8289528787136078,
+        "fenced_interleave": 0.9363906234502792
+      },
+      "rounds": [
+        {
+          "seed": 7411,
+          "samples_ms": {
+            "publish": [
+              0.8067649900913239,
+              0.8115041255950928,
+              0.8280512392520905,
+              0.820952370762825,
+              0.8203112483024597,
+              0.8075013756752014,
+              0.826478123664856
+            ],
+            "after_last_step": [
+              0.845599889755249,
+              0.8323996216058731,
+              0.8320087343454361,
+              0.8293336182832718,
+              0.8412014991044998,
+              0.8365724831819534,
+              0.8316782563924789
+            ],
+            "after_first_step": [
+              0.862081989645958,
+              0.8450591266155243,
+              0.8405853807926178,
+              0.8218691200017929,
+              0.822856143116951,
+              0.8321290016174316,
+              0.8203515112400055
+            ],
+            "interleave": [
+              0.8730480074882507,
+              0.8270842581987381,
+              0.8366427570581436,
+              0.8269439935684204,
+              0.8544622510671616,
+              0.8163334876298904,
+              0.8433056175708771
+            ],
+            "fenced_interleave": [
+              0.9478828758001328,
+              0.9466303586959839,
+              0.9561588764190674,
+              0.955662876367569,
+              0.9450975060462952,
+              0.9597008526325226,
+              0.9383993744850159
+            ]
+          },
+          "batch_order": [
+            [
+              "after_last_step",
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "interleave",
+              "after_last_step",
+              "publish",
+              "after_first_step",
+              "fenced_interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "after_first_step",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "interleave",
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "after_last_step",
+              "interleave",
+              "publish",
+              "fenced_interleave",
+              "after_first_step"
+            ]
+          ]
+        },
+        {
+          "seed": 7412,
+          "samples_ms": {
+            "publish": [
+              0.8028925061225891,
+              0.7926276177167892,
+              0.7986542582511902,
+              0.8224201202392578,
+              0.8086386322975159,
+              0.7983134984970093,
+              0.797627255320549
+            ],
+            "after_last_step": [
+              0.8231666386127472,
+              0.8343632519245148,
+              0.834799125790596,
+              0.8452843725681305,
+              0.8202258795499802,
+              0.8275051265954971,
+              0.8282465040683746
+            ],
+            "after_first_step": [
+              0.821443498134613,
+              0.8396234959363937,
+              0.8448735028505325,
+              0.8522228747606277,
+              0.8075013756752014,
+              0.8263528794050217,
+              0.8219893723726273
+            ],
+            "interleave": [
+              0.815031111240387,
+              0.851927250623703,
+              0.8522278666496277,
+              0.8303707391023636,
+              0.8132475018501282,
+              0.821263000369072,
+              0.8207170069217682
+            ],
+            "fenced_interleave": [
+              0.9248983711004257,
+              0.9458288848400116,
+              0.9257899820804596,
+              0.9527471363544464,
+              0.9247231185436249,
+              0.9240066260099411,
+              0.9220528602600098
+            ]
+          },
+          "batch_order": [
+            [
+              "publish",
+              "after_first_step",
+              "after_last_step",
+              "fenced_interleave",
+              "interleave"
+            ],
+            [
+              "publish",
+              "after_first_step",
+              "fenced_interleave",
+              "after_last_step",
+              "interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "publish",
+              "after_last_step",
+              "after_first_step"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "publish",
+              "fenced_interleave",
+              "interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "after_first_step",
+              "after_last_step",
+              "publish"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "publish",
+              "interleave",
+              "fenced_interleave"
+            ],
+            [
+              "publish",
+              "after_last_step",
+              "interleave",
+              "after_first_step",
+              "fenced_interleave"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "projection": "mlp_down",
+      "shape": [
+        512,
+        5120,
+        17408
+      ],
+      "config": {
+        "group_tile_m": 256,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "lds_bytes": 28672,
+      "decode_word_boundaries": {
+        "publish": [],
+        "after_last_step": [
+          0,
+          0,
+          2
+        ],
+        "after_first_step": [
+          0,
+          2,
+          2
+        ],
+        "interleave": [
+          0,
+          1,
+          2
+        ],
+        "fenced_interleave": [
+          0,
+          1,
+          2
+        ]
+      },
+      "median_ms": {
+        "publish": 2.9834789633750916,
+        "after_last_step": 3.0078387558460236,
+        "after_first_step": 2.983559101819992,
+        "interleave": 2.9729810655117035,
+        "fenced_interleave": 3.098506361246109
+      },
+      "rounds": [
+        {
+          "seed": 7411,
+          "samples_ms": {
+            "publish": [
+              2.923608183860779,
+              2.9521983861923218,
+              2.919299840927124,
+              3.132181465625763,
+              2.9939390420913696,
+              2.9746519923210144,
+              2.998122274875641
+            ],
+            "after_last_step": [
+              3.041170358657837,
+              3.019608974456787,
+              2.922906994819641,
+              3.0606279969215393,
+              3.002681076526642,
+              3.0103461146354675,
+              3.0053659677505493
+            ],
+            "after_first_step": [
+              2.97121524810791,
+              2.9330362677574158,
+              2.9034842252731323,
+              3.07324755191803,
+              3.022950232028961,
+              3.010125458240509,
+              2.9569374918937683
+            ],
+            "interleave": [
+              2.914029598236084,
+              2.9467278122901917,
+              2.9258025884628296,
+              2.913418471813202,
+              3.002350628376007,
+              2.9658145904541016,
+              3.00533127784729
+            ],
+            "fenced_interleave": [
+              3.06724089384079,
+              3.0421475172042847,
+              3.050558567047119,
+              3.046675980091095,
+              3.114166557788849,
+              3.0911821126937866,
+              3.110188841819763
+            ]
+          },
+          "batch_order": [
+            [
+              "after_last_step",
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "interleave",
+              "after_last_step",
+              "publish",
+              "after_first_step",
+              "fenced_interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "after_first_step",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "interleave",
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "after_last_step",
+              "interleave",
+              "publish",
+              "fenced_interleave",
+              "after_first_step"
+            ]
+          ]
+        },
+        {
+          "seed": 7412,
+          "samples_ms": {
+            "publish": [
+              2.968515157699585,
+              2.9516422152519226,
+              2.9923059344291687,
+              3.005581796169281,
+              3.003287196159363,
+              2.9966744780540466,
+              2.9757490158081055
+            ],
+            "after_last_step": [
+              2.9893301129341125,
+              2.9254063963890076,
+              3.0241578221321106,
+              3.008912980556488,
+              3.0359904766082764,
+              3.0053313970565796,
+              2.9974710941314697
+            ],
+            "after_first_step": [
+              2.987907648086548,
+              2.9357415437698364,
+              3.0140880942344666,
+              3.0060275197029114,
+              2.9852123856544495,
+              3.0021451115608215,
+              2.995902955532074
+            ],
+            "interleave": [
+              2.9357417821884155,
+              3.097629487514496,
+              3.1161604523658752,
+              2.976836144924164,
+              3.0015186071395874,
+              2.9992343187332153,
+              2.9946807622909546
+            ],
+            "fenced_interleave": [
+              3.080792188644409,
+              3.0508390069007874,
+              3.1634268760681152,
+              3.1312645077705383,
+              3.1145423650741577,
+              3.1297718286514282,
+              3.14301735162735
+            ]
+          },
+          "batch_order": [
+            [
+              "publish",
+              "after_first_step",
+              "after_last_step",
+              "fenced_interleave",
+              "interleave"
+            ],
+            [
+              "publish",
+              "after_first_step",
+              "fenced_interleave",
+              "after_last_step",
+              "interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "publish",
+              "after_last_step",
+              "after_first_step"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "publish",
+              "fenced_interleave",
+              "interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "after_first_step",
+              "after_last_step",
+              "publish"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "publish",
+              "interleave",
+              "fenced_interleave"
+            ],
+            [
+              "publish",
+              "after_last_step",
+              "interleave",
+              "after_first_step",
+              "fenced_interleave"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "projection": "mlp_down",
+      "shape": [
+        512,
+        5120,
+        17408
+      ],
+      "config": {
+        "group_tile_m": 256,
+        "group_tile_n": 128,
+        "stage_k": 64,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "lds_bytes": 53248,
+      "decode_word_boundaries": {
+        "publish": [],
+        "after_last_step": [
+          0,
+          0,
+          0,
+          0,
+          4
+        ],
+        "after_first_step": [
+          0,
+          4,
+          4,
+          4,
+          4
+        ],
+        "interleave": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "fenced_interleave": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "median_ms": {
+        "publish": 3.1638576090335846,
+        "after_last_step": 3.22385111451149,
+        "after_first_step": 3.219247430562973,
+        "interleave": 3.222856879234314,
+        "fenced_interleave": 3.862706571817398
+      },
+      "rounds": [
+        {
+          "seed": 7411,
+          "samples_ms": {
+            "publish": [
+              3.1444300413131714,
+              3.143167793750763,
+              3.1960399746894836,
+              3.1855947375297546,
+              3.1878589391708374,
+              3.1666932106018066,
+              3.1691476702690125
+            ],
+            "after_last_step": [
+              3.1841970682144165,
+              3.2261181473731995,
+              3.2396945357322693,
+              3.246467411518097,
+              3.2294445633888245,
+              3.22600781917572,
+              3.222486197948456
+            ],
+            "after_first_step": [
+              3.2073468565940857,
+              3.2254267930984497,
+              3.2194753885269165,
+              3.1874184608459473,
+              3.2426000237464905,
+              3.2326456904411316,
+              3.2102825045585632
+            ],
+            "interleave": [
+              3.2179973125457764,
+              3.2145456075668335,
+              3.2120859622955322,
+              3.2171207666397095,
+              3.220251739025116,
+              3.208378851413727,
+              3.2177668809890747
+            ],
+            "fenced_interleave": [
+              3.8800777196884155,
+              3.848381459712982,
+              3.862924635410309,
+              3.851332128047943,
+              3.8640816807746887,
+              3.881605625152588,
+              3.9183016419410706
+            ]
+          },
+          "batch_order": [
+            [
+              "after_last_step",
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "interleave",
+              "after_last_step",
+              "publish",
+              "after_first_step",
+              "fenced_interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "after_first_step",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "interleave",
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "after_last_step",
+              "interleave",
+              "publish",
+              "fenced_interleave",
+              "after_first_step"
+            ]
+          ]
+        },
+        {
+          "seed": 7412,
+          "samples_ms": {
+            "publish": [
+              3.1343106031417847,
+              3.181692361831665,
+              3.182578980922699,
+              3.1585675477981567,
+              3.1531519889831543,
+              3.1593491435050964,
+              3.1312796473503113
+            ],
+            "after_last_step": [
+              3.2616970539093018,
+              3.2215840816497803,
+              3.238206624984741,
+              3.2216044664382935,
+              3.2145106196403503,
+              3.194226622581482,
+              3.209290623664856
+            ],
+            "after_first_step": [
+              3.2411122918128967,
+              3.2190194725990295,
+              3.247544586658478,
+              3.25791472196579,
+              3.170510470867157,
+              3.2135688066482544,
+              3.203559458255768
+            ],
+            "interleave": [
+              3.210878551006317,
+              3.235486149787903,
+              3.243005692958832,
+              3.1937054991722107,
+              3.2297650575637817,
+              3.2285929918289185,
+              3.207918107509613
+            ],
+            "fenced_interleave": [
+              3.887472093105316,
+              3.8613314628601074,
+              3.89970064163208,
+              3.8759095072746277,
+              3.83664870262146,
+              3.8612212538719177,
+              3.8258527517318726
+            ]
+          },
+          "batch_order": [
+            [
+              "publish",
+              "after_first_step",
+              "after_last_step",
+              "fenced_interleave",
+              "interleave"
+            ],
+            [
+              "publish",
+              "after_first_step",
+              "fenced_interleave",
+              "after_last_step",
+              "interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "publish",
+              "after_last_step",
+              "after_first_step"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "publish",
+              "fenced_interleave",
+              "interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "after_first_step",
+              "after_last_step",
+              "publish"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "publish",
+              "interleave",
+              "fenced_interleave"
+            ],
+            [
+              "publish",
+              "after_last_step",
+              "interleave",
+              "after_first_step",
+              "fenced_interleave"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "projection": "mlp_gate_up",
+      "shape": [
+        16,
+        34816,
+        5120
+      ],
+      "config": {
+        "group_tile_m": 16,
+        "group_tile_n": 128,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 2,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 2,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": true,
+        "right_in_registers": false
+      },
+      "lds_bytes": 16384,
+      "decode_word_boundaries": {
+        "publish": [],
+        "after_last_step": [
+          0,
+          0,
+          0,
+          0,
+          8
+        ],
+        "after_first_step": [
+          0,
+          8,
+          8,
+          8,
+          8
+        ],
+        "interleave": [
+          0,
+          2,
+          4,
+          6,
+          8
+        ],
+        "fenced_interleave": [
+          0,
+          2,
+          4,
+          6,
+          8
+        ]
+      },
+      "median_ms": {
+        "publish": 0.89993005245924,
+        "after_last_step": 0.9021194353699684,
+        "after_first_step": 0.8994592502713203,
+        "interleave": 0.8997372463345528,
+        "fenced_interleave": 0.9218652471899986
+      },
+      "rounds": [
+        {
+          "seed": 7411,
+          "samples_ms": {
+            "publish": [
+              0.899484246969223,
+              0.8967638611793518,
+              0.8961277455091476,
+              0.8891791254281998,
+              0.8960124850273132,
+              0.9026556313037872,
+              0.9557331204414368
+            ],
+            "after_last_step": [
+              0.924633115530014,
+              0.8890690058469772,
+              0.8951860070228577,
+              0.9008720070123672,
+              0.900641605257988,
+              0.9056612551212311,
+              0.9303138554096222
+            ],
+            "after_first_step": [
+              0.8983371257781982,
+              0.9042837619781494,
+              0.8939686268568039,
+              0.8889740109443665,
+              0.8946298807859421,
+              0.8871602565050125,
+              0.9461195021867752
+            ],
+            "interleave": [
+              0.9119433760643005,
+              0.9000503718852997,
+              0.8903417438268661,
+              0.8944947421550751,
+              0.8939286321401596,
+              0.8935076296329498,
+              0.9549566209316254
+            ],
+            "fenced_interleave": [
+              0.9164219945669174,
+              0.9192476272583008,
+              0.9182856231927872,
+              0.9185412526130676,
+              0.9227792471647263,
+              0.9137016087770462,
+              0.9677213728427887
+            ]
+          },
+          "batch_order": [
+            [
+              "after_last_step",
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "interleave",
+              "after_last_step",
+              "publish",
+              "after_first_step",
+              "fenced_interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "after_first_step",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "interleave",
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "after_last_step",
+              "interleave",
+              "publish",
+              "fenced_interleave",
+              "after_first_step"
+            ]
+          ]
+        },
+        {
+          "seed": 7412,
+          "samples_ms": {
+            "publish": [
+              1.2462948560714722,
+              0.9030962437391281,
+              0.9019741117954254,
+              0.9009572565555573,
+              0.903296634554863,
+              0.9025953859090805,
+              0.9796393811702728
+            ],
+            "after_last_step": [
+              1.0499101281166077,
+              0.9033668637275696,
+              0.896192878484726,
+              0.9058213829994202,
+              0.8970445096492767,
+              0.9030361175537109,
+              0.9582177549600601
+            ],
+            "after_first_step": [
+              1.2445864975452423,
+              0.9042886197566986,
+              0.8986227512359619,
+              0.8951961249113083,
+              0.9043387323617935,
+              0.9004161059856415,
+              0.9809067398309708
+            ],
+            "interleave": [
+              0.9039828777313232,
+              0.8943894952535629,
+              0.8936781138181686,
+              0.9061722457408905,
+              0.9049797505140305,
+              0.9578519910573959,
+              0.9625561237335205
+            ],
+            "fenced_interleave": [
+              0.9237963706254959,
+              0.927277997136116,
+              0.9150846153497696,
+              0.9251892417669296,
+              0.9151244908571243,
+              1.0167911052703857,
+              0.9964667409658432
+            ]
+          },
+          "batch_order": [
+            [
+              "publish",
+              "after_first_step",
+              "after_last_step",
+              "fenced_interleave",
+              "interleave"
+            ],
+            [
+              "publish",
+              "after_first_step",
+              "fenced_interleave",
+              "after_last_step",
+              "interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "publish",
+              "after_last_step",
+              "after_first_step"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "publish",
+              "fenced_interleave",
+              "interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "after_first_step",
+              "after_last_step",
+              "publish"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "publish",
+              "interleave",
+              "fenced_interleave"
+            ],
+            [
+              "publish",
+              "after_last_step",
+              "interleave",
+              "after_first_step",
+              "fenced_interleave"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "projection": "mlp_gate_up",
+      "shape": [
+        128,
+        34816,
+        5120
+      ],
+      "config": {
+        "group_tile_m": 128,
+        "group_tile_n": 128,
+        "stage_k": 64,
+        "waves_per_group_m": 1,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "lds_bytes": 34816,
+      "decode_word_boundaries": {
+        "publish": [],
+        "after_last_step": [
+          0,
+          0,
+          0,
+          0,
+          8
+        ],
+        "after_first_step": [
+          0,
+          8,
+          8,
+          8,
+          8
+        ],
+        "interleave": [
+          0,
+          2,
+          4,
+          6,
+          8
+        ],
+        "fenced_interleave": [
+          0,
+          2,
+          4,
+          6,
+          8
+        ]
+      },
+      "median_ms": {
+        "publish": 1.74998639523983,
+        "after_last_step": 2.137991577386856,
+        "after_first_step": 1.8725760132074356,
+        "interleave": 2.1662237346172333,
+        "fenced_interleave": 1.9072654396295547
+      },
+      "rounds": [
+        {
+          "seed": 7411,
+          "samples_ms": {
+            "publish": [
+              1.7388021349906921,
+              1.7690357267856598,
+              1.7411117851734161,
+              1.7505600154399872,
+              1.735305368900299,
+              1.7880572378635406,
+              1.7357009947299957
+            ],
+            "after_last_step": [
+              2.1184715032577515,
+              2.1326637864112854,
+              2.1145036220550537,
+              2.127759277820587,
+              2.1305344700813293,
+              2.1483893990516663,
+              2.1024855375289917
+            ],
+            "after_first_step": [
+              1.821422129869461,
+              1.8476177752017975,
+              1.8434943556785583,
+              1.8591599762439728,
+              1.8566351234912872,
+              1.8497768938541412,
+              1.8486897647380829
+            ],
+            "interleave": [
+              2.1283205151557922,
+              2.176733911037445,
+              2.1548866629600525,
+              2.150763988494873,
+              2.152061343193054,
+              2.1698206067085266,
+              2.1437602043151855
+            ],
+            "fenced_interleave": [
+              1.8811974823474884,
+              1.9079292714595795,
+              1.9123226404190063,
+              1.8751258552074432,
+              1.8826956152915955,
+              1.9161502718925476,
+              1.919526606798172
+            ]
+          },
+          "batch_order": [
+            [
+              "after_last_step",
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "interleave",
+              "after_last_step",
+              "publish",
+              "after_first_step",
+              "fenced_interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "after_first_step",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "interleave",
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "after_last_step",
+              "interleave",
+              "publish",
+              "fenced_interleave",
+              "after_first_step"
+            ]
+          ]
+        },
+        {
+          "seed": 7412,
+          "samples_ms": {
+            "publish": [
+              1.80729478597641,
+              1.763775497674942,
+              1.9011813700199127,
+              1.7348696291446686,
+              1.752238154411316,
+              1.7566617727279663,
+              1.758861005306244
+            ],
+            "after_last_step": [
+              2.15168559551239,
+              2.2146373987197876,
+              2.2270665168762207,
+              2.122639238834381,
+              2.148223876953125,
+              2.118777096271515,
+              2.1449126601219177
+            ],
+            "after_first_step": [
+              1.881883978843689,
+              1.8964622616767883,
+              1.951518476009369,
+              1.9463086426258087,
+              1.8634231090545654,
+              1.8990922272205353,
+              1.8461649715900421
+            ],
+            "interleave": [
+              2.199357807636261,
+              2.246458649635315,
+              2.2893316745758057,
+              2.1803861260414124,
+              2.1485944986343384,
+              2.1596810817718506,
+              2.1456690430641174
+            ],
+            "fenced_interleave": [
+              1.9525806307792664,
+              1.9129391014575958,
+              2.0389627516269684,
+              1.8923589885234833,
+              1.8841684758663177,
+              1.9037413895130157,
+              1.90660160779953
+            ]
+          },
+          "batch_order": [
+            [
+              "publish",
+              "after_first_step",
+              "after_last_step",
+              "fenced_interleave",
+              "interleave"
+            ],
+            [
+              "publish",
+              "after_first_step",
+              "fenced_interleave",
+              "after_last_step",
+              "interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "publish",
+              "after_last_step",
+              "after_first_step"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "publish",
+              "fenced_interleave",
+              "interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "after_first_step",
+              "after_last_step",
+              "publish"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "publish",
+              "interleave",
+              "fenced_interleave"
+            ],
+            [
+              "publish",
+              "after_last_step",
+              "interleave",
+              "after_first_step",
+              "fenced_interleave"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "projection": "mlp_gate_up",
+      "shape": [
+        512,
+        34816,
+        5120
+      ],
+      "config": {
+        "group_tile_m": 256,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "lds_bytes": 28672,
+      "decode_word_boundaries": {
+        "publish": [],
+        "after_last_step": [
+          0,
+          0,
+          2
+        ],
+        "after_first_step": [
+          0,
+          2,
+          2
+        ],
+        "interleave": [
+          0,
+          1,
+          2
+        ],
+        "fenced_interleave": [
+          0,
+          1,
+          2
+        ]
+      },
+      "median_ms": {
+        "publish": 6.299425721168518,
+        "after_last_step": 6.294258296489716,
+        "after_first_step": 6.319945693016052,
+        "interleave": 6.349725723266602,
+        "fenced_interleave": 6.041677474975586
+      },
+      "rounds": [
+        {
+          "seed": 7411,
+          "samples_ms": {
+            "publish": [
+              6.629033446311951,
+              6.454230070114136,
+              6.476904034614563,
+              6.345860481262207,
+              6.256943702697754,
+              6.307220816612244,
+              6.317090034484863
+            ],
+            "after_last_step": [
+              6.396904110908508,
+              6.468512654304504,
+              6.418837070465088,
+              6.338741660118103,
+              6.282413125038147,
+              6.246383309364319,
+              6.275063633918762
+            ],
+            "after_first_step": [
+              7.1121073961257935,
+              6.534996390342712,
+              6.645705461502075,
+              6.405866742134094,
+              6.272984623908997,
+              6.258471727371216,
+              6.3107428550720215
+            ],
+            "interleave": [
+              6.529175281524658,
+              6.534700632095337,
+              6.454220175743103,
+              6.5394850969314575,
+              6.2632609605789185,
+              6.278825998306274,
+              6.258501887321472
+            ],
+            "fenced_interleave": [
+              7.124340891838074,
+              6.134226441383362,
+              6.271141290664673,
+              6.195910930633545,
+              5.9233434200286865,
+              5.953366756439209,
+              6.057112216949463
+            ]
+          },
+          "batch_order": [
+            [
+              "after_last_step",
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "interleave",
+              "after_last_step",
+              "publish",
+              "after_first_step",
+              "fenced_interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "after_first_step",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "interleave",
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "after_last_step",
+              "interleave",
+              "publish",
+              "fenced_interleave",
+              "after_first_step"
+            ]
+          ]
+        },
+        {
+          "seed": 7412,
+          "samples_ms": {
+            "publish": [
+              6.446941018104553,
+              6.158949255943298,
+              6.27577018737793,
+              6.252990961074829,
+              6.185625672340393,
+              6.239489793777466,
+              6.294401168823242
+            ],
+            "after_last_step": [
+              6.633576989173889,
+              6.366360187530518,
+              6.226640224456787,
+              6.224666237831116,
+              6.249774932861328,
+              6.25447404384613,
+              6.221124529838562
+            ],
+            "after_first_step": [
+              6.711292147636414,
+              6.13904082775116,
+              6.219932198524475,
+              6.246092796325684,
+              6.230487704277039,
+              6.23402464389801,
+              6.250115394592285
+            ],
+            "interleave": [
+              6.200935482978821,
+              6.333737134933472,
+              6.284752607345581,
+              6.251943945884705,
+              6.2452312707901,
+              6.223574280738831,
+              6.240592360496521
+            ],
+            "fenced_interleave": [
+              6.1716837882995605,
+              6.042458891868591,
+              6.014314413070679,
+              5.94912850856781,
+              5.90336012840271,
+              5.948487162590027,
+              5.927141070365906
+            ]
+          },
+          "batch_order": [
+            [
+              "publish",
+              "after_first_step",
+              "after_last_step",
+              "fenced_interleave",
+              "interleave"
+            ],
+            [
+              "publish",
+              "after_first_step",
+              "fenced_interleave",
+              "after_last_step",
+              "interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "publish",
+              "after_last_step",
+              "after_first_step"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "publish",
+              "fenced_interleave",
+              "interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "after_first_step",
+              "after_last_step",
+              "publish"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "publish",
+              "interleave",
+              "fenced_interleave"
+            ],
+            [
+              "publish",
+              "after_last_step",
+              "interleave",
+              "after_first_step",
+              "fenced_interleave"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "projection": "mlp_gate_up",
+      "shape": [
+        512,
+        34816,
+        5120
+      ],
+      "config": {
+        "group_tile_m": 256,
+        "group_tile_n": 128,
+        "stage_k": 64,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "lds_bytes": 53248,
+      "decode_word_boundaries": {
+        "publish": [],
+        "after_last_step": [
+          0,
+          0,
+          0,
+          0,
+          4
+        ],
+        "after_first_step": [
+          0,
+          4,
+          4,
+          4,
+          4
+        ],
+        "interleave": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "fenced_interleave": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "median_ms": {
+        "publish": 6.574585378170013,
+        "after_last_step": 6.661673903465271,
+        "after_first_step": 6.676161766052246,
+        "interleave": 6.661300718784332,
+        "fenced_interleave": 7.687098979949951
+      },
+      "rounds": [
+        {
+          "seed": 7411,
+          "samples_ms": {
+            "publish": [
+              6.5506967306137085,
+              6.56516969203949,
+              6.586380839347839,
+              6.668755054473877,
+              6.561011552810669,
+              6.478396773338318,
+              6.543422698974609
+            ],
+            "after_last_step": [
+              6.624314069747925,
+              6.644222736358643,
+              6.670348286628723,
+              6.677852749824524,
+              6.676520347595215,
+              6.620256304740906,
+              6.630666494369507
+            ],
+            "after_first_step": [
+              6.672652363777161,
+              6.677361607551575,
+              6.64327609539032,
+              7.173225522041321,
+              6.686654806137085,
+              6.62273097038269,
+              6.654141902923584
+            ],
+            "interleave": [
+              6.655288815498352,
+              6.712018847465515,
+              6.695727229118347,
+              6.668704986572266,
+              6.695792317390442,
+              6.619409680366516,
+              6.629258751869202
+            ],
+            "fenced_interleave": [
+              7.722672820091248,
+              7.712979078292847,
+              7.723253965377808,
+              7.807832360267639,
+              7.753051400184631,
+              7.6426732540130615,
+              7.67646324634552
+            ]
+          },
+          "batch_order": [
+            [
+              "after_last_step",
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "interleave",
+              "after_last_step",
+              "publish",
+              "after_first_step",
+              "fenced_interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "after_first_step",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "interleave",
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "interleave",
+              "after_first_step",
+              "fenced_interleave",
+              "publish",
+              "after_last_step"
+            ],
+            [
+              "after_last_step",
+              "interleave",
+              "publish",
+              "fenced_interleave",
+              "after_first_step"
+            ]
+          ]
+        },
+        {
+          "seed": 7412,
+          "samples_ms": {
+            "publish": [
+              6.5084251165390015,
+              6.515969395637512,
+              6.588159203529358,
+              6.611549377441406,
+              6.594832062721252,
+              6.593133926391602,
+              6.553371906280518
+            ],
+            "after_last_step": [
+              6.6478893756866455,
+              6.614199638366699,
+              6.789643883705139,
+              6.679125070571899,
+              6.702059268951416,
+              6.665167808532715,
+              6.720404863357544
+            ],
+            "after_first_step": [
+              6.677356600761414,
+              6.636958479881287,
+              6.7630473375320435,
+              6.6803823709487915,
+              6.6406556367874146,
+              6.733971118927002,
+              6.6796711683273315
+            ],
+            "interleave": [
+              6.598228812217712,
+              6.643586277961731,
+              6.653896450996399,
+              6.643486142158508,
+              6.711973547935486,
+              6.700476288795471,
+              6.683177828788757
+            ],
+            "fenced_interleave": [
+              7.738693833351135,
+              7.671964764595032,
+              7.690981507301331,
+              7.632959365844727,
+              7.646102428436279,
+              7.651525139808655,
+              7.637267827987671
+            ]
+          },
+          "batch_order": [
+            [
+              "publish",
+              "after_first_step",
+              "after_last_step",
+              "fenced_interleave",
+              "interleave"
+            ],
+            [
+              "publish",
+              "after_first_step",
+              "fenced_interleave",
+              "after_last_step",
+              "interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "publish",
+              "after_last_step",
+              "after_first_step"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "publish",
+              "fenced_interleave",
+              "interleave"
+            ],
+            [
+              "interleave",
+              "fenced_interleave",
+              "after_first_step",
+              "after_last_step",
+              "publish"
+            ],
+            [
+              "after_first_step",
+              "after_last_step",
+              "publish",
+              "interleave",
+              "fenced_interleave"
+            ],
+            [
+              "publish",
+              "after_last_step",
+              "interleave",
+              "after_first_step",
+              "fenced_interleave"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "confirmation": [
+    {
+      "projection": "mlp_down",
+      "shape": [
+        512,
+        5120,
+        17408
+      ],
+      "config": {
+        "group_tile_m": 256,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "lds_bytes": 28672,
+      "decode_word_boundaries": {
+        "publish": [],
+        "fenced_interleave": [
+          0,
+          1,
+          2
+        ]
+      },
+      "median_ms": {
+        "publish": 3.0240722000598907,
+        "fenced_interleave": 3.1140937507152557
+      },
+      "rounds": [
+        {
+          "seed": 7421,
+          "samples_ms": {
+            "publish": [
+              3.1461931467056274,
+              3.1355422139167786,
+              3.100004255771637,
+              3.11499285697937,
+              3.077335238456726,
+              3.1193313002586365,
+              3.081648349761963
+            ],
+            "fenced_interleave": [
+              3.193253993988037,
+              3.213317573070526,
+              3.1766618490219116,
+              3.2256970405578613,
+              3.2111589908599854,
+              3.195608615875244,
+              3.174662947654724
+            ]
+          },
+          "batch_order": [
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ]
+          ]
+        },
+        {
+          "seed": 7422,
+          "samples_ms": {
+            "publish": [
+              3.094813644886017,
+              3.07879775762558,
+              3.031641721725464,
+              3.03640079498291,
+              3.011873483657837,
+              3.004759907722473,
+              3.126795470714569
+            ],
+            "fenced_interleave": [
+              3.159518837928772,
+              3.1579811573028564,
+              3.144164264202118,
+              3.118284225463867,
+              3.1335988640785217,
+              3.1007854342460632,
+              3.124100625514984
+            ]
+          },
+          "batch_order": [
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ]
+          ]
+        },
+        {
+          "seed": 7423,
+          "samples_ms": {
+            "publish": [
+              2.995221257209778,
+              2.952949643135071,
+              2.961280882358551,
+              2.9333620071411133,
+              2.919229507446289,
+              3.0470316410064697,
+              2.993673324584961
+            ],
+            "fenced_interleave": [
+              3.118008613586426,
+              3.0945886373519897,
+              3.0697654485702515,
+              3.0651567578315735,
+              3.0431992411613464,
+              3.1940558552742004,
+              3.14691960811615
+            ]
+          },
+          "batch_order": [
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ]
+          ]
+        },
+        {
+          "seed": 7424,
+          "samples_ms": {
+            "publish": [
+              3.0117436051368713,
+              3.0517309308052063,
+              2.940996527671814,
+              2.968499720096588,
+              2.985362410545349,
+              3.058604121208191,
+              3.172078251838684
+            ],
+            "fenced_interleave": [
+              3.0410402417182922,
+              3.1228983402252197,
+              3.0898492336273193,
+              3.06848806142807,
+              3.08432400226593,
+              3.065537750720978,
+              3.1978230476379395
+            ]
+          },
+          "batch_order": [
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "projection": "mlp_gate_up",
+      "shape": [
+        512,
+        34816,
+        5120
+      ],
+      "config": {
+        "group_tile_m": 256,
+        "group_tile_n": 128,
+        "stage_k": 32,
+        "waves_per_group_m": 2,
+        "waves_per_group_n": 4,
+        "traversal_group_m": 1,
+        "split_k": 1,
+        "wave_groups_m": 1,
+        "wave_groups_n": 1,
+        "k_unroll": 1,
+        "right_cache_modifier": 2,
+        "left_cache_modifier": 0,
+        "left_in_registers": false,
+        "right_in_registers": false
+      },
+      "lds_bytes": 28672,
+      "decode_word_boundaries": {
+        "publish": [],
+        "fenced_interleave": [
+          0,
+          1,
+          2
+        ]
+      },
+      "median_ms": {
+        "publish": 6.278239667415619,
+        "fenced_interleave": 6.038681268692017
+      },
+      "rounds": [
+        {
+          "seed": 7421,
+          "samples_ms": {
+            "publish": [
+              6.510373473167419,
+              6.5655601024627686,
+              6.348109841346741,
+              6.602972507476807,
+              6.538868308067322,
+              6.512877941131592,
+              6.339773416519165
+            ],
+            "fenced_interleave": [
+              6.222241520881653,
+              6.182459115982056,
+              6.0467318296432495,
+              5.994140386581421,
+              6.288298964500427,
+              6.15345311164856,
+              6.050434112548828
+            ]
+          },
+          "batch_order": [
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ]
+          ]
+        },
+        {
+          "seed": 7422,
+          "samples_ms": {
+            "publish": [
+              6.221655249595642,
+              6.235942840576172,
+              6.3959420919418335,
+              6.2644126415252686,
+              6.316293478012085,
+              6.275534391403198,
+              6.286069631576538
+            ],
+            "fenced_interleave": [
+              6.0148704051971436,
+              5.810435056686401,
+              6.0970141887664795,
+              6.054556965827942,
+              6.164229035377502,
+              5.987246870994568,
+              6.028110861778259
+            ]
+          },
+          "batch_order": [
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ]
+          ]
+        },
+        {
+          "seed": 7423,
+          "samples_ms": {
+            "publish": [
+              6.361811280250549,
+              6.184753894805908,
+              6.320751667022705,
+              6.3468722105026245,
+              6.250951766967773,
+              6.274116516113281,
+              6.25012993812561
+            ],
+            "fenced_interleave": [
+              5.825444340705872,
+              5.863312363624573,
+              6.059341192245483,
+              5.965584993362427,
+              5.993378520011902,
+              5.946387887001038,
+              5.995723366737366
+            ]
+          },
+          "batch_order": [
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ]
+          ]
+        },
+        {
+          "seed": 7424,
+          "samples_ms": {
+            "publish": [
+              6.248582363128662,
+              6.19757866859436,
+              6.435919523239136,
+              6.335860967636108,
+              6.2809449434280396,
+              6.2768718004226685,
+              6.308979034423828
+            ],
+            "fenced_interleave": [
+              5.9259737730026245,
+              5.870340943336487,
+              6.231218695640564,
+              6.089665055274963,
+              6.049251675605774,
+              6.083422899246216,
+              6.009334564208984
+            ]
+          },
+          "batch_order": [
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ],
+            [
+              "fenced_interleave",
+              "publish"
+            ],
+            [
+              "publish",
+              "fenced_interleave"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "isa": [
+    {
+      "shape": [
+        512,
+        5120,
+        17408
+      ],
+      "stage_k": 32,
+      "schedule": "fenced_interleave",
+      "loop_label": ".LBB0_1",
+      "static_instruction_runs": [
+        [
+          "wmma_bf16",
+          16
+        ],
+        [
+          "ldexp_f32",
+          8
+        ],
+        [
+          "wmma_bf16",
+          16
+        ],
+        [
+          "ldexp_f32",
+          8
+        ]
+      ],
+      "workgroup_barriers": 2,
+      "resources": {
+        "vgpr_count": 215,
+        "private_segment_fixed_size": 0,
+        "group_segment_fixed_size": 28672
+      }
+    },
+    {
+      "shape": [
+        512,
+        5120,
+        17408
+      ],
+      "stage_k": 32,
+      "schedule": "interleave",
+      "loop_label": ".LBB0_1",
+      "static_instruction_runs": [
+        [
+          "wmma_bf16",
+          32
+        ],
+        [
+          "ldexp_f32",
+          16
+        ]
+      ],
+      "workgroup_barriers": 2,
+      "resources": {
+        "vgpr_count": 191,
+        "private_segment_fixed_size": 0,
+        "group_segment_fixed_size": 28672
+      }
+    },
+    {
+      "shape": [
+        512,
+        5120,
+        17408
+      ],
+      "stage_k": 32,
+      "schedule": "publish",
+      "loop_label": ".LBB0_1",
+      "static_instruction_runs": [
+        [
+          "wmma_bf16",
+          32
+        ],
+        [
+          "ldexp_f32",
+          16
+        ]
+      ],
+      "workgroup_barriers": 2,
+      "resources": {
+        "vgpr_count": 191,
+        "private_segment_fixed_size": 0,
+        "group_segment_fixed_size": 28672
+      }
+    },
+    {
+      "shape": [
+        128,
+        34816,
+        5120
+      ],
+      "stage_k": 64,
+      "schedule": "fenced_interleave",
+      "loop_label": ".LBB0_1",
+      "static_instruction_runs": [
+        [
+          "wmma_bf16",
+          16
+        ],
+        [
+          "ldexp_f32",
+          16
+        ],
+        [
+          "wmma_bf16",
+          16
+        ],
+        [
+          "ldexp_f32",
+          16
+        ],
+        [
+          "wmma_bf16",
+          16
+        ],
+        [
+          "ldexp_f32",
+          16
+        ],
+        [
+          "wmma_bf16",
+          16
+        ],
+        [
+          "ldexp_f32",
+          16
+        ]
+      ],
+      "workgroup_barriers": 2,
+      "resources": {
+        "vgpr_count": 256,
+        "private_segment_fixed_size": 108,
+        "group_segment_fixed_size": 34816
+      }
+    },
+    {
+      "shape": [
+        128,
+        34816,
+        5120
+      ],
+      "stage_k": 64,
+      "schedule": "interleave",
+      "loop_label": ".LBB0_1",
+      "static_instruction_runs": [
+        [
+          "wmma_bf16",
+          62
+        ],
+        [
+          "ldexp_f32",
+          8
+        ],
+        [
+          "wmma_bf16",
+          2
+        ],
+        [
+          "ldexp_f32",
+          56
+        ]
+      ],
+      "workgroup_barriers": 2,
+      "resources": {
+        "vgpr_count": 256,
+        "private_segment_fixed_size": 60,
+        "group_segment_fixed_size": 34816
+      }
+    },
+    {
+      "shape": [
+        128,
+        34816,
+        5120
+      ],
+      "stage_k": 64,
+      "schedule": "publish",
+      "loop_label": ".LBB0_1",
+      "static_instruction_runs": [
+        [
+          "wmma_bf16",
+          64
+        ],
+        [
+          "ldexp_f32",
+          64
+        ]
+      ],
+      "workgroup_barriers": 2,
+      "resources": {
+        "vgpr_count": 250,
+        "private_segment_fixed_size": 68,
+        "group_segment_fixed_size": 34816
+      }
+    },
+    {
+      "shape": [
+        512,
+        34816,
+        5120
+      ],
+      "stage_k": 32,
+      "schedule": "fenced_interleave",
+      "loop_label": ".LBB0_1",
+      "static_instruction_runs": [
+        [
+          "wmma_bf16",
+          16
+        ],
+        [
+          "ldexp_f32",
+          8
+        ],
+        [
+          "wmma_bf16",
+          16
+        ],
+        [
+          "ldexp_f32",
+          8
+        ]
+      ],
+      "workgroup_barriers": 2,
+      "resources": {
+        "vgpr_count": 215,
+        "private_segment_fixed_size": 0,
+        "group_segment_fixed_size": 28672
+      }
+    },
+    {
+      "shape": [
+        512,
+        34816,
+        5120
+      ],
+      "stage_k": 32,
+      "schedule": "interleave",
+      "loop_label": ".LBB0_1",
+      "static_instruction_runs": [
+        [
+          "wmma_bf16",
+          32
+        ],
+        [
+          "ldexp_f32",
+          16
+        ]
+      ],
+      "workgroup_barriers": 2,
+      "resources": {
+        "vgpr_count": 191,
+        "private_segment_fixed_size": 0,
+        "group_segment_fixed_size": 28672
+      }
+    },
+    {
+      "shape": [
+        512,
+        34816,
+        5120
+      ],
+      "stage_k": 32,
+      "schedule": "publish",
+      "loop_label": ".LBB0_1",
+      "static_instruction_runs": [
+        [
+          "wmma_bf16",
+          32
+        ],
+        [
+          "ldexp_f32",
+          16
+        ]
+      ],
+      "workgroup_barriers": 2,
+      "resources": {
+        "vgpr_count": 191,
+        "private_segment_fixed_size": 0,
+        "group_segment_fixed_size": 28672
+      }
+    }
+  ]
+}

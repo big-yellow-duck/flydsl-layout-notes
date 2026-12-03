@@ -759,6 +759,11 @@ def _matmul_mxfp4_w4a16(
                             (local_k % MMA_K, column_slot, local_k // MMA_K)
                         ] = values[value_id]
 
+    def b_stage_word_view(word):
+        return fx.make_view(
+            fx.get_iter(b_group_staging_view) + word * 8, fx.make_layout(8, 1)
+        )
+
     def publish_b_to_lds():
         for slot in fx.range_constexpr(WORDS_PER_THREAD):
             word = slot * THREADS_PER_GROUP + thread_id_in_wave_group  # noqa: F841 (practice TODO)

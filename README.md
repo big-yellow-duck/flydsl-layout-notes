@@ -92,7 +92,9 @@ pixi run gpu-check
 
 Lesson 14 teaches standalone decoding for [MXFP4](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/README.md), [MXFP8](lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/01-mxfp8-format/README.md), and [checkpoint-native NVFP4](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/01-nvfp4-format/README.md), then follows each format into BF16 matmul. The fused kernels decode quantized tiles into BF16 for WMMA and can stage B in LDS or directly in registers. The MXFP8 pipeline benchmark compares fused FlyDSL, native decode with separate matmul, and Torch emulation from the same quantized inputs. [MXFP8 measurements](lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/results/README.md)
 
-The [NVFP4 matmul tuning lesson](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/04-tune-matmul/README.md) measures how taller tiles reuse decoded weights and where the unfused pipeline becomes faster on two Qwen projections.
+The MXFP4 and NVFP4 tuning lessons measure how taller tiles reuse decoded weights and where a separate BF16 matmul becomes faster on Qwen projections. [MXFP4 tuning](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/04-tune-matmul/README.md) · [NVFP4 tuning](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/04-tune-matmul/README.md)
+
+Lesson 05 builds on the fused MXFP4 kernel with three LDS staging modes (baseline, padding, and padding with a row swizzle). [Remove MXFP4 LDS bank conflicts](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/05-lds-bank-conflicts/README.md)
 
 The GPU check covers padding, aliasing, scalar and nested coordinates, full and subset composition, coalescing (including size-1 and unmergeable cases), every position across all four 2-D divide groupings, and actual loads through sliced 1-D and 2-D tensor views. The selected matrix tile returns values from offsets `20,21,22,23,28,29,30,31`.
 
