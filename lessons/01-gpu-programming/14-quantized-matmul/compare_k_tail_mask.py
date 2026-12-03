@@ -20,6 +20,18 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 FORMATS = {"mxfp4": "01-mxfp4-w4a16", "nvfp4": "03-nvfp4-w4a16"}
 STAGES = ("02-scalar-dequant", "03-fused-staging", "04-lut-decode", "05-scale-reuse")
+NVFP4_STAGE_PATHS = dict(
+    zip(
+        STAGES,
+        (
+            "results/baselines/scalar-dequant",
+            "results/baselines/fused-arithmetic",
+            "results/baselines/fused-lut",
+            "03-fused-dequant-matmul",
+        ),
+        strict=True,
+    )
+)
 SHAPES = (
     (2, 9, 17),
     (17, 77, 46),
@@ -44,7 +56,23 @@ def load_stages(format_name, revision, work_dir):
     for stage in stage_paths:
         source = HERE / FORMATS[format_name] / stage / "solution.py"
         before_path = source
-        if format_name == "mxfp4" and stage == STAGES[0]:
+        if format_name == "nvfp4":
+            source = (
+                HERE / FORMATS[format_name] / NVFP4_STAGE_PATHS[stage] / "solution.py"
+            )
+            if subprocess.check_output(
+                [
+                    "git",
+                    "ls-tree",
+                    "--name-only",
+                    revision,
+                    "--",
+                    str(source.relative_to(ROOT)),
+                ],
+                cwd=ROOT,
+            ):
+                before_path = source
+        elif stage == STAGES[0]:
             source = source.parent.parent / "benchmark_flat_decode.py"
             # Revisions before the teaching split keep the control in the lesson.
             if subprocess.check_output(

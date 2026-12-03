@@ -1,0 +1,118 @@
+{
+  "gpu": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "hip": "7.16.26385",
+  "torch": "2.13.0+rocm10.1.0",
+  "flydsl": "0.5.3",
+  "timer": "GPU events around graph replay",
+  "vllm": "0.1.dev26668+g1c063d6e2.rocm101",
+  "amd-aiter": "0.1.1.dev4+gfefed2a4d.d20261202",
+  "triton": "3.8.0+git669b31ac.rocm10.1.0",
+  "model": "Qwen3.8-27B full attention",
+  "query_heads": 24,
+  "kv_heads": 4,
+  "head_dim": 256,
+  "seed": 77389,
+  "page_size": 16,
+  "poison_tail": false,
+  "append_preparation": "slot lookup in graph",
+  "nodes": 24,
+  "rounds": 11,
+  "replays": 6,
+  "cases": {
+    "8:8192": {
+      "flydsl-wmma-p80-q0-v0-m4-clamped-lds-key": {
+        "median_us": 1150.3763,
+        "samples_us": [
+          1150.3763,
+          1149.8756,
+          1149.6347,
+          1149.5485,
+          1149.5372,
+          1150.1282,
+          1150.5789,
+          1151.9988,
+          1151.0468,
+          1151.1646,
+          1150.6349
+        ]
+      },
+      "aiter-unified": {
+        "median_us": 1397.5981,
+        "samples_us": [
+          1393.6064,
+          1395.8592,
+          1395.9514,
+          1397.5981,
+          1396.6471,
+          1398.7565,
+          1397.4724,
+          1399.5093,
+          1399.1748,
+          1403.06,
+          1401.5685
+        ]
+      },
+      "vllm-segmented": {
+        "median_us": 1195.254,
+        "samples_us": [
+          1197.4089,
+          1193.9589,
+          1192.6912,
+          1194.4945,
+          1193.8846,
+          1198.2439,
+          1194.8126,
+          1197.9394,
+          1195.254,
+          1196.7924,
+          1199.9291
+        ]
+      },
+      "aiter-paged": {
+        "median_us": 1620.2718,
+        "samples_us": [
+          1618.932,
+          1620.3904,
+          1620.4068,
+          1617.804,
+          1620.8296,
+          1619.3662,
+          1617.3197,
+          1619.2607,
+          1621.3058,
+          1620.2718,
+          1622.2738
+        ]
+      },
+      "vllm-segmented-candidate-0": {
+        "median_us": 1196.6296,
+        "samples_us": [
+          1198.5553,
+          1193.4001,
+          1194.1377,
+          1193.9096,
+          1193.7853,
+          1196.6842,
+          1193.8273,
+          1197.6667,
+          1196.6296,
+          1199.9403,
+          1202.287
+        ],
+        "config": {
+          "bm": 16,
+          "bn": 32,
+          "bk": 256,
+          "splits": 2,
+          "warps": 4,
+          "stages": 1,
+          "kv_upcast": "normal",
+          "waves_per_eu": 2,
+          "reduce_d": 256,
+          "reduce_warps": 4
+        }
+      }
+    }
+  }
+}

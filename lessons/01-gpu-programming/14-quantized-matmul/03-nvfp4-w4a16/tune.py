@@ -13,9 +13,9 @@ import torch
 
 HERE = Path(__file__).resolve().parent
 STAGES = {
-    "arithmetic": HERE / "03-fused-staging/solution.py",
-    "lut": HERE / "04-lut-decode/solution.py",
-    "scale-reuse": HERE / "05-scale-reuse/solution.py",
+    "arithmetic": HERE / "results/baselines/fused-arithmetic/solution.py",
+    "lut": HERE / "results/baselines/fused-lut/solution.py",
+    "scale-reuse": HERE / "03-fused-dequant-matmul/solution.py",
 }
 SHAPES = ((2, 9, 17), (16, 1024, 8192), (31, 1025, 8193), (512, 512, 512))
 TUNING = runpy.run_path(str(HERE.parent / "tuning.py"))

@@ -1,0 +1,118 @@
+{
+  "gpu": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "hip": "7.16.26385",
+  "torch": "2.13.0+rocm10.1.0",
+  "flydsl": "0.5.3",
+  "timer": "GPU events around graph replay",
+  "vllm": "0.1.dev26668+g1c063d6e2.rocm101",
+  "amd-aiter": "0.1.1.dev4+gfefed2a4d.d20261202",
+  "triton": "3.8.0+git669b31ac.rocm10.1.0",
+  "model": "Qwen3.8-27B full attention",
+  "query_heads": 24,
+  "kv_heads": 4,
+  "head_dim": 256,
+  "seed": 77389,
+  "page_size": 16,
+  "poison_tail": false,
+  "append_preparation": "slot lookup in graph",
+  "nodes": 24,
+  "rounds": 11,
+  "replays": 6,
+  "cases": {
+    "1:1024": {
+      "flydsl-wmma-p4-q0-v0-m4-clamped": {
+        "median_us": 18.2186,
+        "samples_us": [
+          18.2534,
+          18.1534,
+          18.2041,
+          18.2186,
+          18.1935,
+          18.2378,
+          18.2342,
+          18.201,
+          18.1752,
+          18.2383,
+          18.2879
+        ]
+      },
+      "aiter-unified": {
+        "median_us": 37.5799,
+        "samples_us": [
+          37.5037,
+          37.5518,
+          37.5593,
+          37.5799,
+          37.5323,
+          37.6264,
+          37.5529,
+          37.635,
+          37.6228,
+          37.6609,
+          37.6011
+        ]
+      },
+      "vllm-segmented": {
+        "median_us": 25.1403,
+        "samples_us": [
+          25.0863,
+          25.0612,
+          25.0543,
+          25.13,
+          25.1589,
+          25.1091,
+          25.1436,
+          25.2307,
+          25.1403,
+          25.189,
+          25.1434
+        ]
+      },
+      "aiter-paged": {
+        "median_us": 83.3273,
+        "samples_us": [
+          83.3356,
+          83.3303,
+          83.1556,
+          83.3273,
+          83.3234,
+          83.3509,
+          83.3406,
+          83.3122,
+          82.7615,
+          83.3403,
+          83.1842
+        ]
+      },
+      "vllm-segmented-candidate-0": {
+        "median_us": 25.2252,
+        "samples_us": [
+          25.2051,
+          25.1793,
+          25.1843,
+          25.2399,
+          25.2252,
+          25.1834,
+          25.2049,
+          25.2294,
+          25.2335,
+          25.2694,
+          25.3076
+        ],
+        "config": {
+          "bm": 16,
+          "bn": 32,
+          "bk": 256,
+          "splits": 16,
+          "warps": 4,
+          "stages": 1,
+          "kv_upcast": "normal",
+          "waves_per_eu": 2,
+          "reduce_d": 64,
+          "reduce_warps": 4
+        }
+      }
+    }
+  }
+}

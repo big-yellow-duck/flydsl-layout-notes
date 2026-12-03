@@ -1,0 +1,118 @@
+{
+  "gpu": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "hip": "7.16.26385",
+  "torch": "2.13.0+rocm10.1.0",
+  "flydsl": "0.5.3",
+  "timer": "GPU events around graph replay",
+  "vllm": "0.1.dev26668+g1c063d6e2.rocm101",
+  "amd-aiter": "0.1.1.dev4+gfefed2a4d.d20261202",
+  "triton": "3.8.0+git669b31ac.rocm10.1.0",
+  "model": "Qwen3.8-27B full attention",
+  "query_heads": 24,
+  "kv_heads": 4,
+  "head_dim": 256,
+  "seed": 77389,
+  "page_size": 16,
+  "poison_tail": false,
+  "append_preparation": "slot lookup in graph",
+  "nodes": 24,
+  "rounds": 11,
+  "replays": 6,
+  "cases": {
+    "1:8192": {
+      "flydsl-wmma-p16-q0-v0-m4-clamped": {
+        "median_us": 64.4435,
+        "samples_us": [
+          64.2843,
+          64.4435,
+          64.4023,
+          64.922,
+          64.4719,
+          67.3049,
+          65.269,
+          64.1435,
+          63.8435,
+          64.2451,
+          67.1585
+        ]
+      },
+      "aiter-unified": {
+        "median_us": 192.8844,
+        "samples_us": [
+          192.9398,
+          193.4547,
+          192.686,
+          193.4041,
+          192.4124,
+          192.8844,
+          192.9729,
+          192.784,
+          191.8488,
+          192.9173,
+          191.8346
+        ]
+      },
+      "vllm-segmented": {
+        "median_us": 104.5107,
+        "samples_us": [
+          103.5787,
+          104.7668,
+          104.9355,
+          104.8088,
+          104.1768,
+          104.4637,
+          104.5993,
+          104.5107,
+          103.9366,
+          103.8639,
+          104.5364
+        ]
+      },
+      "aiter-paged": {
+        "median_us": 277.8401,
+        "samples_us": [
+          277.9593,
+          277.8401,
+          277.8101,
+          278.2429,
+          277.8719,
+          278.3091,
+          277.4984,
+          278.2512,
+          277.6556,
+          277.2854,
+          277.6125
+        ]
+      },
+      "vllm-segmented-candidate-0": {
+        "median_us": 90.6311,
+        "samples_us": [
+          90.1126,
+          90.7861,
+          90.2991,
+          90.5813,
+          94.2545,
+          90.6311,
+          90.4085,
+          90.3044,
+          90.6681,
+          94.0616,
+          91.0934
+        ],
+        "config": {
+          "bm": 16,
+          "bn": 64,
+          "bk": 128,
+          "splits": 16,
+          "warps": 4,
+          "stages": 1,
+          "kv_upcast": "normal",
+          "waves_per_eu": 2,
+          "reduce_d": 64,
+          "reduce_warps": 4
+        }
+      }
+    }
+  }
+}

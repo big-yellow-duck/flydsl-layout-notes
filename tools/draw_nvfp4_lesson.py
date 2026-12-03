@@ -160,7 +160,7 @@ def one_weight():
         "Round to BF16 for stage 15.",
         TEAL,
     )
-    d.save(f"{BASE}/02-scalar-dequant/one-weight")
+    d.save(f"{BASE}/results/baselines/scalar-dequant/one-weight")
 
 
 def scale_ownership():
@@ -191,7 +191,7 @@ def scale_ownership():
         "The cells show K coordinates, and each scale word holds eight column scales.",
         19,
     )
-    d.save(f"{BASE}/03-fused-staging/scale-ownership")
+    d.save(f"{BASE}/results/baselines/fused-arithmetic/scale-ownership")
 
 
 def register_lookup():
@@ -218,33 +218,54 @@ def register_lookup():
         "Rebuild signed FP32 weights, then apply the block scale and tensor scale.",
         19,
     )
-    d.save(f"{BASE}/04-lut-decode/lookup")
+    d.save(f"{BASE}/results/baselines/fused-lut/lookup")
+
+
+def decode_then_matmul():
+    d = Diagram(273, "Two launches share a dense BF16 weight matrix")
+    describe(
+        d, "Decode checkpoint rows into W, then multiply A by a transposed view of W."
+    )
+    d.card(32, 96, 265, "Checkpoint rows", "Packed weights plus scales", BLUE)
+    d.arrow(306, 143, 339, 143)
+    d.card(350, 96, 260, "Decode", "Write BF16 W[2,32]", GOLD)
+    d.arrow(617, 143, 650, 143)
+    d.card(661, 96, 267, "BF16 matmul", "A[2,32] @ W.T[32,2]", TEAL)
+    d.text(32, 222, "C[0,0] = W[0,16] = 0.75. C[1,0] = W[0,15] + W[0,16] = 1.25.", 19)
+    d.save(f"{BASE}/02-dequant-matmul/decode-then-matmul")
 
 
 def decoded_scale_reuse():
-    d = Diagram(419, "Decode one scale word and publish its owned K slots")
+    d = Diagram(311, "One checkpoint scale feeds two LUT words")
+    describe(d, "Lane 1 decodes channel 0, K weights 16–31, using one E4M3FN scale.")
+    d.text(32, 75, "Lane 1 owns checkpoint channel 0, K group 1.", 21)
+    d.card(32, 111, 260, "Scale [0,1]", "0x3c decodes to 1.5", GOLD)
+    d.arrow(302, 155, 337, 155)
+    d.card(348, 111, 273, "Packed bytes 8–11", "Decode K 16–23", BLUE)
+    d.card(645, 111, 283, "Packed bytes 12–15", "Decode K 24–31", BLUE)
+    d.text(32, 245, "Both LUT words reuse scale 1.5 and tensor multiplier 0.5.", 19)
+    d.text(32, 276, "Write two eight-value BF16 spans to LDS for WMMA.", 19)
+    d.save(f"{BASE}/03-fused-dequant-matmul/decoded-scale-reuse")
+
+
+def reuse_across_m_tiles():
+    d = Diagram(318, "A taller M tile reuses each decoded B slice across more rows")
     describe(
         d,
-        "Lane 0 decodes eight FP32 scales for each scale slot. Slot 0 supplies K rows 0, 4, 8, 12. Slot 1 supplies row 16 and three padded slots.",
+        "At M=128, two 64-row workgroups each decode the slice. One 128-row workgroup decodes it once.",
     )
-    d.text(32, 69, "Lane 0, B columns 0 through 7. Cells show K coordinates.", 21)
-    for i, (color, coordinates) in enumerate(
-        ((BLUE, (0, 4, 8, 12)), (GOLD, (16, 20, 24, 28)))
-    ):
-        y = 123 + i * 111
-        d.card(
-            32,
-            y,
-            350,
-            f"Decode scale slot {i}",
-            "Keep eight FP32 scales in registers.",
-            color,
-        )
-        d.arrow(388, y + 42, 427, y + 42)
-        for j, k in enumerate(coordinates):
-            d.cell(447 + j * 117, y + 23, k, color if k < 17 else "#e2e8f0", 106)
-    d.text(32, 359, "For K = 17, rows 20, 24, and 28 publish zeros.", 20)
-    d.save(f"{BASE}/05-scale-reuse/decoded-scale-reuse")
+    d.text(
+        32, 76, "Follow weights for N=0–63 and K=0–31 in the Qwen down projection.", 20
+    )
+    d.text(32, 118, "64-row M tiles", 20)
+    d.cell(215, 106, "Rows 0–63", BLUE, 337)
+    d.cell(566, 106, "Rows 64–127", BLUE, 337)
+    d.cell(215, 155, "Decode B for rows 0–63", GOLD, 337)
+    d.cell(566, 155, "Decode B for rows 64–127", GOLD, 337)
+    d.text(32, 222, "128-row M tile", 20)
+    d.cell(215, 210, "Rows 0–127", TEAL, 688)
+    d.cell(215, 259, "Decode B slice once and reuse it for all 128 rows", GOLD, 688)
+    d.save(f"{BASE}/04-tune-matmul/reuse-across-m-tiles")
 
 
 if __name__ == "__main__":
@@ -258,4 +279,6 @@ if __name__ == "__main__":
     one_weight()
     scale_ownership()
     register_lookup()
+    decode_then_matmul()
     decoded_scale_reuse()
+    reuse_across_m_tiles()

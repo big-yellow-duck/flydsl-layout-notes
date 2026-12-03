@@ -1,0 +1,1296 @@
+{
+  "device": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "flydsl": "0.4.1",
+  "torch": "2.13.0+rocm10.1.0",
+  "hip": "7.16.26385",
+  "batches": 9,
+  "replays": 6,
+  "calls_per_graph": 2,
+  "checkpoint": {
+    "repo": "unsloth/Qwen3.8-27B-NVFP4",
+    "revision": "16b6615",
+    "layer": 0
+  },
+  "method": "Pooled median of 18 GPU-event batches per path and shape across two processes.",
+  "source_sha256": {
+    "benchmark": "8c0b41afdfda4710fa6db66bf35442debc658efbbe77c19f62937afc96e8e576",
+    "fused": "66156b6f7dfe6e303ede5a4370cc41847131be052125dd9237f9b0a3b8e8281e",
+    "unfused": "7ca02ee73d4b6850f08c40699e263ff97bfd9087cb444675dfe8c9e165f2c1d3",
+    "decoder": "76955ce0c13f44e580548095da2ed8e293e0b66af01e2f526466aa15e1eaa49f"
+  },
+  "runs": [
+    {
+      "seed": 12021,
+      "cases": [
+        {
+          "projection": "model.language_model.layers.0.mlp.down_proj",
+          "M_N_K": [
+            1,
+            5120,
+            17408
+          ],
+          "fused_config": {
+            "group_tile_m": 16,
+            "group_tile_n": 64,
+            "stage_k": 32,
+            "waves_per_group_m": 1,
+            "waves_per_group_n": 1,
+            "traversal_group_m": 1,
+            "split_k": 4,
+            "wave_groups_m": 1,
+            "wave_groups_n": 1,
+            "k_unroll": 2,
+            "right_cache_modifier": 2,
+            "left_cache_modifier": 0,
+            "left_in_registers": true,
+            "right_in_registers": false
+          },
+          "unfused_decoder_config": {
+            "weights_per_lane": 8,
+            "block_threads": 128,
+            "use_lut": false,
+            "use_bit_scale": false,
+            "wide_store": false,
+            "wide_load": true,
+            "packed_multiply": false
+          },
+          "median_ms": {
+            "fused": 0.7395830949147543,
+            "unfused": 1.855026404062907
+          },
+          "samples_ms": {
+            "fused": [
+              0.7360230286916097,
+              0.7464865843454996,
+              0.7395830949147543,
+              0.7355787754058838,
+              0.7479860782623291,
+              0.738948663075765,
+              0.7457651297251383,
+              0.7331507205963135,
+              0.7483901977539062
+            ],
+            "unfused": [
+              1.881597677866618,
+              1.8823723793029785,
+              1.8546889623006184,
+              1.855800946553548,
+              1.855026404062907,
+              1.853386402130127,
+              1.8544619878133137,
+              1.854812463124593,
+              1.8563586870829265
+            ]
+          },
+          "batch_order": [
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ]
+          ]
+        },
+        {
+          "projection": "model.language_model.layers.0.mlp.down_proj",
+          "M_N_K": [
+            16,
+            5120,
+            17408
+          ],
+          "fused_config": {
+            "group_tile_m": 16,
+            "group_tile_n": 64,
+            "stage_k": 32,
+            "waves_per_group_m": 1,
+            "waves_per_group_n": 1,
+            "traversal_group_m": 1,
+            "split_k": 4,
+            "wave_groups_m": 1,
+            "wave_groups_n": 1,
+            "k_unroll": 2,
+            "right_cache_modifier": 2,
+            "left_cache_modifier": 0,
+            "left_in_registers": true,
+            "right_in_registers": false
+          },
+          "unfused_decoder_config": {
+            "weights_per_lane": 8,
+            "block_threads": 128,
+            "use_lut": false,
+            "use_bit_scale": false,
+            "wide_store": false,
+            "wide_load": true,
+            "packed_multiply": false
+          },
+          "median_ms": {
+            "fused": 0.7459554672241211,
+            "unfused": 1.9097620646158855
+          },
+          "samples_ms": {
+            "fused": [
+              0.7408522764841715,
+              0.7524147033691406,
+              0.739322821299235,
+              0.7399206161499023,
+              0.7535937627156576,
+              0.7459554672241211,
+              0.7494489351908366,
+              0.7446129322052002,
+              0.7483034133911133
+            ],
+            "unfused": [
+              1.9097620646158855,
+              1.9072775840759277,
+              1.9097927411397297,
+              1.9028855959574382,
+              1.911889870961507,
+              1.920823574066162,
+              1.9081889788309734,
+              1.902007261912028,
+              1.9109546343485515
+            ]
+          },
+          "batch_order": [
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ]
+          ]
+        },
+        {
+          "projection": "model.language_model.layers.0.mlp.down_proj",
+          "M_N_K": [
+            128,
+            5120,
+            17408
+          ],
+          "fused_config": {
+            "group_tile_m": 16,
+            "group_tile_n": 64,
+            "stage_k": 32,
+            "waves_per_group_m": 1,
+            "waves_per_group_n": 1,
+            "traversal_group_m": 1,
+            "split_k": 4,
+            "wave_groups_m": 1,
+            "wave_groups_n": 1,
+            "k_unroll": 2,
+            "right_cache_modifier": 2,
+            "left_cache_modifier": 0,
+            "left_in_registers": true,
+            "right_in_registers": false
+          },
+          "unfused_decoder_config": {
+            "weights_per_lane": 8,
+            "block_threads": 128,
+            "use_lut": false,
+            "use_bit_scale": false,
+            "wide_store": false,
+            "wide_load": true,
+            "packed_multiply": false
+          },
+          "median_ms": {
+            "fused": 5.8800614674886065,
+            "unfused": 2.083952267964681
+          },
+          "samples_ms": {
+            "fused": [
+              5.920182545979817,
+              5.77809460957845,
+              6.030582427978516,
+              5.9098326365153,
+              5.832663853963216,
+              5.887907028198242,
+              5.836764653523763,
+              5.8800614674886065,
+              5.8173033396403
+            ],
+            "unfused": [
+              2.0948570569356284,
+              2.070880730946859,
+              2.1197582880655923,
+              2.106829802195231,
+              2.073899586995443,
+              2.093193531036377,
+              2.070903937021891,
+              2.073866367340088,
+              2.083952267964681
+            ]
+          },
+          "batch_order": [
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ]
+          ]
+        },
+        {
+          "projection": "model.language_model.layers.0.mlp.gate_proj",
+          "M_N_K": [
+            1,
+            17408,
+            5120
+          ],
+          "fused_config": {
+            "group_tile_m": 16,
+            "group_tile_n": 64,
+            "stage_k": 32,
+            "waves_per_group_m": 1,
+            "waves_per_group_n": 1,
+            "traversal_group_m": 1,
+            "split_k": 4,
+            "wave_groups_m": 1,
+            "wave_groups_n": 1,
+            "k_unroll": 2,
+            "right_cache_modifier": 2,
+            "left_cache_modifier": 0,
+            "left_in_registers": true,
+            "right_in_registers": false
+          },
+          "unfused_decoder_config": {
+            "weights_per_lane": 8,
+            "block_threads": 128,
+            "use_lut": false,
+            "use_bit_scale": false,
+            "wide_store": false,
+            "wide_load": true,
+            "packed_multiply": false
+          },
+          "median_ms": {
+            "fused": 0.757775068283081,
+            "unfused": 1.8317715326944988
+          },
+          "samples_ms": {
+            "fused": [
+              0.7558547655741373,
+              0.7646150588989258,
+              0.7517234484354655,
+              0.757775068283081,
+              0.7634326616923014,
+              0.7565493583679199,
+              0.7625141938527426,
+              0.7497462431589762,
+              0.7644580205281576
+            ],
+            "unfused": [
+              1.824617862701416,
+              1.8332009315490723,
+              1.8282413482666016,
+              1.828935941060384,
+              1.8318850199381511,
+              1.8323593139648438,
+              1.8317715326944988,
+              1.833648681640625,
+              1.8310437202453613
+            ]
+          },
+          "batch_order": [
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ]
+          ]
+        },
+        {
+          "projection": "model.language_model.layers.0.mlp.gate_proj",
+          "M_N_K": [
+            16,
+            17408,
+            5120
+          ],
+          "fused_config": {
+            "group_tile_m": 16,
+            "group_tile_n": 64,
+            "stage_k": 32,
+            "waves_per_group_m": 1,
+            "waves_per_group_n": 1,
+            "traversal_group_m": 1,
+            "split_k": 4,
+            "wave_groups_m": 1,
+            "wave_groups_n": 1,
+            "k_unroll": 2,
+            "right_cache_modifier": 2,
+            "left_cache_modifier": 0,
+            "left_in_registers": true,
+            "right_in_registers": false
+          },
+          "unfused_decoder_config": {
+            "weights_per_lane": 8,
+            "block_threads": 128,
+            "use_lut": false,
+            "use_bit_scale": false,
+            "wide_store": false,
+            "wide_load": true,
+            "packed_multiply": false
+          },
+          "median_ms": {
+            "fused": 0.7665788332621256,
+            "unfused": 1.8874993324279785
+          },
+          "samples_ms": {
+            "fused": [
+              0.761158307393392,
+              0.7720928192138672,
+              0.7665788332621256,
+              0.7587319215138754,
+              0.7721112569173177,
+              0.7598758538564047,
+              0.7692740758260092,
+              0.762133518854777,
+              0.7697148323059082
+            ],
+            "unfused": [
+              1.891069730122884,
+              1.9015731811523438,
+              1.8961927096048992,
+              1.887097676595052,
+              1.8884603182474773,
+              1.885298252105713,
+              1.8870083491007488,
+              1.8854185740152996,
+              1.8874993324279785
+            ]
+          },
+          "batch_order": [
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ]
+          ]
+        },
+        {
+          "projection": "model.language_model.layers.0.mlp.gate_proj",
+          "M_N_K": [
+            128,
+            17408,
+            5120
+          ],
+          "fused_config": {
+            "group_tile_m": 16,
+            "group_tile_n": 64,
+            "stage_k": 32,
+            "waves_per_group_m": 1,
+            "waves_per_group_n": 1,
+            "traversal_group_m": 1,
+            "split_k": 4,
+            "wave_groups_m": 1,
+            "wave_groups_n": 1,
+            "k_unroll": 2,
+            "right_cache_modifier": 2,
+            "left_cache_modifier": 0,
+            "left_in_registers": true,
+            "right_in_registers": false
+          },
+          "unfused_decoder_config": {
+            "weights_per_lane": 8,
+            "block_threads": 128,
+            "use_lut": false,
+            "use_bit_scale": false,
+            "wide_store": false,
+            "wide_load": true,
+            "packed_multiply": false
+          },
+          "median_ms": {
+            "fused": 6.241214116414388,
+            "unfused": 2.0544888178507485
+          },
+          "samples_ms": {
+            "fused": [
+              6.272531509399414,
+              6.178192138671875,
+              6.241214116414388,
+              6.283816019694011,
+              6.240629196166992,
+              6.274190902709961,
+              6.220797220865886,
+              6.303538004557292,
+              6.238461176554362
+            ],
+            "unfused": [
+              2.0622406005859375,
+              2.050514539082845,
+              2.060259977976481,
+              2.0510889689127603,
+              2.0649827321370444,
+              2.0511924425760903,
+              2.0544888178507485,
+              2.050367514292399,
+              2.058299700419108
+            ]
+          },
+          "batch_order": [
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "seed": 12022,
+      "cases": [
+        {
+          "projection": "model.language_model.layers.0.mlp.gate_proj",
+          "M_N_K": [
+            1,
+            17408,
+            5120
+          ],
+          "fused_config": {
+            "group_tile_m": 16,
+            "group_tile_n": 64,
+            "stage_k": 32,
+            "waves_per_group_m": 1,
+            "waves_per_group_n": 1,
+            "traversal_group_m": 1,
+            "split_k": 4,
+            "wave_groups_m": 1,
+            "wave_groups_n": 1,
+            "k_unroll": 2,
+            "right_cache_modifier": 2,
+            "left_cache_modifier": 0,
+            "left_in_registers": true,
+            "right_in_registers": false
+          },
+          "unfused_decoder_config": {
+            "weights_per_lane": 8,
+            "block_threads": 128,
+            "use_lut": false,
+            "use_bit_scale": false,
+            "wide_store": false,
+            "wide_load": true,
+            "packed_multiply": false
+          },
+          "median_ms": {
+            "fused": 0.7575445969899496,
+            "unfused": 1.833968957265218
+          },
+          "samples_ms": {
+            "fused": [
+              0.7605604330698649,
+              0.7558512687683105,
+              0.7530090808868408,
+              0.7580523490905762,
+              0.7575445969899496,
+              0.7530024846394857,
+              0.765496571858724,
+              0.7558412551879883,
+              0.7633325258890787
+            ],
+            "unfused": [
+              1.833968957265218,
+              1.8322922388712566,
+              1.8363701502482097,
+              1.8309531211853027,
+              1.8324829737345378,
+              1.8369380633036296,
+              1.8359859784444172,
+              1.8329270680745442,
+              1.8352783521016438
+            ]
+          },
+          "batch_order": [
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ]
+          ]
+        },
+        {
+          "projection": "model.language_model.layers.0.mlp.gate_proj",
+          "M_N_K": [
+            16,
+            17408,
+            5120
+          ],
+          "fused_config": {
+            "group_tile_m": 16,
+            "group_tile_n": 64,
+            "stage_k": 32,
+            "waves_per_group_m": 1,
+            "waves_per_group_n": 1,
+            "traversal_group_m": 1,
+            "split_k": 4,
+            "wave_groups_m": 1,
+            "wave_groups_n": 1,
+            "k_unroll": 2,
+            "right_cache_modifier": 2,
+            "left_cache_modifier": 0,
+            "left_in_registers": true,
+            "right_in_registers": false
+          },
+          "unfused_decoder_config": {
+            "weights_per_lane": 8,
+            "block_threads": 128,
+            "use_lut": false,
+            "use_bit_scale": false,
+            "wide_store": false,
+            "wide_load": true,
+            "packed_multiply": false
+          },
+          "median_ms": {
+            "fused": 0.7588036855061849,
+            "unfused": 1.8899637858072917
+          },
+          "samples_ms": {
+            "fused": [
+              0.762070099512736,
+              0.7588036855061849,
+              0.7573541800181071,
+              0.7553370793660482,
+              0.7576215267181396,
+              0.7597020467122396,
+              0.7740196386973063,
+              0.7587802410125732,
+              0.7723498344421387
+            ],
+            "unfused": [
+              1.8881972630818684,
+              1.887993335723877,
+              1.8899637858072917,
+              1.8921650250752766,
+              1.89097261428833,
+              1.891463279724121,
+              1.8890752792358398,
+              1.8875689506530762,
+              1.8912229537963867
+            ]
+          },
+          "batch_order": [
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ]
+          ]
+        },
+        {
+          "projection": "model.language_model.layers.0.mlp.gate_proj",
+          "M_N_K": [
+            128,
+            17408,
+            5120
+          ],
+          "fused_config": {
+            "group_tile_m": 16,
+            "group_tile_n": 64,
+            "stage_k": 32,
+            "waves_per_group_m": 1,
+            "waves_per_group_n": 1,
+            "traversal_group_m": 1,
+            "split_k": 4,
+            "wave_groups_m": 1,
+            "wave_groups_n": 1,
+            "k_unroll": 2,
+            "right_cache_modifier": 2,
+            "left_cache_modifier": 0,
+            "left_in_registers": true,
+            "right_in_registers": false
+          },
+          "unfused_decoder_config": {
+            "weights_per_lane": 8,
+            "block_threads": 128,
+            "use_lut": false,
+            "use_bit_scale": false,
+            "wide_store": false,
+            "wide_load": true,
+            "packed_multiply": false
+          },
+          "median_ms": {
+            "fused": 6.168098449707031,
+            "unfused": 2.0571069717407227
+          },
+          "samples_ms": {
+            "fused": [
+              6.1922760009765625,
+              6.165245691935222,
+              6.144202550252278,
+              6.168098449707031,
+              6.175680796305339,
+              6.1863149007161455,
+              6.124474843343099,
+              6.173285166422526,
+              6.121214548746745
+            ],
+            "unfused": [
+              2.039850393931071,
+              2.055560906728109,
+              2.0571069717407227,
+              2.064013957977295,
+              2.0554774602254233,
+              2.0591580073038735,
+              2.047909736633301,
+              2.06693967183431,
+              2.0650993982950845
+            ]
+          },
+          "batch_order": [
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ]
+          ]
+        },
+        {
+          "projection": "model.language_model.layers.0.mlp.down_proj",
+          "M_N_K": [
+            1,
+            5120,
+            17408
+          ],
+          "fused_config": {
+            "group_tile_m": 16,
+            "group_tile_n": 64,
+            "stage_k": 32,
+            "waves_per_group_m": 1,
+            "waves_per_group_n": 1,
+            "traversal_group_m": 1,
+            "split_k": 4,
+            "wave_groups_m": 1,
+            "wave_groups_n": 1,
+            "k_unroll": 2,
+            "right_cache_modifier": 2,
+            "left_cache_modifier": 0,
+            "left_in_registers": true,
+            "right_in_registers": false
+          },
+          "unfused_decoder_config": {
+            "weights_per_lane": 8,
+            "block_threads": 128,
+            "use_lut": false,
+            "use_bit_scale": false,
+            "wide_store": false,
+            "wide_load": true,
+            "packed_multiply": false
+          },
+          "median_ms": {
+            "fused": 0.7318716843922933,
+            "unfused": 1.8599826494852703
+          },
+          "samples_ms": {
+            "fused": [
+              0.7315009435017904,
+              0.7322257359822592,
+              0.73845108350118,
+              0.7300814787546793,
+              0.7302751541137695,
+              0.7318716843922933,
+              0.7448399861653646,
+              0.7307562828063965,
+              0.7473716735839844
+            ],
+            "unfused": [
+              1.8584833145141602,
+              1.8557380040486653,
+              1.8599826494852703,
+              1.859054406483968,
+              1.8589606285095215,
+              1.8602232933044434,
+              1.8606473604838054,
+              1.87893279393514,
+              1.8739530245463054
+            ]
+          },
+          "batch_order": [
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ]
+          ]
+        },
+        {
+          "projection": "model.language_model.layers.0.mlp.down_proj",
+          "M_N_K": [
+            16,
+            5120,
+            17408
+          ],
+          "fused_config": {
+            "group_tile_m": 16,
+            "group_tile_n": 64,
+            "stage_k": 32,
+            "waves_per_group_m": 1,
+            "waves_per_group_n": 1,
+            "traversal_group_m": 1,
+            "split_k": 4,
+            "wave_groups_m": 1,
+            "wave_groups_n": 1,
+            "k_unroll": 2,
+            "right_cache_modifier": 2,
+            "left_cache_modifier": 0,
+            "left_in_registers": true,
+            "right_in_registers": false
+          },
+          "unfused_decoder_config": {
+            "weights_per_lane": 8,
+            "block_threads": 128,
+            "use_lut": false,
+            "use_bit_scale": false,
+            "wide_store": false,
+            "wide_load": true,
+            "packed_multiply": false
+          },
+          "median_ms": {
+            "fused": 0.7426223754882812,
+            "unfused": 1.914127508799235
+          },
+          "samples_ms": {
+            "fused": [
+              0.7430968284606934,
+              0.7439951101938883,
+              0.7412365277608236,
+              0.7403046290079752,
+              0.7366675535837809,
+              0.7424053351084391,
+              0.7499265670776367,
+              0.7426223754882812,
+              0.7510654926300049
+            ],
+            "unfused": [
+              1.9608813921610515,
+              1.9461997350056965,
+              1.9720563888549805,
+              1.9146820704142253,
+              1.914127508799235,
+              1.9121336936950684,
+              1.9103399912516277,
+              1.9084162712097168,
+              1.9108745257059734
+            ]
+          },
+          "batch_order": [
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ]
+          ]
+        },
+        {
+          "projection": "model.language_model.layers.0.mlp.down_proj",
+          "M_N_K": [
+            128,
+            5120,
+            17408
+          ],
+          "fused_config": {
+            "group_tile_m": 16,
+            "group_tile_n": 64,
+            "stage_k": 32,
+            "waves_per_group_m": 1,
+            "waves_per_group_n": 1,
+            "traversal_group_m": 1,
+            "split_k": 4,
+            "wave_groups_m": 1,
+            "wave_groups_n": 1,
+            "k_unroll": 2,
+            "right_cache_modifier": 2,
+            "left_cache_modifier": 0,
+            "left_in_registers": true,
+            "right_in_registers": false
+          },
+          "unfused_decoder_config": {
+            "weights_per_lane": 8,
+            "block_threads": 128,
+            "use_lut": false,
+            "use_bit_scale": false,
+            "wide_store": false,
+            "wide_load": true,
+            "packed_multiply": false
+          },
+          "median_ms": {
+            "fused": 5.9972489674886065,
+            "unfused": 2.093477725982666
+          },
+          "samples_ms": {
+            "fused": [
+              5.898731867472331,
+              6.033211390177409,
+              5.9972489674886065,
+              6.018329620361328,
+              6.030155181884766,
+              6.014294942220052,
+              5.719013849894206,
+              5.768202463785808,
+              5.790910085042317
+            ],
+            "unfused": [
+              2.08815066019694,
+              2.1081860860188804,
+              2.093477725982666,
+              2.094940503438314,
+              2.103046258290609,
+              2.096312999725342,
+              2.0854387283325195,
+              2.0855323473612466,
+              2.0918010075887046
+            ]
+          },
+          "batch_order": [
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ],
+            [
+              "unfused",
+              "fused"
+            ],
+            [
+              "fused",
+              "unfused"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "summary": [
+    {
+      "projection": "down",
+      "M_N_K": [
+        1,
+        5120,
+        17408
+      ],
+      "median_ms": {
+        "fused": 0.7372370560963949,
+        "unfused": 1.8587219715118408
+      }
+    },
+    {
+      "projection": "down",
+      "M_N_K": [
+        16,
+        5120,
+        17408
+      ],
+      "median_ms": {
+        "fused": 0.7435459693272908,
+        "unfused": 1.9109145800272624
+      }
+    },
+    {
+      "projection": "down",
+      "M_N_K": [
+        128,
+        5120,
+        17408
+      ],
+      "median_ms": {
+        "fused": 5.893319447835287,
+        "unfused": 2.092497269312541
+      }
+    },
+    {
+      "projection": "gate",
+      "M_N_K": [
+        1,
+        17408,
+        5120
+      ],
+      "median_ms": {
+        "fused": 0.7576598326365154,
+        "unfused": 1.832421143849691
+      }
+    },
+    {
+      "projection": "gate",
+      "M_N_K": [
+        16,
+        17408,
+        5120
+      ],
+      "median_ms": {
+        "fused": 0.761614203453064,
+        "unfused": 1.8887677987416587
+      }
+    },
+    {
+      "projection": "gate",
+      "M_N_K": [
+        128,
+        17408,
+        5120
+      ],
+      "median_ms": {
+        "fused": 6.189295450846354,
+        "unfused": 2.056333939234416
+      }
+    }
+  ]
+}

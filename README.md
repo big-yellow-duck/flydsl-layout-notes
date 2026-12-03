@@ -9,7 +9,7 @@ The course begins with small mappings that can be traced by hand, then builds to
 | Section | Lessons | What you learn |
 | --- | --- | --- |
 | [00 · Layout algebra](lessons/00-layout-algebra/README.md) | 00–07 | Shapes, coordinates, composition, coalescing, tiling, block windows, thread/value ownership |
-| [01 · GPU programming](lessons/01-gpu-programming/README.md) | 08–14 | Tiled copies, register fragments, predicates, vector addition, ISA inspection, BF16 matmul optimization, MXFP4 W4A16, block-scaled FP8, and NVFP4 W4A16 |
+| [01 · GPU programming](lessons/01-gpu-programming/README.md) | 08–16 | Tiled copies, register fragments, predicates, vector addition, ISA inspection, BF16 and quantized matmul, BF16 MoE, and attention decode |
 
 Start with layout algebra; lessons 06 and 07 still develop the coordinate and ownership fundamentals. Actual copy plans begin in lesson 08.
 
@@ -91,6 +91,8 @@ pixi run gpu-check
 ```
 
 Lesson 14 teaches standalone decoding for [MXFP4](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/README.md), [MXFP8](lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/01-mxfp8-format/README.md), and [checkpoint-native NVFP4](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/01-nvfp4-format/README.md), then follows each format into BF16 matmul. The fused kernels decode quantized tiles into BF16 for WMMA and can stage B in LDS or directly in registers. The MXFP8 pipeline benchmark compares fused FlyDSL, native decode with separate matmul, and Torch emulation from the same quantized inputs. [MXFP8 measurements](lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/results/README.md)
+
+The [NVFP4 matmul tuning lesson](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/04-tune-matmul/README.md) measures how taller tiles reuse decoded weights and where the unfused pipeline becomes faster on two Qwen projections.
 
 The GPU check covers padding, aliasing, scalar and nested coordinates, full and subset composition, coalescing (including size-1 and unmergeable cases), every position across all four 2-D divide groupings, and actual loads through sliced 1-D and 2-D tensor views. The selected matrix tile returns values from offsets `20,21,22,23,28,29,30,31`.
 

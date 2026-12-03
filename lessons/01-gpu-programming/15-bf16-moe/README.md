@@ -37,4 +37,4 @@ You can run any stage with a FlyDSL and ROCm environment.
 
 Add `--tune` for tile, traversal, prefetch, and GEMV K-lane candidates. Add `--trace /tmp/moe-traces` for per-kernel GPU traces. See the [gfx1151 results](results/README.md) for timing scope and comparisons.
 
-[Previous · Quantized matmul](../14-quantized-matmul/README.md) · [GPU programming](../README.md)
+[Previous · Quantized matmul](../14-quantized-matmul/README.md) · [GPU programming](../README.md) · [Next · Attention decode](../16-attention/README.md)

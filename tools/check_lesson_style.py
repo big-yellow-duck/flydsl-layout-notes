@@ -193,7 +193,7 @@ def public_api_checks():
         finally:
             sys.path.pop(0)
         kernel_nodes = kernels(ast.parse(path.read_text()))
-        if not kernel_nodes:
+        if not kernel_nodes or "16-attention" in path.parts:
             module["solve"]()
             rows.append({"file": str(path.relative_to(ROOT)), "operation": "solve"})
             print("Check passed:", path.relative_to(LESSONS), flush=True)

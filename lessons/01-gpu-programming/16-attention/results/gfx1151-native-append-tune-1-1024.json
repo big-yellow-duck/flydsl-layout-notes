@@ -1,0 +1,470 @@
+{
+  "gpu": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "hip": "7.16.26385",
+  "torch": "2.13.0+rocm10.1.0",
+  "flydsl": "0.5.3",
+  "timer": "GPU events around graph replay",
+  "vllm": "0.1.dev26668+g1c063d6e2.rocm101",
+  "amd-aiter": "0.1.1.dev4+gfefed2a4d.d20261202",
+  "triton": "3.8.0+git669b31ac.rocm10.1.0",
+  "model": "Qwen3.8-27B full attention",
+  "query_heads": 24,
+  "kv_heads": 4,
+  "head_dim": 256,
+  "seed": 26701,
+  "page_size": 16,
+  "poison_tail": false,
+  "append_preparation": "slot lookup in graph",
+  "nodes": 12,
+  "rounds": 7,
+  "replays": 5,
+  "cases": {
+    "1:1024": {
+      "flydsl-wmma-p2-q0-v0-m4-clamped": {
+        "median_us": 18.8217,
+        "samples_us": [
+          17.3596,
+          18.9513,
+          18.9607,
+          18.8217,
+          17.4284,
+          18.8792,
+          17.3115
+        ]
+      },
+      "flydsl-wmma-p2-q0-v0-m4-clamped-fused-append": {
+        "median_us": 20.3353,
+        "samples_us": [
+          21.3767,
+          19.8023,
+          20.3353,
+          19.8096,
+          19.9553,
+          21.4401,
+          21.3961
+        ]
+      },
+      "flydsl-wmma-p4-q0-v0-m4-clamped": {
+        "median_us": 17.7409,
+        "samples_us": [
+          18.3856,
+          18.4156,
+          17.2574,
+          17.7409,
+          17.2347,
+          18.3842,
+          17.2106
+        ]
+      },
+      "flydsl-wmma-p4-q0-v0-m4-clamped-fused-append": {
+        "median_us": 26.2481,
+        "samples_us": [
+          26.9842,
+          26.393,
+          25.6496,
+          25.7331,
+          26.2481,
+          27.1812,
+          25.8233
+        ]
+      },
+      "flydsl-wmma-p8-q0-v0-m4-clamped": {
+        "median_us": 21.5443,
+        "samples_us": [
+          21.4535,
+          21.4789,
+          21.8075,
+          22.426,
+          21.5443,
+          22.3619,
+          21.4889
+        ]
+      },
+      "flydsl-wmma-p8-q0-v0-m4-clamped-fused-append": {
+        "median_us": 40.6426,
+        "samples_us": [
+          40.4269,
+          42.2764,
+          40.4476,
+          40.5257,
+          40.829,
+          41.8169,
+          40.6426
+        ]
+      },
+      "aiter-unified": {
+        "median_us": 37.3068,
+        "samples_us": [
+          37.2768,
+          37.2487,
+          37.8592,
+          37.7517,
+          37.7978,
+          36.9842,
+          37.3068
+        ]
+      },
+      "vllm-segmented": {
+        "median_us": 24.8501,
+        "samples_us": [
+          25.498,
+          24.832,
+          25.186,
+          24.5361,
+          24.8501,
+          25.357,
+          24.4199
+        ]
+      },
+      "aiter-paged": {
+        "median_us": 82.0039,
+        "samples_us": [
+          81.688,
+          83.1535,
+          82.0039,
+          82.7828,
+          81.2518,
+          83.3372,
+          81.6078
+        ]
+      },
+      "vllm-segmented-candidate-0": {
+        "median_us": 24.7546,
+        "samples_us": [
+          25.1453,
+          24.6363,
+          25.5795,
+          25.3283,
+          24.472,
+          24.7546,
+          24.4613
+        ],
+        "config": {
+          "bm": 16,
+          "bn": 32,
+          "bk": 256,
+          "splits": 16,
+          "warps": 4,
+          "stages": 1,
+          "kv_upcast": "normal",
+          "waves_per_eu": 2,
+          "reduce_d": 64,
+          "reduce_warps": 4
+        }
+      },
+      "vllm-segmented-candidate-1": {
+        "median_us": 28.0075,
+        "samples_us": [
+          27.4384,
+          28.1538,
+          27.3977,
+          28.0075,
+          27.3055,
+          28.0396,
+          28.0182
+        ],
+        "config": {
+          "bm": 16,
+          "bn": 32,
+          "bk": 256,
+          "splits": 8,
+          "warps": 4,
+          "stages": 1,
+          "kv_upcast": "normal",
+          "waves_per_eu": 2,
+          "reduce_d": 64,
+          "reduce_warps": 4
+        }
+      },
+      "vllm-segmented-candidate-2": {
+        "median_us": 39.1791,
+        "samples_us": [
+          39.3,
+          38.5472,
+          39.4523,
+          38.5185,
+          38.5065,
+          39.3568,
+          39.1791
+        ],
+        "config": {
+          "bm": 16,
+          "bn": 32,
+          "bk": 256,
+          "splits": 4,
+          "warps": 4,
+          "stages": 1,
+          "kv_upcast": "normal",
+          "waves_per_eu": 2,
+          "reduce_d": 64,
+          "reduce_warps": 4
+        }
+      },
+      "vllm-segmented-candidate-3": {
+        "median_us": 106.347,
+        "samples_us": [
+          105.975,
+          106.0898,
+          106.9709,
+          106.1994,
+          106.347,
+          106.3824,
+          106.4278
+        ],
+        "config": {
+          "bm": 16,
+          "bn": 32,
+          "bk": 256,
+          "splits": 1,
+          "warps": 4,
+          "stages": 1,
+          "kv_upcast": "normal",
+          "waves_per_eu": 2,
+          "reduce_d": 64,
+          "reduce_warps": 4
+        }
+      },
+      "vllm-segmented-candidate-4": {
+        "median_us": 26.1212,
+        "samples_us": [
+          25.7358,
+          25.5688,
+          26.1212,
+          27.5299,
+          25.6069,
+          27.4812,
+          27.4852
+        ],
+        "config": {
+          "bm": 16,
+          "bn": 64,
+          "bk": 128,
+          "splits": 16,
+          "warps": 4,
+          "stages": 1,
+          "kv_upcast": "normal",
+          "waves_per_eu": 2,
+          "reduce_d": 64,
+          "reduce_warps": 4
+        }
+      },
+      "vllm-segmented-candidate-5": {
+        "median_us": 27.0196,
+        "samples_us": [
+          27.8933,
+          28.1271,
+          27.0196,
+          26.8593,
+          26.8526,
+          26.8453,
+          27.91
+        ],
+        "config": {
+          "bm": 32,
+          "bn": 32,
+          "bk": 64,
+          "splits": 16,
+          "warps": 4,
+          "stages": 2,
+          "kv_upcast": "normal",
+          "waves_per_eu": 2,
+          "reduce_d": 64,
+          "reduce_warps": 4
+        }
+      },
+      "vllm-segmented-candidate-6": {
+        "median_us": 33.6745,
+        "samples_us": [
+          33.6745,
+          33.2082,
+          33.3699,
+          33.3846,
+          35.9816,
+          36.031,
+          33.8748
+        ],
+        "config": {
+          "bm": 32,
+          "bn": 64,
+          "bk": 64,
+          "splits": 16,
+          "warps": 4,
+          "stages": 1,
+          "kv_upcast": "normal",
+          "waves_per_eu": 2,
+          "reduce_d": 64,
+          "reduce_warps": 4
+        }
+      },
+      "vllm-segmented-candidate-7": {
+        "median_us": 59.7335,
+        "samples_us": [
+          59.7335,
+          61.0775,
+          61.173,
+          60.1029,
+          59.318,
+          59.2179,
+          59.1912
+        ],
+        "config": {
+          "bm": 64,
+          "bn": 32,
+          "bk": 128,
+          "splits": 16,
+          "warps": 4,
+          "stages": 1,
+          "kv_upcast": "normal",
+          "waves_per_eu": 6,
+          "reduce_d": 64,
+          "reduce_warps": 4
+        }
+      },
+      "vllm-segmented-candidate-8": {
+        "median_us": 103.6271,
+        "samples_us": [
+          106.6149,
+          109.6628,
+          103.8114,
+          98.2393,
+          98.6602,
+          98.2741,
+          103.6271
+        ],
+        "config": {
+          "bm": 128,
+          "bn": 32,
+          "bk": 128,
+          "splits": 16,
+          "warps": 8,
+          "stages": 1,
+          "kv_upcast": "normal",
+          "waves_per_eu": 6,
+          "reduce_d": 64,
+          "reduce_warps": 4
+        }
+      },
+      "vllm-segmented-candidate-9": {
+        "median_us": 25.4873,
+        "samples_us": [
+          25.4873,
+          25.4258,
+          25.4138,
+          25.9362,
+          25.5461,
+          25.3651,
+          26.5186
+        ],
+        "config": {
+          "bm": 16,
+          "bn": 64,
+          "bk": 128,
+          "splits": 8,
+          "warps": 4,
+          "stages": 1,
+          "kv_upcast": "normal",
+          "waves_per_eu": 2,
+          "reduce_d": 64,
+          "reduce_warps": 4
+        }
+      },
+      "vllm-segmented-candidate-10": {
+        "median_us": 31.0835,
+        "samples_us": [
+          30.8089,
+          31.8015,
+          31.0835,
+          30.8216,
+          31.5169,
+          30.8443,
+          31.8129
+        ],
+        "config": {
+          "bm": 32,
+          "bn": 32,
+          "bk": 64,
+          "splits": 8,
+          "warps": 4,
+          "stages": 2,
+          "kv_upcast": "normal",
+          "waves_per_eu": 2,
+          "reduce_d": 64,
+          "reduce_warps": 4
+        }
+      },
+      "vllm-segmented-candidate-11": {
+        "median_us": 32.0206,
+        "samples_us": [
+          32.6011,
+          32.2644,
+          32.5209,
+          32.0206,
+          31.8589,
+          31.5597,
+          31.4976
+        ],
+        "config": {
+          "bm": 16,
+          "bn": 32,
+          "bk": 256,
+          "splits": 16,
+          "warps": 4,
+          "stages": 1,
+          "kv_upcast": "normal",
+          "waves_per_eu": 6,
+          "reduce_d": 64,
+          "reduce_warps": 4
+        }
+      },
+      "vllm-segmented-candidate-12": {
+        "median_us": 38.2059,
+        "samples_us": [
+          37.8966,
+          38.2059,
+          41.8757,
+          41.7915,
+          37.7797,
+          41.8376,
+          38.1999
+        ],
+        "config": {
+          "bm": 16,
+          "bn": 32,
+          "bk": 256,
+          "splits": 16,
+          "warps": 4,
+          "stages": 2,
+          "kv_upcast": "normal",
+          "waves_per_eu": 2,
+          "reduce_d": 64,
+          "reduce_warps": 4
+        }
+      },
+      "vllm-segmented-candidate-13": {
+        "median_us": 25.2341,
+        "samples_us": [
+          24.9843,
+          25.7959,
+          25.2341,
+          24.7245,
+          24.6971,
+          25.6122,
+          25.5554
+        ],
+        "config": {
+          "bm": 16,
+          "bn": 32,
+          "bk": 256,
+          "splits": 16,
+          "warps": 4,
+          "stages": 1,
+          "kv_upcast": "normal",
+          "waves_per_eu": 2,
+          "reduce_d": 256,
+          "reduce_warps": 4
+        }
+      }
+    }
+  }
+}

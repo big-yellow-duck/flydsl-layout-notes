@@ -70,7 +70,7 @@ For standalone scale reuse, lane `t` owns one aligned group of 32 K values, so i
 
 For checkpoint rows `W[N,K]`, read the nibble of `packed[n, k // 2]` and the E4M3FN byte at `scales[n, k // 16]`. Apply the block scale before the FP32 tensor multiplier. A full group reads nine bytes of weights and scales and writes 32 bytes of BF16 output. [Standalone NVFP4 format](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/01-nvfp4-format/README.md)
 
-Keep the E2M1 nibble address and use `b_scales[k // 16, n]` for the E4M3FN block scale. Multiply the decoded E2M1 value by the decoded block scale and `b_tensor_scale[0]` in FP32 before converting B to BF16. [Step 05](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/05-scale-reuse/README.md) reuses the decoded scale values across the K slots in a lane’s scale group. [NVFP4 W4A16](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/README.md)
+The unfused matmul contracts K through the transposed view of dense BF16 `W`. The fused matmul reuses one decoded scale across two LUT words and feeds the tile directly to WMMA. [NVFP4 W4A16 matmul](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/README.md)
 
 ### MXFP8 block scales
 
@@ -141,3 +141,15 @@ In [BF16 matmul stage 16](lessons/01-gpu-programming/13-matmul/16-right-register
 [BF16 MoE](lessons/01-gpu-programming/15-bf16-moe/README.md) uses the same tiled-copy plan to partition the LDS destination and its identity coordinate view. The coordinate selects a worklist row and K position. Look up the original route ID to find the token row to gather, then use `flat_divide` and `slice` to select the K chunk. B's expert view keeps its physical row stride when split into gate and up views.
 
 For direct GEMV, decode a thread with `idx2crd` on the `(wave, K lane, column)` layout. With four K lanes and eight columns per wave, `fx.shuffle_xor` with offsets 8 and 16 joins the four partial dots while preserving each lane's column.
+
+### Attention decode
+
+| Operation | Coordinate or reduction to track |
+| --- | --- |
+| Gated DeltaNet | A value row of `(slot, value_head, V, K)` keeps its K channels through decay, `state @ k`, the rank-one correction, and `state @ q`. |
+| Paged K/V | Logical token `t` reads `table[request, t // page_size]` at row `t % page_size`. |
+| Online softmax | For a new maximum `m`, multiply the old denominator and numerator by `exp2(old_m - m)`. |
+| Split-KV | Keep each split's maximum, denominator, and numerator. Rescale them to a common maximum before summing. |
+| Inkling local attention | The distance `query_position - key_position` chooses a projection column. The sink adds a logit paired with a zero value vector. |
+
+[Attention examples](lessons/01-gpu-programming/16-attention/README.md)

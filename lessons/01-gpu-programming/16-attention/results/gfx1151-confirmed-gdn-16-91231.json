@@ -1,0 +1,82 @@
+{
+  "gpu": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "hip": "7.16.26385",
+  "torch": "2.13.0+rocm10.1.0",
+  "flydsl": "0.5.3",
+  "timer": "GPU events around graph replay",
+  "vllm": "0.1.dev26668+g1c063d6e2.rocm101",
+  "amd-aiter": "0.1.1.dev4+gfefed2a4d.d20261202",
+  "triton": "3.8.0+git669b31ac.rocm10.1.0",
+  "model": {
+    "key_heads": 16,
+    "value_heads": 48,
+    "head_dim": 128
+  },
+  "seed": 91231,
+  "convolution_products": {
+    "flydsl": "fp32",
+    "triton": "bf16 toward zero"
+  },
+  "nodes": 32,
+  "rounds": 13,
+  "replays": 6,
+  "cases": {
+    "16": {
+      "flydsl-t512-k32-v2-d0-l2-s2-b0-parallel-dot-streamed-state-prepare8-vector1-minwaves8-dpp-vector-norm1-bf16-qk": {
+        "median_us": 456.8192,
+        "samples_us": [
+          456.712,
+          456.7584,
+          457.7088,
+          457.2637,
+          456.7423,
+          456.7327,
+          456.7552,
+          456.8714,
+          457.1202,
+          456.996,
+          456.8192,
+          457.1557,
+          456.6653
+        ]
+      },
+      "vllm-packed-triton": {
+        "median_us": 544.4766,
+        "samples_us": [
+          544.2109,
+          544.1625,
+          544.1641,
+          544.5899,
+          543.744,
+          544.7985,
+          545.0535,
+          544.3184,
+          544.4766,
+          544.0549,
+          544.6042,
+          544.6828,
+          548.2535
+        ]
+      },
+      "aiter-8549-tuned": {
+        "median_us": 459.1034,
+        "samples_us": [
+          458.6944,
+          461.4216,
+          461.5431,
+          459.4949,
+          458.9572,
+          459.0351,
+          460.9933,
+          458.5496,
+          461.6863,
+          458.7961,
+          458.9794,
+          459.1034,
+          461.2177
+        ]
+      }
+    }
+  }
+}

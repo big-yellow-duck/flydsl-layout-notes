@@ -59,6 +59,11 @@ assets/
         │   ├── 02-dequant-matmul/
         │   └── 03-fused-dequant-matmul/
         └── 03-nvfp4-w4a16/
+            ├── 01-nvfp4-format/
+            ├── 02-dequant-matmul/
+            ├── 03-fused-dequant-matmul/
+            ├── 04-tune-matmul/
+            └── results/baselines/
 ```
 
 Stage 05 includes `tiled-mma-waves.svg` and its PNG preview, showing the four wave32 groups in a 32×32 output block.
@@ -101,4 +106,6 @@ Stage 15 includes the `mixed-width-tail` SVG/PNG pair. Regenerate with `python3 
 
 Lesson 14.1 includes the `block-scales`, `scalar-decode`, `mxfp4-w4a16`, and `register-lookup` SVG/PNG pairs. Regenerate them with `python3 tools/draw_mxfp4_lesson.py`.
 
-Lesson 14.3 includes five SVG/PNG pairs for the NVFP4 format, scalar trace, fused lane ownership, register lookup, and decoded-scale reuse. Regenerate them with `python3 tools/draw_nvfp4_lesson.py`.
+Lesson 14.3 includes SVG/PNG pairs for the NVFP4 format, scalar trace, fused lane ownership, register lookup, and decoded-scale reuse. The matmul tuning figure compares B reuse across 64- and 128-row tiles. Regenerate them with `python3 tools/draw_nvfp4_lesson.py`.
+
+Lesson 16 includes SVG/PNG pairs for the recurrent state row, fused GDN ownership, logical page translation, split softmax partials, wave32 WMMA ownership, and relative-bias window. Regenerate them with `python3 tools/draw_attention_lessons.py`.
