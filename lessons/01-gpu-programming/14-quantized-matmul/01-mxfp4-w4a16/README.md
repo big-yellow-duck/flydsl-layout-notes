@@ -9,5 +9,6 @@ Start with [stage 15's BF16 matmul](../../13-matmul/15-edge-load-widths/README.m
 | [03 · Fuse decode into BF16 matmul](03-fused-dequant-matmul/README.md) | Use the same LUT during B staging and feed WMMA from LDS or registers. |
 | [04 · Tune matmul across M](04-tune-matmul/README.md) | Reuse decoded B across taller M tiles and choose between fused and two-launch matmul for the Quark projections. |
 | [05 · Remove LDS bank conflicts](05-lds-bank-conflicts/README.md) | Tune baseline, padded, and padded/swizzled LDS rows with `b_lds_mode`. |
+| [06 · Repack weights once](06-repacked-weights/README.md) | Store eight-weight words across neighboring channels and reuse the prepared weights on each forward. |
 
 [Previous · Mixed-width BF16 edge loads](../../13-matmul/15-edge-load-widths/README.md) · [Quantized matmul](../README.md) · [Next · Read an MXFP4 weight](01-mxfp4-format/README.md)

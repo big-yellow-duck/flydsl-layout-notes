@@ -66,6 +66,8 @@ For the [1024³ matmul series](lessons/01-gpu-programming/13-matmul/README.md), 
 
 For standalone scale reuse, lane `t` owns one aligned group of 32 K values, so it reads scale slot `t` within the tile once. Its four LUT words start at byte offsets `0, 4, 8, 12` within the lane's packed fragment. [One scale per lane](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/05-scale-reuse/README.md)
 
+For repeated MXFP4 forwards, group each channel’s packed K row into four-byte words, then store the words contiguously as `[K/8,N,4]` and the scales as `[K/32,N]`. The word for channel `n` at K position `k` starts at byte `((k//8)*N+n)*4`. [Repack MXFP4 weights once](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/06-repacked-weights/README.md)
+
 ### NVFP4 W4A16 weights
 
 For checkpoint rows `W[N,K]`, read the nibble of `packed[n, k // 2]` and the E4M3FN byte at `scales[n, k // 16]`. Apply the block scale before the FP32 tensor multiplier. A full group reads nine bytes of weights and scales and writes 32 bytes of BF16 output. [Standalone NVFP4 format](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/01-nvfp4-format/README.md)

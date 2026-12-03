@@ -291,6 +291,22 @@ def lds_bank_groups():
     d.save(f"{BASE}/05-lds-bank-conflicts/lds-bank-groups")
 
 
+def repacked_words():
+    d = Diagram(380, "One eight-weight word per channel at K = 32")
+    describe(d, "The same four bytes for channel 1 move from byte offset 64 in the "
+             "checkpoint to 1076 in the prepared weights. Lane 1 reads them in one word.")
+    d.text(32, 68, "N = 67 channels, K = 96 weights per channel. Cells show byte offsets.", 20)
+    for lane in range(4):
+        x = 300 + 151 * lane
+        d.text(x + 12, 120, f"Channel {lane}", 18)
+        d.cell(x, 166, 16 + 48 * lane, GOLD if lane == 1 else BLUE, 140)
+        d.cell(x, 237, 1072 + 4 * lane, GOLD if lane == 1 else TEAL, 140)
+    d.text(32, 174, "Checkpoint word start", 20)
+    d.text(32, 245, "Repacked word start", 20)
+    d.text(32, 312, "Lane 1 reads [64, 65, 66, 67]. Its E8M0 scale is at byte 68 in the scale buffer.", 19)
+    d.save(f"{BASE}/06-repacked-weights/word-major")
+
+
 def paired_k_staging():
     d = Diagram(377, "Lane 3 reads two K words in one eight-byte copy")
     describe(d, "Byte offsets 24 to 31 contain two words for channels 24 to 31. "
@@ -323,3 +339,4 @@ if __name__ == "__main__":
     reuse_across_m_tiles()
     decode_between_wmma()
     lds_bank_groups()
+    repacked_words()

@@ -401,6 +401,7 @@ def practice_checks(output, skipped=()):
             relative = path.relative_to(ROOT)
             label = "-".join(relative.parts[1:]).replace(".py", "") + "-" + kind
             log = output / (label + ".log")
+            run_dir = path.parent
             with tempfile.NamedTemporaryFile(
                 "w", prefix="_style_check_", suffix=".py", dir=path.parent
             ) as temp:
@@ -416,10 +417,22 @@ def practice_checks(output, skipped=()):
                         "-c",
                         f'import runpy;runpy.run_path({temp.name!r},run_name="__main__",init_globals={{"_COURSE_CHECK_ONLY":True}})',
                     ]
+                    # Check the two-part repack exercise with a temporary completed
+                    # prerequisite. The learner's files stay in their original state.
+                    prerequisite = path.with_name("practice-repack.py")
+                    if path.name == "practice.py" and prerequisite.is_file():
+                        run_dir = output / label
+                        run_dir.mkdir(exist_ok=True)
+                        (run_dir / prerequisite.name).write_text(
+                            complete_practice(
+                                prerequisite.read_text(),
+                                path.with_name("solution.py").read_text(),
+                            )
+                        )
                 with log.open("w") as stream:
                     result = subprocess.run(
                         command,
-                        cwd=path.parent,
+                        cwd=run_dir,
                         stdout=stream,
                         stderr=subprocess.STDOUT,
                         timeout=180,

@@ -100,4 +100,4 @@ An eight-lane K32 store covers four words from each of two rows. Mapping logical
 
 </details>
 
-[Previous · Tune MXFP4 matmul](../04-tune-matmul/README.md) · [MXFP4 W4A16](../README.md) · [Next · MXFP8 format](../../02-mxfp8-blockscale/01-mxfp8-format/README.md)
+[Previous · Tune MXFP4 matmul](../04-tune-matmul/README.md) · [MXFP4 W4A16](../README.md) · [Next · Repack weights once](../06-repacked-weights/README.md)

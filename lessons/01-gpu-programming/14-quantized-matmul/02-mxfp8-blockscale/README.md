@@ -10,4 +10,4 @@ MXFP8 stores an FP8 value per byte and shares one E8M0 scale across 32 values. T
 
 The pipeline benchmark times GPU graph nodes from the original FP8 and E8M0 tensors through the final BF16 output. It compares fused FlyDSL, two standalone FlyDSL decodes followed by `torch.matmul`, and TorchInductor decode followed by `torch.matmul`. The standalone decoder measurements time the FP8-to-BF16 conversion by itself. [Measurements and commands](results/README.md)
 
-[Previous · Remove MXFP4 LDS bank conflicts](../01-mxfp4-w4a16/05-lds-bank-conflicts/README.md) · [Quantized matmul](../README.md) · [Start · MXFP8 format](01-mxfp8-format/README.md)
+[Previous · Repack MXFP4 weights once](../01-mxfp4-w4a16/06-repacked-weights/README.md) · [Quantized matmul](../README.md) · [Start · MXFP8 format](01-mxfp8-format/README.md)

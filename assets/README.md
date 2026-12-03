@@ -55,7 +55,8 @@ assets/
         │   ├── 02-dequant-matmul/
         │   ├── 03-fused-dequant-matmul/
         │   ├── 04-tune-matmul/
-        │   └── 05-lds-bank-conflicts/
+        │   ├── 05-lds-bank-conflicts/
+        │   └── 06-repacked-weights/
         ├── 02-mxfp8-blockscale/
         │   ├── 01-mxfp8-format/
         │   ├── 02-dequant-matmul/

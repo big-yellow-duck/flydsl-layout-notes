@@ -16,6 +16,10 @@ Lesson 05 puts the K32 row swizzle in the LDS layout, where the staging and WMMA
 
 The three-mode lesson 05 tuner compares the checkpoint-to-output graph with AITER PR #8835 on the same weights. The comparison also times the PR with reusable prepared weights. [Full operator timings and winning schedules](results/lesson05-vs-aiter-full-graph-gfx1151.md)
 
+## Repacked MXFP4 inference
+
+Lesson 06 selects the tile and LDS mode using prepared weights. The three-way inference benchmark runs the selected lesson 05 and 06 schedules alongside AITER PR #8835 on the same GPU and measures load-time repacks separately. [Lesson 06 tuning](results/lesson06-tuned-gfx1151.md) · [Three-way forward timings](results/tuned-inference-gfx1151.md)
+
 ## Archived interleaved decode
 
 The [interleave-dequant archive](interleave-dequant/README.md) contains the former lesson 05 walkthrough, practice, solution, and diagram.

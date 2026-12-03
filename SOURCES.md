@@ -632,6 +632,10 @@ The first padded experiment adds eight BF16 elements to each LDS B row and excha
 
 Lesson 05 exposes `b_lds_mode` for baseline, padding, and padding with a row swizzle. The expanded gfx1151 sweep with FlyDSL 0.4.1 compares these modes against swizzle only across 85 settings and a separate 64 KiB capacity case. The earlier 360-dispatch capture used the historical K32-swizzled/K64-linear policy. [Lesson 05](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/05-lds-bank-conflicts/README.md) · [Four-mode comparison](experiments/mxfp4-w4a16-optimization/results/four-lds-layouts-gfx1151.md) · [Historical capture](experiments/mxfp4-w4a16-optimization/results/default-lds-gfx1151.md)
 
+### Prepared MXFP4 weight words
+
+Lesson 14.1.6 prepares compact E2M1 words and E8M0 scales once per layer, then reads them using 32-bit and 8-bit buffer copies. The worked example uses FlyDSL 0.4.1 on gfx1151. AITER PR #8835 provides a second example of a prepare-once interface with a different nibble layout. [Lesson 06](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/06-repacked-weights/README.md) · [AITER public API](https://github.com/ROCm/aiter/blob/fefed2a4dc1e533cdea5e3cc7ad6e1fc2c4c7c33/aiter/ops/flydsl/gemm_mxfp4_w4a16.py)
+
 ## Fused arithmetic and register lookup lesson sweep (2026-11-26)
 
 The archived arithmetic and LUT kernels share packed staging and BF16 WMMA. The arithmetic decoder calculates E2M1 magnitudes from the fields, while the LUT decoder uses two register lookups per packed word. The worked lookup expands eight weights with one BF16 activation equal to 1. [Arithmetic staging walkthrough](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/results/fused-arithmetic.md) · [Register lookup walkthrough](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/03-fused-dequant-matmul/README.md) · [AMD RDNA 3.5 ISA](https://www.amd.com/content/dam/amd/en/documents/radeon-tech-docs/instruction-set-architectures/rdna35_instruction_set_architecture.pdf)
