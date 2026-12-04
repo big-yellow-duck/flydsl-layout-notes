@@ -308,6 +308,29 @@ def repacked_words():
     d.save(f"{BASE}/06-repacked-weights/word-major")
 
 
+def double_buffered_lds():
+    d = Diagram(378, "Three K tiles alternate between two LDS slots")
+    describe(
+        d,
+        "Follow the first workgroup of the 33 by 67 by 96 matmul. "
+        "Each slot carries one 32 by 32 activation tile and one 64 by 32 weight tile.",
+    )
+    d.text(32, 72, "Prime slot 0 with K positions 0–31 before entering the loop.", 20)
+    rows = (
+        ("Compute", ("K = 0–31", "K = 32–63", "K = 64–95"), BLUE),
+        ("Read LDS slot", ("0", "1", "0"), GOLD),
+        ("Publish next to", ("slot 1", "slot 0", "drain"), TEAL),
+    )
+    for index, (label, values, color) in enumerate(rows):
+        y = 125 + index * 55
+        d.text(32, y + 9, label, 20)
+        for column, value in enumerate(values):
+            d.cell(274 + column * 210, y, value, color, 196)
+    d.text(32, 300, "Wait after each publication before consuming the new slot.", 19)
+    d.text(32, 333, "Each padded slot uses 2,560 bytes for A and 5,120 bytes for B.", 19)
+    d.save(f"{BASE}/07-double-buffered-lds/layout")
+
+
 def paired_k_staging():
     d = Diagram(377, "Lane 3 reads two K words in one eight-byte copy")
     describe(d, "Byte offsets 24 to 31 contain two words for channels 24 to 31. "
@@ -416,3 +439,4 @@ if __name__ == "__main__":
     decode_between_wmma()
     lds_bank_groups()
     repacked_words()
+    double_buffered_lds()

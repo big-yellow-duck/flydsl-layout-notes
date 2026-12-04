@@ -68,6 +68,8 @@ For standalone scale reuse, lane `t` owns one aligned group of 32 K values, so i
 
 For repeated MXFP4 forwards, group each channel’s packed K row into four-byte words, then store the words contiguously as `[K/8,N,4]` and the scales as `[K/32,N]`. The word for channel `n` at K position `k` starts at byte `((k//8)*N+n)*4`. [Repack MXFP4 weights once](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/06-repacked-weights/README.md)
 
+The repacked W4A16 kernel selects each shared operand's slot with `relative_tile % lds_buffers`. A second slot removes the barrier before overwriting the current slot and doubles the padded LDS allocation. [Double-buffer the LDS stage](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/07-double-buffered-lds/README.md)
+
 ### MXFP4 W4A8 on RDNA 4
 
 Each lane supplies eight E4M3FN values per operand for a 16×16×16 WMMA. Lanes 0 and 16 supply successive eight-position K slices for the same channel. Accumulation uses FP32 and the output uses BF16. [FP8 fragment example](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna4/w4a8/03-fused-dequant-matmul/README.md)

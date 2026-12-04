@@ -82,4 +82,4 @@ Word group 5 for channel 1 starts at byte `(5*67 + 1)*4 = 1344`. Both K=32 and K
 
 </details>
 
-[Previous · Remove LDS bank conflicts](../05-lds-bank-conflicts/README.md) · [MXFP4 W4A16](../README.md) · [Next · MXFP8 format](../../../../mxfp8/format/README.md)
+[Previous · Remove LDS bank conflicts](../05-lds-bank-conflicts/README.md) · [MXFP4 W4A16](../README.md) · [Next · Double-buffer the LDS stage](../07-double-buffered-lds/README.md)
