@@ -332,6 +332,27 @@ def public_api_checks():
                 ],
                 dtype=torch.bfloat16,
             )[:, :k]
+        elif operation in {
+            "matmul_nvfp4_padded_lds",
+            "matmul_nvfp4_repacked",
+        }:
+            a = torch.zeros((2, 32), dtype=torch.bfloat16, device="cuda")
+            a[0, 16] = 1
+            a[1, 15:17] = 1
+            packed = torch.tensor(
+                [[0x22] * 16, [0x44] * 16], dtype=torch.uint8, device="cuda"
+            )
+            scales = torch.tensor(
+                [[0x38, 0x3C], [0x38, 0x38]],
+                dtype=torch.uint8,
+                device="cuda",
+            )
+            multiplier = torch.tensor(0.5, device="cuda")
+            if operation.endswith("_repacked"):
+                args = (a, module["repack_nvfp4_weights"](packed, scales), multiplier)
+            else:
+                args = (a, packed, scales, multiplier)
+            reference = torch.tensor([[0.75, 1.0], [1.25, 2.0]], dtype=a.dtype)
         elif operation in ("dequantize_nvfp4", "matmul_nvfp4_w4a16"):
             a, b_packed, b_scales, b_tensor_scale = module["_trace_inputs"]()
             k = a.shape[1]

@@ -91,4 +91,4 @@ A 64-row tile needs four workgroups across M, so the slice is decoded four times
 
 </details>
 
-[Previous · Fused dequant and matmul](../03-fused-dequant-matmul/README.md) · [NVFP4 W4A16](../README.md) · [Next · BF16 MoE](../../../../../15-bf16-moe/README.md)
+[Previous · Fused dequant and matmul](../03-fused-dequant-matmul/README.md) · [NVFP4 W4A16](../README.md) · [Next · B staging in LDS](../05-lds-bank-conflicts/README.md)

@@ -1,12 +1,10 @@
 """Add measured projection schedules to the fused K32-scaled WMMA kernel."""
 
 import ctypes
-import json
 import math
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import pairwise
-from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -199,18 +197,15 @@ DOWN = (5120, 17408)
 GATE_UP = (34816, 5120)
 
 
-@lru_cache(maxsize=1)
-def _projection_routes():
-    archive = (
-        Path(__file__).resolve().parents[1] / "results/fused-projections-gfx1201.json"
-    )
-    routes = {}
-    for case in json.loads(archive.read_text())["cases"]:
-        m, n, k = case["shape"]
-        times = case["median_ms"]
-        route = min(("tile16", "tile64"), key=times.__getitem__)
-        routes.setdefault((n, k), {})[m] = route
-    return routes
+# Both projections selected the same routes in fused-projections-gfx1201.json.
+_PROJECTED_M_ROUTES = {
+    1: "tile16",
+    16: "tile16",
+    64: "tile64",
+    256: "tile64",
+    512: "tile64",
+    1024: "tile64",
+}
 
 
 def select_config(shape):
@@ -218,9 +213,9 @@ def select_config(shape):
     m, n, k = shape  # noqa: RUF059 (practice TODO)
     if min(shape) < 1:
         raise ValueError("M, N and K must be positive")
-    routes = _projection_routes().get((n, k))
-    if routes is None:
+    if (n, k) not in (DOWN, GATE_UP):
         return _starting_config(shape)
+    routes = _PROJECTED_M_ROUTES
     # TODO 1. Choose the next measured M bucket, capped at the last one.
     m_bucket = None
     if m_bucket is None:

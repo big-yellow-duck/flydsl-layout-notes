@@ -1,0 +1,67 @@
+--- a/solution.py
++++ b/solution.py
+@@ -69,7 +69,7 @@
+             0 if self.left_in_registers else self.group_tile_m * (self.stage_k + 8)
+         )
+         right_values = (
+-            0 if self.right_in_registers else self.stage_k * self.group_tile_n
++            0 if self.right_in_registers else (self.stage_k + 8) * self.group_tile_n
+         )
+         return 2 * self.wave_groups * (left_values + right_values)
+ 
+@@ -329,9 +329,11 @@
+ ):
+     WAVE_GROUPS = WAVE_GROUPS_M * WAVE_GROUPS_N
+ 
++    B_PITCH = STAGE_K + 8 if CHECKPOINT_NATIVE else STAGE_K
++
+     @fx.struct
+     class BSharedStorage:
+-        b: fx.Array[fx.BFloat16, WAVE_GROUPS * STAGE_K * GROUP_TILE_N, 16]
++        b: fx.Array[fx.BFloat16, WAVE_GROUPS * B_PITCH * GROUP_TILE_N, 16]
+ 
+     @fx.struct
+     class ASharedStorage:
+@@ -340,7 +342,7 @@
+     @fx.struct
+     class BothSharedStorage:
+         a: fx.Array[fx.BFloat16, WAVE_GROUPS * GROUP_TILE_M * (STAGE_K + 8), 16]
+-        b: fx.Array[fx.BFloat16, WAVE_GROUPS * STAGE_K * GROUP_TILE_N, 16]
++        b: fx.Array[fx.BFloat16, WAVE_GROUPS * B_PITCH * GROUP_TILE_N, 16]
+ 
+     if fx.const_expr(not LEFT_IN_REGISTERS and not RIGHT_IN_REGISTERS):
+         lds = fx.SharedAllocator().allocate(BothSharedStorage).peek()
+@@ -366,13 +368,13 @@
+     b_group_staging_view = None
+     if fx.const_expr(not RIGHT_IN_REGISTERS):
+         # Checkpoint lanes publish contiguous K chunks for one column.
+-        k_stride, n_stride = (1, STAGE_K) if CHECKPOINT_NATIVE else (GROUP_TILE_N, 1)
++        k_stride, n_stride = (1, B_PITCH) if CHECKPOINT_NATIVE else (GROUP_TILE_N, 1)
+         b_lds_all = lds.b.view(
+             fx.make_layout(
+                 (WAVE_GROUPS_M, WAVE_GROUPS_N, STAGE_K, GROUP_TILE_N),
+                 (
+-                    WAVE_GROUPS_N * STAGE_K * GROUP_TILE_N,
+-                    STAGE_K * GROUP_TILE_N,
++                    WAVE_GROUPS_N * B_PITCH * GROUP_TILE_N,
++                    B_PITCH * GROUP_TILE_N,
+                     k_stride,
+                     n_stride,
+                 ),
+@@ -829,7 +831,7 @@
+             fx.get_iter(b_group_staging_view),
+             fx.make_layout(
+                 (GROUP_TILE_N, STAGE_K),
+-                (STAGE_K, 1) if CHECKPOINT_NATIVE else (1, GROUP_TILE_N),
++                (STAGE_K + 8, 1) if CHECKPOINT_NATIVE else (1, GROUP_TILE_N),
+             ),
+         )
+         b_group_staging_transposed_tiled = fx.flat_divide(
+@@ -1106,6 +1108,7 @@
+                     destination = fx.make_view(
+                         fx.get_iter(b_group_staging_view)
+                         + group_id * NV_BLOCK_K
++                        + (group_id // CHECKPOINT_K_GROUPS) * 8
+                         + word_slot * 8,
+                         fx.make_layout(8, 1),
+                     )

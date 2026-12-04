@@ -13,6 +13,10 @@ def supports_lesson(path, arch):
         return arch == "gfx1201"
     if "rdna3" in path.parts:
         return arch in ("gfx1151", "gfx1152")
+    if "16-attention" in path.parts and (
+        "04-wmma-paged-decode" in path.parts or "05-inkling-relative-bias" in path.parts
+    ):
+        return arch.startswith("gfx11")
     return True
 
 
