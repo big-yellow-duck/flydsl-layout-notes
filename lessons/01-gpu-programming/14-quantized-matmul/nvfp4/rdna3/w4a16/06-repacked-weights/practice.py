@@ -1,9 +1,11 @@
 """Multiply BF16 by reusable NVFP4 weights with a fixed or runtime scale."""
 
 import ctypes
+import json
 import math
 from dataclasses import dataclass, replace
 from functools import lru_cache
+from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -446,13 +448,26 @@ _TUNED_FIXED_SCALE_CONFIGS = {
 }
 
 
+@lru_cache(maxsize=2)
+def _tuned_configs(fixed_scale):
+    # The retuning tool can install a newer schedule table alongside this file.
+    filename = "tuned-fixed-scale-gfx1151.json" if fixed_scale else "tuned-gfx1151.json"
+    try:
+        rows = json.loads(Path(__file__).with_name(filename).read_text())
+    except FileNotFoundError:
+        return _TUNED_FIXED_SCALE_CONFIGS if fixed_scale else _TUNED_CONFIGS
+    cls = TiledConfig if fixed_scale else Config
+    return {
+        tuple(map(int, shape.split(","))): cls(**row) for shape, row in rows.items()
+    }
+
+
 def default_config(shape, *, arch="gfx1151", fixed_scale=False):
     cls = TiledConfig if fixed_scale else Config
     if arch == "gfx1151":
         m, n, k = shape
         bucket = 1 if m == 1 else max(16, 1 << (m - 1).bit_length())
-        configs = _TUNED_FIXED_SCALE_CONFIGS if fixed_scale else _TUNED_CONFIGS
-        entry = configs.get((bucket, n, k))
+        entry = _tuned_configs(fixed_scale).get((bucket, n, k))
         if entry is not None:
             return entry
     return cls()

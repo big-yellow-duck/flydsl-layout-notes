@@ -30,7 +30,7 @@ The gfx1151 retune tested **670 distinct shape/configuration combinations** and 
 
 The full search selected padding for six buckets and padded swizzling for seven. Compared with the shipped lesson 04 fused kernel, lesson 05 reduced latency on both held-out seeds at all 19 tested powers of two across the two Qwen projections. The report includes per-seed comparisons, a geometry-matched lesson 04 control, a layout-only comparison, and LDS and scratch counters. [Retuning results](../../../../../../../experiments/nvfp4-staging/lesson05-retune.md)
 
-The launcher uses its built-in gfx1151 table to select the tile, wave layout, K schedule, A path, cache settings and B mode. M=1 has its own entry. M=2–16 uses the M=16 entry and larger M rounds up to the next measured power of two. Shapes outside these buckets use a generic fused configuration. Pass an explicit configuration to repeat the trace.
+The launcher uses the measured gfx1151 table to select the tile, wave layout, K schedule, A path, cache settings and B mode. It uses the built-in table when the retuning tool's JSON file is absent. M=1 has its own entry. M=2–16 uses the M=16 entry and larger M rounds up to the next measured power of two. Shapes outside these buckets use a generic fused configuration. Pass an explicit configuration to repeat the trace.
 
 ```python
 cfg = Config(stage_k=32, waves_per_group_n=1, k_unroll=1, split_k=1,

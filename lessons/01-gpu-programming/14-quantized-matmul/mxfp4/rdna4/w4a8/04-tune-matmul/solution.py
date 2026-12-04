@@ -1,10 +1,12 @@
 """Add measured projection schedules to the fused K32-scaled WMMA kernel."""
 
 import ctypes
+import json
 import math
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import pairwise
+from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -208,14 +210,32 @@ _PROJECTED_M_ROUTES = {
 }
 
 
+@lru_cache(maxsize=1)
+def _projection_routes():
+    archive = (
+        Path(__file__).resolve().parent.parent
+        / "results/fused-projections-gfx1201.json"
+    )
+    try:
+        cases = json.loads(archive.read_text())["cases"]
+    except FileNotFoundError:
+        return {DOWN: _PROJECTED_M_ROUTES, GATE_UP: _PROJECTED_M_ROUTES}
+    routes = {}
+    for case in cases:
+        m, n, k = case["shape"]
+        route = min(("tile16", "tile64"), key=case["median_ms"].__getitem__)
+        routes.setdefault((n, k), {})[m] = route
+    return routes
+
+
 def select_config(shape):
     """Use the next measured M bucket, capped at the largest measured M."""
     m, n, k = shape
     if min(shape) < 1:
         raise ValueError("M, N and K must be positive")
-    if (n, k) not in (DOWN, GATE_UP):
+    routes = _projection_routes().get((n, k))
+    if routes is None:
         return _starting_config(shape)
-    routes = _PROJECTED_M_ROUTES
     m_bucket = next((size for size in sorted(routes) if size >= m), max(routes))
     route = routes[m_bucket]
     rows = {"tile16": 16, "tile64": 64}[route]

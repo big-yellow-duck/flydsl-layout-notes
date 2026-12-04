@@ -1,9 +1,11 @@
 """Stage checkpoint NVFP4 weights in selectable B LDS layouts."""
 
 import ctypes
+import json
 import math
 from dataclasses import dataclass, replace
 from functools import lru_cache
+from pathlib import Path
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -217,11 +219,23 @@ _TUNED_CONFIGS = {
 }
 
 
+@lru_cache(maxsize=1)
+def _tuned_configs():
+    # The retuning tool can install a newer schedule table alongside this file.
+    try:
+        rows = json.loads(Path(__file__).with_name("tuned-gfx1151.json").read_text())
+    except FileNotFoundError:
+        return _TUNED_CONFIGS
+    return {
+        tuple(map(int, shape.split(","))): Config(**row) for shape, row in rows.items()
+    }
+
+
 def default_config(shape, *, arch="gfx1151"):
     if arch == "gfx1151":
         m, n, k = shape
         bucket = 1 if m == 1 else max(16, 1 << (m - 1).bit_length())
-        entry = _TUNED_CONFIGS.get((bucket, n, k))
+        entry = _tuned_configs().get((bucket, n, k))
         if entry is not None:
             return entry
     return Config()
