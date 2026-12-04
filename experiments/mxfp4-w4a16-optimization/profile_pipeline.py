@@ -26,11 +26,11 @@ import torch
 ROOT = Path(__file__).resolve().parents[2]
 LESSON = (
     ROOT
-    / "lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/benchmark_fused_arithmetic.py"
+    / "lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/benchmark_fused_arithmetic.py"
 )
 TUNING = (
     ROOT
-    / "lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/results/"
+    / "lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/results/"
     "gfx1152-20261117-register-unpack/tuning.json"
 )
 FUSED_TUNING = Path(__file__).resolve().parent / "results/20261117-fused-tuning.json"

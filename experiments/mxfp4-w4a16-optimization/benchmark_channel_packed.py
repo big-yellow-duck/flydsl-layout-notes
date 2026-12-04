@@ -34,7 +34,7 @@ def main():
     )
     args = parser.parse_args()
     torch.set_num_threads(4)
-    parent = QUANTIZED / "01-mxfp4-w4a16"
+    parent = QUANTIZED / "mxfp4/rdna3/w4a16"
     baseline = runpy.run_path(str(parent / "03-fused-dequant-matmul/solution.py"))
     lesson = runpy.run_path(str(Path(__file__).with_name("channel_packed_baseline.py")))
     bench = runpy.run_path(str(QUANTIZED / "benchmark.py"))

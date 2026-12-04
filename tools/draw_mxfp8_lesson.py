@@ -3,7 +3,8 @@
 from draw_lesson_visuals import BLUE, GOLD, TEAL, Diagram
 from draw_wave_tiles import describe
 
-BASE = "01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale"
+BASE = "01-gpu-programming/14-quantized-matmul/mxfp8/rdna3/w8a16"
+FORMAT = "01-gpu-programming/14-quantized-matmul/mxfp8/format"
 
 
 def draw_format():
@@ -21,7 +22,7 @@ def draw_format():
         d.card(x, 189, 284, f"K = {index}", raw, BLUE)
         d.text(x + 12, 305, value, 19)
     d.text(32, 351, "The scale group of coordinate k is k // 32.", 19)
-    d.save(f"{BASE}/01-mxfp8-format/01-dequant-1d/scale-boundary")
+    d.save(f"{FORMAT}/01-dequant-1d/scale-boundary")
 
 
 def draw_vector():
@@ -70,7 +71,7 @@ def draw_vector():
         "Complete spans use vector copies. A short span uses smaller copy atoms.",
         19,
     )
-    d.save(f"{BASE}/01-mxfp8-format/02-vector-dequant/scale-ownership")
+    d.save(f"{FORMAT}/02-vector-dequant/scale-ownership")
 
 
 def draw_unfused():

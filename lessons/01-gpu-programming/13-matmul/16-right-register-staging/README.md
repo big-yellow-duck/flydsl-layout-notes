@@ -57,7 +57,7 @@ On Radeon 8060S at `16×1×4096`, the matched 32-row MXFP4 LUT tile takes 8.63 �
 
 At `16×7×4097` and `128×16×4096`, tuned LDS wins for every quantized kernel in the original sweep. Row-major B lets each cooperative lane move up to eight adjacent values in one load. The direct gather can still coalesce requests across lanes, and each lane issues a small load for each K slot. Use the matched pair to see the effect of the route at fixed geometry. Choose a config from the separately tuned measurements. [Full small-N comparisons](results/README.md#original-staging-sweep)
 
-The broader NVFP4 sweep found B-register wins for LUT and scale reuse at `2×9×17` and `16×1×4096`. For scale reuse, tuned registers took 2.15 µs versus 2.30 µs for tuned LDS on the tiny case and 16.84 µs versus 17.30 µs on the single-column case. Each register choice beat its LDS finalist in all three verification rounds. MXFP8 selected LDS on all seven shapes in its separate sweep. [NVFP4 sweep](../../14-quantized-matmul/03-nvfp4-w4a16/results/README.md) · [MXFP8 sweep](../../14-quantized-matmul/02-mxfp8-blockscale/results/README.md#shape-tuning-with-b-registers)
+The broader NVFP4 sweep found B-register wins for LUT and scale reuse at `2×9×17` and `16×1×4096`. For scale reuse, tuned registers took 2.15 µs versus 2.30 µs for tuned LDS on the tiny case and 16.84 µs versus 17.30 µs on the single-column case. Each register choice beat its LDS finalist in all three verification rounds. MXFP8 selected LDS on all seven shapes in its separate sweep. [NVFP4 sweep](../../14-quantized-matmul/nvfp4/rdna3/w4a16/results/README.md) · [MXFP8 sweep](../../14-quantized-matmul/mxfp8/rdna3/w8a16/results/README.md#shape-tuning-with-b-registers)
 
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/16-right-register-staging/tune.py \
@@ -74,4 +74,4 @@ Lanes 4 and 20 read `16 * 7 + 4 = 116`. This value is their first K slot in stag
 
 </details>
 
-[Previous · Mixed-width edge loads](../15-edge-load-widths/README.md) · [BF16 matmul](../README.md) · [Next · Read an MXFP4 weight](../../14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/README.md)
+[Previous · Mixed-width edge loads](../15-edge-load-widths/README.md) · [BF16 matmul](../README.md) · [Next · Read an MXFP4 weight](../../14-quantized-matmul/mxfp4/format/README.md)

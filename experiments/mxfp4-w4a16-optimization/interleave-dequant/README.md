@@ -1,6 +1,6 @@
 # Archived · Interleave MXFP4 decode and WMMA
 
-The fused matmul prefetches packed words for the next K stage while the current BF16 tile is in LDS. Those packed words and scales can be decoded independently of the current WMMA accumulator. This lesson schedules that work between current-stage K steps and measures the effect on the tuned Qwen tiles. [Fused B staging](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/03-fused-dequant-matmul/README.md) · [Tile tuning](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/04-tune-matmul/README.md) · [AMD WMMA guide](https://gpuopen.com/learn/wmma_on_rdna3/)
+The fused matmul prefetches packed words for the next K stage while the current BF16 tile is in LDS. Those packed words and scales can be decoded independently of the current WMMA accumulator. This lesson schedules that work between current-stage K steps and measures the effect on the tuned Qwen tiles. [Fused B staging](../../../lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/03-fused-dequant-matmul/README.md) · [Tile tuning](../../../lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/04-tune-matmul/README.md) · [AMD WMMA guide](https://gpuopen.com/learn/wmma_on_rdna3/)
 
 ## Follow lane 0 from stage 0 to stage 1
 
@@ -18,7 +18,7 @@ The fixture selects K=0 and K=32 in every row, also selects K=48 in rows 16–32
 
 For step `i`, the fused kernel decodes slots in the half-open interval `[word_boundaries[i], word_boundaries[i+1])`. Integer division distributes `words_per_lane` over the `stage_k // 16` steps. `(0, 1, 2)` assigns one word to each of two steps. `(0, 0, 1)` gives step 0 an empty interval and assigns the only word to step 1.
 
-The fused loop uses the boundaries as compile-time values. Each BF16 register destination is indexed by its position within the eight-weight word and by its lane-local slot. [Fused kernel](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/03-fused-dequant-matmul/solution.py)
+The fused loop uses the boundaries as compile-time values. Each BF16 register destination is indexed by its position within the eight-weight word and by its lane-local slot. [Fused kernel](../../../lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/03-fused-dequant-matmul/solution.py)
 
 ```python
 # After fx.gemm for this current-stage K step.
@@ -94,4 +94,4 @@ Another wave could still be reading the current tile. An early store would allow
 
 </details>
 
-[MXFP4 W4A16](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/README.md) · [Experiment archive](../README.md)
+[MXFP4 W4A16](../../../lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/README.md) · [Experiment archive](../README.md)

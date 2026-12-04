@@ -2,7 +2,7 @@
 
 Former MXFP4 lesson 05. On the Radeon 8060S, building paired words inside the kernel increased checkpoint-to-output latency by 12.3–38.6% across the nine independently tuned shapes. The exercise below uses prepared words to illustrate the layout. [Tuned comparison](../README.md#independently-tuned-checkpoint-native-and-cooperative-fused-kernels)
 
-This layout illustration groups eight adjacent channels at each K position and places two of those words together during preparation. One eight-byte buffer copy then brings sixteen weights into a lane. Each word uses the same register LUT and shares eight scale bytes with the other word. [Checkpoint-native fused matmul](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/03-fused-dequant-matmul/README.md) · [Register LUT](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/03-register-lut/README.md)
+This layout illustration groups eight adjacent channels at each K position and places two of those words together during preparation. One eight-byte buffer copy then brings sixteen weights into a lane. Each word uses the same register LUT and shares eight scale bytes with the other word. [Checkpoint-native fused matmul](../../../lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/03-fused-dequant-matmul/README.md) · [Register LUT](../../../lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/03-register-lut/README.md)
 
 ## Prepare two K words for one lane
 

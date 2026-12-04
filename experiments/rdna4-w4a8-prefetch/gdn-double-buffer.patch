@@ -1,0 +1,102 @@
+--- a/solution.py
++++ b/solution.py
+@@ -230,4 +230,10 @@
+ 
+ def validate_config(config, shape=(16, 1024, 8192)):
++    if (
++        not config.left_in_registers
++        or config.right_in_registers
++        or config.lds_bytes * 2 > 65536
++    ):
++        raise ValueError("Experimental double buffer requires direct A and two shared B tiles")
+     bm, bn, bk = config.group_tile_m, config.group_tile_n, config.stage_k
+     if any(value <= 0 for value in (bm, bn, bk)):
+@@ -325,5 +331,5 @@
+     @fx.struct
+     class BSharedStorage:
+-        b: fx.Array[b_dtype, WAVE_GROUPS * B_LDS_STRIDE * GROUP_TILE_N, 16]
++        b: fx.Array[b_dtype, 2 * WAVE_GROUPS * B_LDS_STRIDE * GROUP_TILE_N, 16]
+ 
+     @fx.struct
+@@ -334,5 +340,5 @@
+     class BothSharedStorage:
+         a: fx.Array[operand_type, WAVE_GROUPS * GROUP_TILE_M * A_LDS_STRIDE, 16]
+-        b: fx.Array[b_dtype, WAVE_GROUPS * B_LDS_STRIDE * GROUP_TILE_N, 16]
++        b: fx.Array[b_dtype, 2 * WAVE_GROUPS * B_LDS_STRIDE * GROUP_TILE_N, 16]
+ 
+     if fx.const_expr(not LEFT_IN_REGISTERS and not RIGHT_IN_REGISTERS):
+@@ -863,5 +869,5 @@
+         )
+ 
+-    def publish_b_to_lds():
++    def publish_b_to_lds(stage):
+         for slot in fx.range_constexpr(WORDS_PER_THREAD):
+             word = slot * THREADS_PER_GROUP + thread_id_in_wave_group
+@@ -870,7 +876,12 @@
+             b_decoded_fragment.store(values)
+             b_lds_destination = b_stage_word_view(word)
++            b_lds_destination = fx.make_view(
++                fx.get_iter(b_lds_destination)
++                + stage * (WAVE_GROUPS_M * WAVE_GROUPS_N * GROUP_TILE_N * B_LDS_PLAN[2]),
++                b_lds_destination.layout,
++            )
+             fx.copy(b_word_copy, b_decoded_fragment, b_lds_destination)
+ 
+-    def publish_stage():
++    def publish_stage(stage):
+         if fx.const_expr(LEFT_IN_REGISTERS):
+             # Make the prefetched A stage current within each lane.
+@@ -881,5 +892,5 @@
+             publish_b_to_registers()
+         else:
+-            publish_b_to_lds()
++            publish_b_to_lds(stage)
+         lds_barrier()
+ 
+@@ -892,5 +903,5 @@
+     STEPS_PER_SCALE = MX_BLOCK_K // MMA_K if STAGE_K % MX_BLOCK_K == 0 else 1
+ 
+-    def compute_stage(tile_k):
++    def compute_stage(tile_k, stage):
+         for inner_k in fx.range_constexpr(STAGE_K // MMA_K):
+             if fx.const_expr(LEFT_IN_REGISTERS):
+@@ -906,4 +917,9 @@
+             else:
+                 b_mma_view = fx.slice(b_group_staging_tiled, (None, None, 0, inner_k))
++                b_mma_view = fx.make_view(
++                    fx.get_iter(b_mma_view)
++                    + stage * (WAVE_GROUPS_M * WAVE_GROUPS_N * GROUP_TILE_N * B_LDS_PLAN[2]),
++                    b_mma_view.layout,
++                )
+                 b_source = b_lds2reg_thread_copy.partition_S(b_mma_view)
+             fx.copy(copy_value, a_source, a_r_destination)
+@@ -943,5 +959,5 @@
+     initial_tile_k = split_id * tiles_per_split
+     load_stage(initial_tile_k)
+-    publish_stage()
++    publish_stage(0)
+ 
+     full_groups, tail_stages = divmod(tiles_per_split - 1, K_UNROLL)
+@@ -950,16 +966,15 @@
+             next_tile_k = initial_tile_k + group_k * K_UNROLL + step + 1
+             load_stage(next_tile_k)
+-            compute_stage(next_tile_k - 1)
+-            lds_barrier()
+-            publish_stage()
++            # Read the current LDS tile while the other tile is free for publication.
++            compute_stage(next_tile_k - 1, (next_tile_k - initial_tile_k - 1) % 2)
++            publish_stage((next_tile_k - initial_tile_k) % 2)
+     for tail in fx.range_constexpr(tail_stages):
+         next_tile_k = initial_tile_k + full_groups * K_UNROLL + tail + 1
+         load_stage(next_tile_k)
+-        compute_stage(next_tile_k - 1)
+-        lds_barrier()
+-        publish_stage()
++        compute_stage(next_tile_k - 1, (next_tile_k - initial_tile_k - 1) % 2)
++        publish_stage((next_tile_k - initial_tile_k) % 2)
+ 
+     # Drain the last published stage.
+-    compute_stage(initial_tile_k + tiles_per_split - 1)
++    compute_stage(initial_tile_k + tiles_per_split - 1, (tiles_per_split - 1) % 2)
+     lds_barrier()
+ 

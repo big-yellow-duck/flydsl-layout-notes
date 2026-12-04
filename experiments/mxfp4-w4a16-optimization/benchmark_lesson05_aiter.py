@@ -23,7 +23,7 @@ from benchmark_qwen38_vllm import (
 )
 
 RESULTS = Path(__file__).resolve().parent / "results"
-LESSON = QUANTIZED / "01-mxfp4-w4a16/05-lds-bank-conflicts/solution.py"
+LESSON = QUANTIZED / "mxfp4/rdna3/w4a16/05-lds-bank-conflicts/solution.py"
 MODES = ("baseline", "padding", "padding_swizzle")
 TUNE_SEED = 4701
 TEST_SEEDS = (4801, 4802, 4803)

@@ -5,7 +5,8 @@ from pathlib import Path
 from draw_lesson_visuals import BLUE, GOLD, TEAL, Diagram
 from draw_wave_tiles import describe, down_arrow
 
-BASE = "01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16"
+BASE = "01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16"
+FORMAT = "01-gpu-programming/14-quantized-matmul/mxfp4/format"
 
 
 def block_scales():
@@ -21,7 +22,7 @@ def block_scales():
         for group, scale in enumerate(scales):
             d.cell(300 + group * 275, y, scale, GOLD if channel == 1 else BLUE, 220)
     d.text(32, 339, "In channel 1, code 0x1 gives 0.5 in group 0 and 0.25 in group 1.", 21)
-    d.save(f"{BASE}/01-mxfp4-format/block-scales")
+    d.save(f"{FORMAT}/block-scales")
 
 
 def unfused_decode():
@@ -176,7 +177,7 @@ def lut_word_ownership():
         "Its scale slot is 1. All offsets are relative to the selected tile.",
         21,
     )
-    d.save(f"{BASE}/01-mxfp4-format/03-register-lut/word-ownership")
+    d.save(f"{FORMAT}/03-register-lut/word-ownership")
 
 
 def lut_scale_reuse():
@@ -217,7 +218,7 @@ def lut_scale_reuse():
     d.text(
         32, 427, "Every word runs the eight-weight lookup with the same exponent.", 21
     )
-    d.save(f"{BASE}/01-mxfp4-format/05-scale-reuse/scale-group-ownership")
+    d.save(f"{FORMAT}/05-scale-reuse/scale-group-ownership")
 
 
 def reuse_across_m_tiles():
@@ -328,7 +329,82 @@ def paired_k_staging():
     d.save(archive / "paired-words")
 
 
+def rdna4_fragments():
+    d = Diagram(330, "One RDNA 4 wave supplies a 16 × 16 FP8 weight tile")
+    describe(d, "Lanes 0 and 16 read the same channel at adjacent eight-weight K slices.")
+    d.text(32, 66, "Trace channel 0 of the first K16 tile. Both words hold unscaled E2M1 values.", 20)
+    d.card(32, 113, 425, "Lane 0 reads packed bytes 0–3", "Decode K = 0–7 into eight E4M3FN bytes.", BLUE)
+    d.card(483, 113, 442, "Lane 16 reads packed bytes 4–7", "Decode K = 8–15 into eight E4M3FN bytes.", TEAL)
+    d.text(32, 232, "Each lane supplies two 32-bit operand registers. Lanes 1 and 17 supply channel 1.", 20)
+    d.text(32, 274, "The next K16 step completes the K32 partial. Scale byte 126 halves its FP32 sum.", 20)
+    d.save("01-gpu-programming/14-quantized-matmul/mxfp4/rdna4/w4a8/fp8-fragments")
+
+
+def rdna4_lane_word():
+    d = Diagram(382, "Eight checkpoint nibbles feed two WMMA operand registers")
+    describe(d, "Channel zero, K positions zero through seven. Split each prepared byte into its low and high nibble.")
+    d.text(32, 64, "Channel 0, K = 0–7. Each cell shows one byte in hexadecimal.", 20)
+    for y, label, values, color in (
+        (132, "Checkpoint bytes", ("10", "32", "54", "76"), BLUE),
+        (187, "Prepared bytes", ("40", "51", "62", "73"), GOLD),
+        (242, "Low nibble to register 0", ("0", "1", "2", "3"), TEAL),
+        (297, "High nibble to register 1", ("4", "5", "6", "7"), TEAL),
+    ):
+        d.text(32, y+6, label, 20)
+        for i, value in enumerate(values):
+            d.cell(380+i*125, y, value, color, 105)
+    d.text(32, 347, "Each nibble selects one signed FP8 value. The two registers belong to lane 0.", 18)
+    d.save("01-gpu-programming/14-quantized-matmul/mxfp4/rdna4/w4a8/08-split-nibble-decode/lane-word")
+
+
+
+def rdna4_feed_stages():
+    """Show the storage coordinates or bytes changed by each feed lesson."""
+    base = "01-gpu-programming/14-quantized-matmul/mxfp4/rdna4/w4a8"
+    figures = [
+        ("07-wmma-lane-weights", "A 16-channel panel places neighboring lanes in neighboring words",
+         "First K16 tile in panel zero. Each slot is one 32-bit word.",
+         [("Word slot", ["0", "1", "16", "17"]), ("Output channel", ["0", "1", "0", "1"]), ("K positions", ["0–7", "0–7", "8–15", "8–15"])],
+         "K16 starts at slot 32. The four checkpoint bytes inside each word retain their order."),
+        ("09-fragment-lds", "One padded LDS tile feeds a K16 WMMA step",
+         "Each LDS slot holds eight decoded bytes. Follow channel zero across the two half-waves.",
+         [("Lane", ["0", "1", "16", "17"]), ("64-bit LDS slot", ["0", "1", "17", "18"]), ("K positions", ["0–7", "0–7", "8–15", "8–15"])],
+         "Slots 16 and 33 are padding. The next K16 step starts at slot 34."),
+        ("10-folded-scales", "Two K32 groups share one channel reference",
+         "For scale bytes 117 and 125 the reference byte is 112. Follow FP4 code 1, magnitude 0.5.",
+         [("K32 group", ["first", "second"]), ("Relative shift", ["117 − 112 = 5", "125 − 112 = 13"]), ("Exact E5M2 value", ["16", "4096"])],
+         "Multiplying the FP32 sum by 2⁻¹⁵ restores each group’s original contribution."),
+        ("11-register-magnitudes", "Add one exponent increment to each E5M2 magnitude byte",
+         "Follow the high word. Bytes below are in increasing magnitude order.",
+         [("Magnitude", ["2", "3", "4", "6"]), ("E5M2 byte", ["40", "42", "44", "46"]), ("After shift +1", ["44", "46", "48", "4A"])],
+         "One 32-bit addition adds 0x04 to each byte. The low word also preserves zero."),
+        ("12-panel-waves", "Two waves cover the same four N16 panels",
+         "Each column below is a 16-column output panel. Cells identify the owning wave.",
+         [("N16 panel", ["0", "1", "2", "3"]), ("Interleaved", ["wave 0", "wave 1", "wave 0", "wave 1"]), ("Adjacent", ["wave 0", "wave 0", "wave 1", "wave 1"])],
+         "Ownership sets each wave’s WMMA reads, accumulator slots and output stores."),
+        ("13-double-buffered-lds", "Alternate the decoded B tile between two LDS slots",
+         "One group covers 64 rows and 32 channels. Each K tile contains 256 inputs.",
+         [("Compute", ["K tile 0", "K tile 1", "K tile 2", "K tile 3"]), ("Read LDS slot", ["0", "1", "0", "1"]), ("Publish next to", ["slot 1", "slot 0", "slot 1", "drain"])],
+         "Each publication ends with a barrier before the waves consume that slot."),
+    ]
+    for folder, title, intro, rows, summary in figures:
+        d = Diagram(338, title)
+        describe(d, intro)
+        d.text(32, 71, intro, 18)
+        for idx, (label, values) in enumerate(rows):
+            y = 117 + 55 * idx
+            d.text(32, y + 10, label, 20)
+            width = 636 // len(values)
+            for col, value in enumerate(values):
+                d.cell(275 + col * width, y, value, (BLUE, GOLD, TEAL)[idx], width - 8)
+        d.text(32, 298, summary, 18)
+        d.save(f"{base}/{folder}/layout")
+
+
 if __name__ == "__main__":
+    rdna4_feed_stages()
+    rdna4_lane_word()
+    rdna4_fragments()
     paired_k_staging()
     block_scales()
     unfused_decode()

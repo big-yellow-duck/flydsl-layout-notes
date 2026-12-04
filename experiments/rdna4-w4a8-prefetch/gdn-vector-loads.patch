@@ -1,0 +1,66 @@
+--- a/solution.py
++++ b/solution.py
+@@ -617,4 +617,11 @@
+         WORDS_PER_CHANNEL = STAGE_K // 8
+         WORDS_PER_THREAD = GROUP_TILE_N * WORDS_PER_CHANNEL // THREADS_PER_GROUP
++        # Preserve scalar lane ownership on row layouts spanning multiple panels
++        # when each lane publishes more than a single pair of words.
++        B_LOAD_WIDTH = (
++            math.gcd(WORDS_PER_THREAD, 4)
++            if FRAGMENT_LDS or GROUP_TILE_N == 16 or WORDS_PER_THREAD <= 2
++            else 1
++        )
+         if fx.const_expr(B_ROWS_ARE_FACTORED):
+             b_lds_words = fx.flat_divide(b_group_staging_view, (GROUP_TILE_N, 8))
+@@ -759,12 +766,39 @@
+         return _word_coordinates(word, GROUP_TILE_N)
+ 
++    def first_b_word(chunk):
++        return (chunk * THREADS_PER_GROUP + thread_id_in_wave_group) * B_LOAD_WIDTH
++
+     def prefetch_b_for_lds(stage_first_k):
+-        for slot in fx.range_constexpr(WORDS_PER_THREAD):
+-            word = slot * THREADS_PER_GROUP + thread_id_in_wave_group
++        for chunk in fx.range_constexpr(WORDS_PER_THREAD // B_LOAD_WIDTH):
++            word = first_b_word(chunk)
+             local_channel, word_in_row = feed_word_coordinates(word)
+             first_k = stage_first_k + word_in_row * 8
+-            if fx.const_expr(FOLDED):
+-                b_prefetch_scales[slot] = load_b_scale(local_channel, first_k)
+-            b_packed_staging_fragment[slot] = load_b_packed_word(local_channel, first_k)
++            if fx.const_expr(B_LOAD_WIDTH == 1):
++                if fx.const_expr(FOLDED):
++                    b_prefetch_scales[chunk] = load_b_scale(local_channel, first_k)
++                b_packed_staging_fragment[chunk] = load_b_packed_word(
++                    local_channel, first_k
++                )
++            else:
++                words = tensor_load(
++                    b_packed_buffer,
++                    (lane_offset(local_channel, first_k, 8),),
++                    fx.Uint32,
++                    B_LOAD_WIDTH,
++                    RIGHT_CACHE_MODIFIER,
++                )
++                if fx.const_expr(FOLDED):
++                    scales = tensor_load(
++                        b_scales_buffer,
++                        (lane_offset(local_channel, first_k, 32),),
++                        fx.Uint8,
++                        B_LOAD_WIDTH,
++                        RIGHT_CACHE_MODIFIER,
++                    )
++                for element in fx.range_constexpr(B_LOAD_WIDTH):
++                    slot = chunk * B_LOAD_WIDTH + element
++                    b_packed_staging_fragment[slot] = fx.Uint32(words[element])
++                    if fx.const_expr(FOLDED):
++                        b_prefetch_scales[slot] = fx.Uint8(scales[element])
+ 
+     def load_nonempty_stage(tile_k):
+@@ -865,5 +899,5 @@
+     def publish_b_to_lds():
+         for slot in fx.range_constexpr(WORDS_PER_THREAD):
+-            word = slot * THREADS_PER_GROUP + thread_id_in_wave_group
++            word = first_b_word(slot // B_LOAD_WIDTH) + slot % B_LOAD_WIDTH
+             values = decode_b_slot(slot)
+             b_decoded_fragment = fx.make_rmem_tensor(8, b_dtype)

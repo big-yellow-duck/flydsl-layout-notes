@@ -9,6 +9,7 @@ These experiments preserve the profiling, parameter searches, unsuccessful varia
 | [HipKittens four-wave pattern](hipkittens-four-wave/README.md) | All-wave fine instruction interleaving and its controlled ablations |
 | [Torch strategy](torch-strategy/README.md) | Actual hipBLASLt selections, profiler counters, operand-path prototypes and tuning |
 | [MXFP4 paired-K B staging](mxfp4-w4a16-optimization/paired-k-b-staging/README.md) | Former lesson 05, its eight-byte load layout, and [tuned checkpoint-to-output timings](mxfp4-w4a16-optimization/README.md#independently-tuned-checkpoint-native-and-cooperative-fused-kernels) |
+| [RDNA 4 W4A8 WMMA feed](rdna4-w4a8-prefetch/README.md) | Lane-packed weights, fragment LDS and folded scaling measured with lesson 06’s prefetch loop |
 
 [Lesson 12 explains why prefetch remains the course strategy](../lessons/01-gpu-programming/13-matmul/12-operand-paths/README.md#why-the-course-keeps-prefetch). Wave specialization gave limited gains across the declared workloads; the retained A operand path is stronger for M=32. These measurements apply to gfx1151 and the tested shapes.
 

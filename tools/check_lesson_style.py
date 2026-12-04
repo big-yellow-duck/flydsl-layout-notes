@@ -17,6 +17,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LESSONS = ROOT / "lessons"
+sys.path.insert(0, str(ROOT / "examples"))
+from layout_walkthrough import supports_lesson
+
+
+def supported_on_device(path):
+    import torch
+
+    arch = torch.cuda.get_device_properties().gcnArchName.split(":")[0]
+    return supports_lesson(path, arch)
 
 
 def kernels(tree):
@@ -186,6 +195,8 @@ def public_api_checks():
         "12-inspect-and-tune": (256, torch.float32),
     }
     for path in sorted(LESSONS.rglob("*solution.py")):
+        if not supported_on_device(path):
+            continue
         # Match the import directory of a directly invoked lesson script.
         sys.path.insert(0, str(path.parent))
         try:
@@ -247,7 +258,8 @@ def public_api_checks():
                 [[128], [127], [126]], dtype=torch.uint8, device="cuda"
             )
             args = (packed, scales, 1)
-            reference = torch.tensor([[1.0], [1.5], [-0.25]], dtype=torch.bfloat16)
+            dtype = torch.float8_e4m3fn if "w4a8" in path.parts else torch.bfloat16
+            reference = torch.tensor([[1.0], [1.5], [-0.25]], dtype=dtype)
         elif operation in ("dequantize_lut", "dequantize_scale_reuse"):
             # A complete tile in both standalone LUT decoders.
             k = 1024
@@ -265,7 +277,24 @@ def public_api_checks():
             reference = torch.tensor(
                 [[1.0], [1.5], [-0.25]], dtype=torch.bfloat16
             ).repeat(1, k)
-        elif operation == "matmul_mxfp4_w4a16":
+        elif operation in (
+            "matmul_mxfp4_repacked",
+            "matmul_mxfp4_padded_lds",
+            "matmul_mxfp4_lanes",
+        ):
+            m, n, k = 17, 19, 32
+            dtype = torch.float8_e4m3fn if "w4a8" in path.parts else torch.bfloat16
+            a = torch.ones((m, k), device="cuda").to(dtype)
+            packed = torch.full((n, k // 2), 0x21, device="cuda", dtype=torch.uint8)
+            scales = torch.full((n, 1), 127, device="cuda", dtype=torch.uint8)
+            if operation == "matmul_mxfp4_lanes":
+                args = (a, module["prepare_lane_weights"](packed, scales))
+            elif operation == "matmul_mxfp4_repacked":
+                args = (a, module["repack_mxfp4_weights"](packed, scales))
+            else:
+                args = (a, packed, scales)
+            reference = torch.full((m, n), 24.0, dtype=torch.bfloat16)
+        elif operation in ("matmul_mxfp4_w4a16", "matmul_mxfp4_w4a8"):
             shape = (32, 1024, 8192)
             m, n, k = shape
             kwargs["config"] = module["default_config"](shape)
@@ -273,6 +302,8 @@ def public_api_checks():
             b_cpu = ((torch.arange(k * n).reshape(k, n) % 7) - 3).bfloat16()
             packed_cpu, scales_cpu, dense_cpu = module["quantize_mxfp4"](b_cpu)
             packed, scales = packed_cpu.cuda(), scales_cpu.cuda()
+            if operation == "matmul_mxfp4_w4a8":
+                a_cpu = a_cpu.to(torch.float8_e4m3fn)
             args = (a_cpu.cuda(), packed, scales)
             reference = (a_cpu.float() @ dense_cpu.float()).bfloat16()
         elif operation in (
@@ -316,7 +347,9 @@ def public_api_checks():
             codes = torch.tensor([0x38] * 31 + [0x01, 0x81], dtype=torch.uint8)
             scales = torch.tensor([127, 119], dtype=torch.uint8)
             args = (codes.cuda(), scales.cuda())
-            reference = torch.tensor([1.0] * 31 + [2**-9, -(2**-17)], dtype=torch.bfloat16)
+            reference = torch.tensor(
+                [1.0] * 31 + [2**-9, -(2**-17)], dtype=torch.bfloat16
+            )
         elif operation == "dequantize_mxfp8":
             codes = torch.tensor([[0x38] * 33, [0x3C] * 33], dtype=torch.uint8)
             scales = torch.tensor([[127, 128], [126, 127]], dtype=torch.uint8)
@@ -356,7 +389,8 @@ def public_api_checks():
         torch.cuda.synchronize()
         torch.testing.assert_close(result, c, rtol=0, atol=0)
         if reference is not None:
-            torch.testing.assert_close(result.cpu(), reference, rtol=0, atol=0.001)
+            atol = 0 if reference.dtype == torch.float8_e4m3fn else 0.001
+            torch.testing.assert_close(result.cpu(), reference, rtol=0, atol=atol)
         wrong = torch.empty_like(c, dtype=torch.float64)
         try:
             launch(*args, out=wrong, **kwargs)
@@ -379,7 +413,7 @@ def practice_checks(output, skipped=()):
     rows = []
     paths = {*LESSONS.rglob("practice*.py"), *LESSONS.rglob("layout_practice.py")}
     for path in sorted(paths):
-        if "results" in path.parts:
+        if "results" in path.parts or not supported_on_device(path):
             continue
         if path in skipped:
             print(

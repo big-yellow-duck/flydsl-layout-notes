@@ -4,7 +4,7 @@ The padded layout recorded **zero LDS bank-conflict cycles in all 360 dispatches
 
 Down M=128 illustrates the role of stage size. Padding the matched K32 configuration raised latency by 12.15%. The selected padded K64 configuration lowered it by 5.10% versus lesson 04. Both padded stages recorded zero bank-conflict cycles.
 
-The Radeon 8060S (`gfx1151`) used FlyDSL 0.4.1, PyTorch 2.13.0+rocm10.1.0, and HIP 7.16.26385. The test used BF16 activations and the original packed Quark weights and E8M0 scales from revision `93245f7c00f1a8964b66a97c6e02e2fd09080be4`. Down uses `(N,K) = (5120,17408)` and gate/up uses `(34816,5120)`. [Lesson 05 layout walkthrough](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/05-lds-bank-conflicts/README.md) · [Raw profiles and timings](padded-lds-gfx1151.json)
+The Radeon 8060S (`gfx1151`) used FlyDSL 0.4.1, PyTorch 2.13.0+rocm10.1.0, and HIP 7.16.26385. The test used BF16 activations and the original packed Quark weights and E8M0 scales from revision `93245f7c00f1a8964b66a97c6e02e2fd09080be4`. Down uses `(N,K) = (5120,17408)` and gate/up uses `(34816,5120)`. [Lesson 05 layout walkthrough](../../../lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/05-lds-bank-conflicts/README.md) · [Raw profiles and timings](padded-lds-gfx1151.json)
 
 ## Bank-conflict counters
 
@@ -51,7 +51,7 @@ Times are medians of seed medians in milliseconds per call. Deltas are medians o
 
 ## Reproduce
 
-Use the checkpoint byte dumps from the [tile tuning lesson](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/04-tune-matmul/README.md).
+Use the checkpoint byte dumps from the [tile tuning lesson](../../../lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/04-tune-matmul/README.md).
 
 ```bash
 experiment=experiments/mxfp4-w4a16-optimization

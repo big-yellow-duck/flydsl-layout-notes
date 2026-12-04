@@ -18,7 +18,7 @@ QUANTIZED = (
     Path(__file__).resolve().parents[2]
     / "lessons/01-gpu-programming/14-quantized-matmul"
 )
-SOURCE = QUANTIZED / "01-mxfp4-w4a16/benchmark_fused_arithmetic.py"
+SOURCE = QUANTIZED / "mxfp4/rdna3/w4a16/benchmark_fused_arithmetic.py"
 BENCHMARK = runpy.run_path(str(QUANTIZED / "benchmark.py"))
 PAIR_COUNT = 16 * 256
 

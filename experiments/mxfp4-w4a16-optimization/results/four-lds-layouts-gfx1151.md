@@ -61,7 +61,7 @@ The expanded sweep added 33 A-and-B-in-LDS settings and 21 A-in-registers settin
 
 All **340 four-way variants** and both legal capacity variants passed the independent CPU FP32 reference, output guard, and sign-flipped/restored graph-replay checks. Outputs matched bit-for-bit across layouts for each setting. Three shuffle seeds (991, 992, 993) each ran five randomized batches and two graph replays per layout per batch. Replays contained four fused calls for the geometry and edge sweeps and two for the projections. The reported latency is the median of the 15 per-call batch means. Counters are medians of three separately profiled dispatches. One empty counter sample prompted a repeat of its four-layout case. Every dispatch in the reported capture had positive indexed LDS activity.
 
-The experiment used the lesson kernel with padding set to either zero or eight for every staged operand, and row bits 0 and 2 exchanged at every stage width in the swizzled variants. The copy width and lane ownership were fixed within each case. The CSV includes the two-seed selection median and the third-seed latency so the policy comparison can be checked independently. Projection candidates came from the earlier schedule sweep. [Source schedules](lesson04-lds-gfx1151.json) · [Lesson kernel](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/05-lds-bank-conflicts/solution.py)
+The experiment used the lesson kernel with padding set to either zero or eight for every staged operand, and row bits 0 and 2 exchanged at every stage width in the swizzled variants. The copy width and lane ownership were fixed within each case. The CSV includes the two-seed selection median and the third-seed latency so the policy comparison can be checked independently. Projection candidates came from the earlier schedule sweep. [Source schedules](lesson04-lds-gfx1151.json) · [Lesson kernel](../../../lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/05-lds-bank-conflicts/solution.py)
 
 ## Original nine-schedule comparison
 
@@ -76,7 +76,7 @@ The experiment used the lesson kernel with padding set to either zero or eight f
 | Padding only | 8 | 0, 1, 2, 3, 4, 5, 6, 7 |
 | Swizzle + padding | 8 | 0, 4, 2, 6, 1, 5, 3, 7 |
 
-Both staging stores and WMMA fragment reads use the same physical address, `physical_row × (stage_k + padding) + k_in_row`, in BF16 elements. The experiment applied the selected layout at **every** stage width to **every** operand staged in LDS. The K48 and K96 schedules keep A in registers, so only B uses the selected layout there. Lane ownership and fragment copy width were fixed within each comparison. [Lesson kernel](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/05-lds-bank-conflicts/solution.py)
+Both staging stores and WMMA fragment reads use the same physical address, `physical_row × (stage_k + padding) + k_in_row`, in BF16 elements. The experiment applied the selected layout at **every** stage width to **every** operand staged in LDS. The K48 and K96 schedules keep A in registers, so only B uses the selected layout there. Lane ownership and fragment copy width were fixed within each comparison. [Lesson kernel](../../../lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/05-lds-bank-conflicts/solution.py)
 
 ### Fused matmul latency
 

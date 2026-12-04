@@ -50,23 +50,15 @@ assets/
     │   ├── 14-targeted-guards/
     │   └── 15-edge-load-widths/
     └── 14-quantized-matmul/
-        ├── 01-mxfp4-w4a16/
-        │   ├── 01-mxfp4-format/
-        │   ├── 02-dequant-matmul/
-        │   ├── 03-fused-dequant-matmul/
-        │   ├── 04-tune-matmul/
-        │   ├── 05-lds-bank-conflicts/
-        │   └── 06-repacked-weights/
-        ├── 02-mxfp8-blockscale/
-        │   ├── 01-mxfp8-format/
-        │   ├── 02-dequant-matmul/
-        │   └── 03-fused-dequant-matmul/
-        └── 03-nvfp4-w4a16/
-            ├── 01-nvfp4-format/
-            ├── 02-dequant-matmul/
-            ├── 03-fused-dequant-matmul/
-            ├── 04-tune-matmul/
-            └── results/baselines/
+        ├── mxfp4/
+        │   ├── format/
+        │   └── rdna3/w4a16/
+        ├── mxfp8/
+        │   ├── format/
+        │   └── rdna3/w8a16/
+        └── nvfp4/
+            ├── format/
+            └── rdna3/w4a16/
 ```
 
 Stage 05 includes `tiled-mma-waves.svg` and its PNG preview, showing the four wave32 groups in a 32×32 output block.

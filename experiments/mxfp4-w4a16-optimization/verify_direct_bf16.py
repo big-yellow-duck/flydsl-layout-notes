@@ -11,7 +11,7 @@ import torch
 
 LESSON = (
     Path(__file__).resolve().parents[2]
-    / "lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16"
+    / "lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16"
     / "benchmark_fused_arithmetic.py"
 )
 lesson = runpy.run_path(str(LESSON))

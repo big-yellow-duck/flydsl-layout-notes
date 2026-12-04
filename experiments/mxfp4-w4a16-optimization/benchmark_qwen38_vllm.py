@@ -17,7 +17,7 @@ import torch.nn.functional as F
 
 ROOT = Path(__file__).resolve().parents[2]
 QUANTIZED = ROOT / "lessons/01-gpu-programming/14-quantized-matmul"
-LESSON = QUANTIZED / "01-mxfp4-w4a16/03-fused-dequant-matmul/solution.py"
+LESSON = QUANTIZED / "mxfp4/rdna3/w4a16/03-fused-dequant-matmul/solution.py"
 PROJECTIONS = {
     "mlp_gate_up": (34816, 5120),
     "mlp_down": (5120, 17408),

@@ -13,7 +13,7 @@ import torch
 from variants import launch_direct_unpack
 
 ROOT = Path(__file__).resolve().parents[2]
-LESSON = ROOT / "lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16"
+LESSON = ROOT / "lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16"
 RESULTS = LESSON / "results/gfx1152-20261117-register-unpack/tuning.json"
 FUSED_TUNING = Path(__file__).resolve().parent / "results/20261117-fused-tuning.json"
 

@@ -18,7 +18,7 @@ from benchmark_qwen38_vllm import QUANTIZED, activation, inputs, reference_for
 from pruned_paired_build import load_lesson
 
 EXPERIMENT = Path(__file__).resolve().parent
-LESSONS = QUANTIZED / "01-mxfp4-w4a16"
+LESSONS = QUANTIZED / "mxfp4/rdna3/w4a16"
 
 
 def check_tail(fused, config):

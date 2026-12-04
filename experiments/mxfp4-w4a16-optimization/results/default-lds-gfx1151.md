@@ -1,10 +1,10 @@
 # Default MXFP4 LDS layout on gfx1151
 
-The historical lesson 05 default in this capture pads B by eight BF16 values per row and swaps K32 physical row bits 0 and 2 in the LDS view. The ordinary staging lane assignments feed both operand views. K64 uses linear padded rows. The archived `lds_layout="auto"` control selects this layout on K32 and K64 when the padded allocation fits. [Layout walkthrough](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/05-lds-bank-conflicts/README.md)
+The historical lesson 05 default in this capture pads B by eight BF16 values per row and swaps K32 physical row bits 0 and 2 in the LDS view. The ordinary staging lane assignments feed both operand views. K64 uses linear padded rows. The archived `lds_layout="auto"` control selects this layout on K32 and K64 when the padded allocation fits. [Layout walkthrough](../../../lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/05-lds-bank-conflicts/README.md)
 
 **All 360 profiled default dispatches recorded zero LDS bank-conflict cycles with positive indexed LDS activity.** Three dispatches per setting cover 120 settings across both projections. At down M=512, the K32 and K64 variants retain the same `ds_load_b128` and `ds_store_b128` site counts as the previous padded kernel. The K64 path at M=512 uses zero scratch bytes on both projections. [Raw samples and ISA counts](default-lds-gfx1151.json)
 
-The lesson 05 launcher reproduced the zero-conflict result after the layout moved into that lesson. The replay matched the LDS instruction count and the LDS, VGPR, and scratch allocations for every default and padded-control dispatch in this capture. [Lesson 05 staging code](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/05-lds-bank-conflicts/solution.py)
+The lesson 05 launcher reproduced the zero-conflict result after the layout moved into that lesson. The replay matched the LDS instruction count and the LDS, VGPR, and scratch allocations for every default and padded-control dispatch in this capture. [Lesson 05 staging code](../../../lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/05-lds-bank-conflicts/solution.py)
 
 ## Fused graph timings
 
@@ -41,4 +41,4 @@ Four verification seeds each run five shuffled timing batches, with two fused ca
 
 ## Reproduce
 
-Use the checkpoint byte dumps from the [tile tuning lesson](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/04-tune-matmul/README.md). Use the profiler and benchmark commands in the [padded experiment](padded-lds-gfx1151.md#reproduce), adding `--layout auto` to each Python driver invocation.
+Use the checkpoint byte dumps from the [tile tuning lesson](../../../lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/04-tune-matmul/README.md). Use the profiler and benchmark commands in the [padded experiment](padded-lds-gfx1151.md#reproduce), adding `--layout auto` to each Python driver invocation.

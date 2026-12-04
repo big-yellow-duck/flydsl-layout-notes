@@ -18,7 +18,7 @@ from aiter.ops.flydsl import gemm_mxfp4_w4a16 as pr
 
 HERE = Path(__file__).resolve().parent
 LESSONS = HERE.parents[1] / "lessons/01-gpu-programming/14-quantized-matmul"
-SOLUTION = LESSONS / "01-mxfp4-w4a16/03-fused-dequant-matmul/solution.py"
+SOLUTION = LESSONS / "mxfp4/rdna3/w4a16/03-fused-dequant-matmul/solution.py"
 PROJECTIONS = ("mlp_down", "mlp_gate_up")
 SEEDS = (301, 302, 303)
 

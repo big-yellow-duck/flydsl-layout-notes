@@ -7,12 +7,23 @@ import runpy
 import sys
 from pathlib import Path
 
-import torch
+
+def supports_lesson(path, arch):
+    if "rdna4" in path.parts:
+        return arch == "gfx1201"
+    if "rdna3" in path.parts:
+        return arch in ("gfx1151", "gfx1152")
+    return True
 
 
 def main():
+    import torch
+
     lessons = Path(__file__).resolve().parents[1] / "lessons"
-    solutions = sorted(lessons.rglob("*solution.py"))
+    arch = torch.cuda.get_device_properties().gcnArchName.split(":")[0]
+    solutions = sorted(
+        path for path in lessons.rglob("*solution.py") if supports_lesson(path, arch)
+    )
     for solution in solutions:
         print(f"{solution.parent.relative_to(lessons)}:", flush=True)
         # Match direct script execution for lesson-local imports.
@@ -26,7 +37,7 @@ def main():
         finally:
             sys.path.pop(0)
     print(
-        f"All {len(solutions)} native FlyDSL solutions passed on {torch.cuda.get_device_name()}."
+        f"All {len(solutions)} compatible native FlyDSL solutions passed on {torch.cuda.get_device_name()}."
     )
 
 

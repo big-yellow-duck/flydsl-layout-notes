@@ -98,7 +98,7 @@ The captured counters characterize residency and LDS issue waiting. AMD describe
 
 ## Reproduce
 
-Use the checkpoint byte dumps from the [tile tuning lesson](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/04-tune-matmul/README.md).
+Use the checkpoint byte dumps from the [tile tuning lesson](../../../lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/04-tune-matmul/README.md).
 
 ```bash
 experiment=experiments/mxfp4-w4a16-optimization

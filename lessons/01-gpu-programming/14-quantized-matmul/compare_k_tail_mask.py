@@ -18,7 +18,7 @@ from benchmark import capture, measure
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-FORMATS = {"mxfp4": "01-mxfp4-w4a16", "nvfp4": "03-nvfp4-w4a16"}
+FORMATS = {"mxfp4": "mxfp4/rdna3/w4a16", "nvfp4": "nvfp4/rdna3/w4a16"}
 STAGES = ("02-scalar-dequant", "03-fused-staging", "04-lut-decode", "05-scale-reuse")
 NVFP4_STAGE_PATHS = dict(
     zip(

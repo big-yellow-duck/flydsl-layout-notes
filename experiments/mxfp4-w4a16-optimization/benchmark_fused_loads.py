@@ -18,7 +18,7 @@ QUANTIZED = (
     Path(__file__).resolve().parents[2]
     / "lessons/01-gpu-programming/14-quantized-matmul"
 )
-LESSON = QUANTIZED / "01-mxfp4-w4a16"
+LESSON = QUANTIZED / "mxfp4/rdna3/w4a16"
 SOURCES = {
     "raw": LESSON / "benchmark_fused_raw.py",
     "tiled": LESSON / "03-fused-dequant-matmul/solution.py",

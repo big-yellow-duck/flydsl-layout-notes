@@ -35,13 +35,13 @@ The sweep timed 537 legal configurations on the 22 previously studied Quark laye
 
 The screen used five shuffled batches on activation seed 6101. A second activation (6102) compared the top three and the inherited schedule over nine batches. Selections within 1% of the inherited schedule kept that schedule. For each of three held-out activation seeds (6111–6113), seven shuffled batches compared both timing boundaries. Each batch averaged two warmed graph replays with one forward per replay and GPU events inside the graph. The table reports the median of the three seed medians. When both configurations are identical the two independently timed graphs can still have slightly different medians.
 
-The capture checks compare against independently decoded weights and an FP32 matmul rounded to BF16, check the output guard, and repeat after changing weights or scales. For prepared forwards these perturbations target the prepared tensors. For full graphs they target the checkpoint bytes. The dispatch lookup matches the exact shape and tested device class. [Tuner](../tune_lesson06_repack.py) · [Raw selection and held-out samples](lesson06-tuned-gfx1151.json) · [Selected configurations](../../../lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/06-repacked-weights/tuned-gfx1151.json)
+The capture checks compare against independently decoded weights and an FP32 matmul rounded to BF16, check the output guard, and repeat after changing weights or scales. For prepared forwards these perturbations target the prepared tensors. For full graphs they target the checkpoint bytes. The dispatch lookup matches the exact shape and tested device class. [Tuner](../tune_lesson06_repack.py) · [Raw selection and held-out samples](lesson06-tuned-gfx1151.json) · [Selected configurations](../../../lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/06-repacked-weights/tuned-gfx1151.json)
 
 ## Reproduce
 
 ```bash
 exp=experiments/mxfp4-w4a16-optimization
-lesson=lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/06-repacked-weights
+lesson=lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/06-repacked-weights
 pixi run --locked python "$exp/tune_lesson06_repack.py" --weights "$weights" \
   --output "$exp/results/lesson06-tuned-gfx1151.json" --dispatch-output "$lesson/tuned-gfx1151.json"
 ```

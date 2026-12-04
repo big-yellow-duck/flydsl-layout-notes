@@ -1,0 +1,142 @@
+--- a/solution.py
++++ b/solution.py
+@@ -173,7 +173,7 @@
+     lds_buffers: int = 1
+ 
+     def __post_init__(self):
+-        if type(self.lds_buffers) is not int or self.lds_buffers not in (1, 2):
++        if type(self.lds_buffers) is not int or self.lds_buffers not in (1, 2, 3):
+             raise ValueError("lds_buffers must be 1 or 2")
+         if self.b_lds_layout not in (
+             "baseline",
+@@ -233,6 +233,16 @@
+ 
+ def validate_config(config, shape=(16, 1024, 8192)):
+     bm, bn, bk = config.group_tile_m, config.group_tile_n, config.stage_k
++    if config.lds_buffers == 3 and (
++        not config.left_in_registers
++        or config.right_in_registers
++        or config.split_k != 1
++        or shape[2] % bk
++        or shape[2] // bk < 2
++    ):
++        raise ValueError(
++            "Three-slot experiment requires aligned, unsplit K and direct A / shared B"
++        )
+     if any(value <= 0 for value in (bm, bn, bk)):
+         raise ValueError("Group tile dimensions and stage_k must be positive")
+     if len(shape) != 3 or any(value <= 0 for value in shape):
+@@ -826,17 +836,11 @@
+                     if fx.const_expr(FOLDED):
+                         b_prefetch_scales[slot] = fx.Uint8(scales[element])
+ 
+-    def load_nonempty_stage(tile_k):
++    def load_a_tile(tile_k):
+         a_block_view = fx.slice(a_block_tiles, (None, None, block_row, tile_k))
+         a_group_tiles = fx.flat_divide(a_block_view, (GROUP_TILE_M, STAGE_K))
+         a_group_view = fx.slice(a_group_tiles, (None, None, group_row, 0))
+         a_source = a_global_thread_copy.partition_S(a_group_view)
+-
+-        stage_first_k = tile_k * STAGE_K
+-        if fx.const_expr(RIGHT_IN_REGISTERS):
+-            prefetch_b_for_registers(stage_first_k)
+-        else:
+-            prefetch_b_for_lds(stage_first_k)
+ 
+         if fx.const_expr(HAS_K_TAIL):
+             # A's extra K columns can alias the next row, including nonfinite values.
+@@ -868,6 +872,15 @@
+                 scf.yield_([])
+         else:
+             fx.copy(a_gmem_load, a_source, a_global_destination)
++
++    def load_nonempty_stage(tile_k):
++        stage_first_k = tile_k * STAGE_K
++        if fx.const_expr(RIGHT_IN_REGISTERS):
++            prefetch_b_for_registers(stage_first_k)
++        else:
++            prefetch_b_for_lds(stage_first_k)
++
++        load_a_tile(tile_k)
+ 
+     def load_stage(tile_k):
+         if fx.const_expr(HAS_EMPTY_K_STAGES):
+@@ -1015,28 +1028,57 @@
+     # Equal ceiling-counted slots cover K once. Surplus stages load zeros.
+     tiles_per_split = fx.ceildiv(k, STAGE_K * SPLIT_K).value
+     initial_tile_k = split_id * tiles_per_split
+-    load_stage(initial_tile_k)
+-    publish_stage(0)
+-
+-    def advance(relative_tile):
+-        next_tile_k = initial_tile_k + relative_tile
+-        load_stage(next_tile_k)
+-        compute_stage(next_tile_k - 1, _lds_slot(relative_tile - 1, LDS_BUFFERS))
+-        if fx.const_expr(LDS_BUFFERS == 1):
++    if fx.const_expr(LDS_BUFFERS == 3):
++        # Only the aligned direct-A, shared-B, unsplit experiment uses this pipeline.
++        # Prime B0 and B1; only A0 is needed to start computing.
++        load_stage(0)
++        publish_stage(0)
++        prefetch_b_for_lds(STAGE_K)
++        publish_b_to_lds(1)
++        lds_barrier()
++
++        def advance_two_ahead(tile):
++            prefetch_b_for_lds((tile + 2) * STAGE_K)
++            load_a_tile(tile + 1)
++            compute_stage(tile, tile % 3)
++            publish_b_to_lds((tile + 2) % 3)
++            fx.copy(copy_value, a_staging_fragment, a_compute_fragment)
+             lds_barrier()
+-        publish_stage(_lds_slot(relative_tile, LDS_BUFFERS))
+-
+-    full_groups, tail_stages = divmod(tiles_per_split - 1, K_UNROLL)
+-    for group_k in range(full_groups):
+-        for step in fx.range_constexpr(K_UNROLL):
+-            advance(group_k * K_UNROLL + step + 1)
+-    for tail in fx.range_constexpr(tail_stages):
+-        advance(full_groups * K_UNROLL + tail + 1)
+-
+-    # Drain the last published stage.
+-    last = tiles_per_split - 1
+-    compute_stage(initial_tile_k + last, _lds_slot(last, LDS_BUFFERS))
+-    lds_barrier()
++
++        full, tail = divmod(tiles_per_split - 2, K_UNROLL)
++        for group in range(full):
++            for step in fx.range_constexpr(K_UNROLL):
++                advance_two_ahead(group * K_UNROLL + step)
++        for step in fx.range_constexpr(tail):
++            advance_two_ahead(full * K_UNROLL + step)
++        load_a_tile(tiles_per_split - 1)
++        compute_stage(tiles_per_split - 2, (tiles_per_split - 2) % 3)
++        fx.copy(copy_value, a_staging_fragment, a_compute_fragment)
++        compute_stage(tiles_per_split - 1, (tiles_per_split - 1) % 3)
++        lds_barrier()
++    else:
++        load_stage(initial_tile_k)
++        publish_stage(0)
++
++        def advance(relative_tile):
++            next_tile_k = initial_tile_k + relative_tile
++            load_stage(next_tile_k)
++            compute_stage(next_tile_k - 1, _lds_slot(relative_tile - 1, LDS_BUFFERS))
++            if fx.const_expr(LDS_BUFFERS == 1):
++                lds_barrier()
++            publish_stage(_lds_slot(relative_tile, LDS_BUFFERS))
++
++        full_groups, tail_stages = divmod(tiles_per_split - 1, K_UNROLL)
++        for group_k in range(full_groups):
++            for step in fx.range_constexpr(K_UNROLL):
++                advance(group_k * K_UNROLL + step + 1)
++        for tail in fx.range_constexpr(tail_stages):
++            advance(full_groups * K_UNROLL + tail + 1)
++
++        # Drain the last published stage.
++        last = tiles_per_split - 1
++        compute_stage(initial_tile_k + last, _lds_slot(last, LDS_BUFFERS))
++        lds_barrier()
+ 
+     def store_output():
+         c_registers = fx.make_rmem_tensor(c_accum.layout, fx.BFloat16)

@@ -18,14 +18,14 @@ HERE = Path(__file__).resolve().parent
 QUANTIZED = HERE.parents[1] / "14-quantized-matmul"
 KERNELS = {
     "bf16": HERE / "solution.py",
-    "mxfp4-scalar": QUANTIZED / "01-mxfp4-w4a16/benchmark_flat_decode.py",
-    "mxfp4-arithmetic": QUANTIZED / "01-mxfp4-w4a16/benchmark_fused_arithmetic.py",
-    "mxfp4-lut": QUANTIZED / "01-mxfp4-w4a16/03-fused-dequant-matmul/solution.py",
-    "mxfp8": QUANTIZED / "02-mxfp8-blockscale/03-fused-dequant-matmul/solution.py",
-    "nvfp4-scalar": QUANTIZED / "03-nvfp4-w4a16/results/baselines/scalar-dequant/solution.py",
-    "nvfp4-arithmetic": QUANTIZED / "03-nvfp4-w4a16/results/baselines/fused-arithmetic/solution.py",
-    "nvfp4-lut": QUANTIZED / "03-nvfp4-w4a16/results/baselines/fused-lut/solution.py",
-    "nvfp4-reuse": QUANTIZED / "03-nvfp4-w4a16/03-fused-dequant-matmul/solution.py",
+    "mxfp4-scalar": QUANTIZED / "mxfp4/rdna3/w4a16/benchmark_flat_decode.py",
+    "mxfp4-arithmetic": QUANTIZED / "mxfp4/rdna3/w4a16/benchmark_fused_arithmetic.py",
+    "mxfp4-lut": QUANTIZED / "mxfp4/rdna3/w4a16/03-fused-dequant-matmul/solution.py",
+    "mxfp8": QUANTIZED / "mxfp8/rdna3/w8a16/03-fused-dequant-matmul/solution.py",
+    "nvfp4-scalar": QUANTIZED / "nvfp4/rdna3/w4a16/results/baselines/scalar-dequant/solution.py",
+    "nvfp4-arithmetic": QUANTIZED / "nvfp4/rdna3/w4a16/results/baselines/fused-arithmetic/solution.py",
+    "nvfp4-lut": QUANTIZED / "nvfp4/rdna3/w4a16/results/baselines/fused-lut/solution.py",
+    "nvfp4-reuse": QUANTIZED / "nvfp4/rdna3/w4a16/03-fused-dequant-matmul/solution.py",
 }
 SHAPES = ((16, 1, 4096), (16, 7, 4128), (128, 16, 4096))
 GRAPH_GEMMS = 16

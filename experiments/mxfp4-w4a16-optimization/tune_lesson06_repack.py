@@ -13,7 +13,7 @@ import torch
 from benchmark_qwen38_vllm import QUANTIZED, activation, inputs, reference_for
 
 RESULTS = Path(__file__).resolve().parent / "results"
-LESSON = QUANTIZED / "01-mxfp4-w4a16/06-repacked-weights"
+LESSON = QUANTIZED / "mxfp4/rdna3/w4a16/06-repacked-weights"
 MODES = ("baseline", "padding", "padding_swizzle")
 
 

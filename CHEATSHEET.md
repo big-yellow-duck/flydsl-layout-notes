@@ -62,21 +62,27 @@ For the [1024³ matmul series](lessons/01-gpu-programming/13-matmul/README.md), 
 
 ### MXFP4 W4A16 weights
 
-[Lesson 14.1](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/README.md) stores two E2M1 values per byte, with the even K position in the low nibble. The fused LUT kernel decodes B tiles to BF16 in LDS or directly in gfx11 WMMA registers. E8M0 uses `2^(b_scale_byte - 127)` for finite scales. Byte `255` supplies a NaN scale. For checkpoint weight `W[n,k]`, read `b_packed[n,k // 2]` with shift `4 * (k % 2)` and use `b_scales[n,k // 32]`. The unfused lesson uses the register LUT to decode checkpoint-style `W[N,K]` and passes the dense weights to `F.linear`. [Unfused dequantization and BF16 linear](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/02-dequant-matmul/README.md) · [Standalone 2D register lookup](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/03-register-lut/README.md) · [Eight-value register lookup](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/03-fused-dequant-matmul/README.md)
+[Lesson 14.1](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/README.md) stores two E2M1 values per byte, with the even K position in the low nibble. The fused LUT kernel decodes B tiles to BF16 in LDS or directly in gfx11 WMMA registers. E8M0 uses `2^(b_scale_byte - 127)` for finite scales. Byte `255` supplies a NaN scale. For checkpoint weight `W[n,k]`, read `b_packed[n,k // 2]` with shift `4 * (k % 2)` and use `b_scales[n,k // 32]`. The unfused lesson uses the register LUT to decode checkpoint-style `W[N,K]` and passes the dense weights to `F.linear`. [Unfused dequantization and BF16 linear](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/02-dequant-matmul/README.md) · [Standalone 2D register lookup](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/03-register-lut/README.md) · [Eight-value register lookup](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/03-fused-dequant-matmul/README.md)
 
-For standalone scale reuse, lane `t` owns one aligned group of 32 K values, so it reads scale slot `t` within the tile once. Its four LUT words start at byte offsets `0, 4, 8, 12` within the lane's packed fragment. [One scale per lane](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/01-mxfp4-format/05-scale-reuse/README.md)
+For standalone scale reuse, lane `t` owns one aligned group of 32 K values, so it reads scale slot `t` within the tile once. Its four LUT words start at byte offsets `0, 4, 8, 12` within the lane's packed fragment. [One scale per lane](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/05-scale-reuse/README.md)
 
-For repeated MXFP4 forwards, group each channel’s packed K row into four-byte words, then store the words contiguously as `[K/8,N,4]` and the scales as `[K/32,N]`. The word for channel `n` at K position `k` starts at byte `((k//8)*N+n)*4`. [Repack MXFP4 weights once](lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/06-repacked-weights/README.md)
+For repeated MXFP4 forwards, group each channel’s packed K row into four-byte words, then store the words contiguously as `[K/8,N,4]` and the scales as `[K/32,N]`. The word for channel `n` at K position `k` starts at byte `((k//8)*N+n)*4`. [Repack MXFP4 weights once](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/06-repacked-weights/README.md)
+
+### MXFP4 W4A8 on RDNA 4
+
+Each lane supplies eight E4M3FN values per operand for a 16×16×16 WMMA. Lanes 0 and 16 supply successive eight-position K slices for the same channel. Accumulation uses FP32 and the output uses BF16. [FP8 fragment example](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna4/w4a8/03-fused-dequant-matmul/README.md)
+
+For exact checkpoint weights, scale each K32 WMMA partial in FP32 (lessons 03–09), or fold group exponents into E5M2 and restore a common factor per output channel (lessons 10–12). [Lossless folded weights](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna4/w4a8/10-folded-scales/README.md)
 
 ### NVFP4 W4A16 weights
 
-For checkpoint rows `W[N,K]`, read the nibble of `packed[n, k // 2]` and the E4M3FN byte at `scales[n, k // 16]`. Apply the block scale before the FP32 tensor multiplier. A full group reads nine bytes of weights and scales and writes 32 bytes of BF16 output. [Standalone NVFP4 format](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/01-nvfp4-format/README.md)
+For checkpoint rows `W[N,K]`, read the nibble of `packed[n, k // 2]` and the E4M3FN byte at `scales[n, k // 16]`. Apply the block scale before the FP32 tensor multiplier. A full group reads nine bytes of weights and scales and writes 32 bytes of BF16 output. [Standalone NVFP4 format](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/format/README.md)
 
-The unfused matmul contracts K through the transposed view of dense BF16 `W`. The fused matmul reuses one decoded scale across two LUT words and feeds the tile directly to WMMA. [NVFP4 W4A16 matmul](lessons/01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16/README.md)
+The unfused matmul contracts K through the transposed view of dense BF16 `W`. The fused matmul reuses one decoded scale across two LUT words and feeds the tile directly to WMMA. [NVFP4 W4A16 matmul](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/README.md)
 
 ### MXFP8 block scales
 
-Both A and B use one E4M3FN code per byte. With `Q = ceil(K/32)`, A's scale tensor is `(M,Q)` and B's is `(Q,N)`. For K coordinate `k`, read `a_scales[m,k//32]` and `b_scales[k//32,n]`. Shifting E4M3 into FP16 fields gives the original value multiplied by `2⁻⁸`. In FP32, `ldexp(value, scale_byte - 119)` corrects the exponent bias and applies E8M0. Handle element and scale NaNs explicitly before storing BF16. [Vector MXFP8 decoder](lessons/01-gpu-programming/14-quantized-matmul/02-mxfp8-blockscale/01-mxfp8-format/02-vector-dequant/README.md)
+Both A and B use one E4M3FN code per byte. With `Q = ceil(K/32)`, A's scale tensor is `(M,Q)` and B's is `(Q,N)`. For K coordinate `k`, read `a_scales[m,k//32]` and `b_scales[k//32,n]`. Shifting E4M3 into FP16 fields gives the original value multiplied by `2⁻⁸`. In FP32, `ldexp(value, scale_byte - 119)` corrects the exponent bias and applies E8M0. Handle element and scale NaNs explicitly before storing BF16. [Vector MXFP8 decoder](lessons/01-gpu-programming/14-quantized-matmul/mxfp8/format/02-vector-dequant/README.md)
 
 `fx.make_rmem_tensor(layout, fx.Float32)` allocates private accumulator slots; initialize them with `fill(0)`. Declare named `fx.Array` fields in an `@fx.struct` storage type, then use `lds = fx.SharedAllocator().allocate(SharedStorage).peek()` inside the kernel and `lds.a.view(layout)` to create a workgroup LDS view (see [matmul lesson 03](lessons/01-gpu-programming/13-matmul/03-shared-memory/README.md#2-declare-shared-storage-and-create-row-major-lds-views)). Use `fx.gpu.barrier()` both after cooperative staging and before overwriting a tile still in use.
 
@@ -155,3 +161,5 @@ For direct GEMV, decode a thread with `idx2crd` on the `(wave, K lane, column)` 
 | Inkling local attention | The distance `query_position - key_position` chooses a projection column. The sink adds a logit paired with a zero value vector. |
 
 [Attention examples](lessons/01-gpu-programming/16-attention/README.md)
+
+For the RDNA 4 W4A8 prefetch pipeline, `lds_buffers=2` alternates the slot for every shared operand using the K tile index within the split. Keep the publication barrier and omit the overwrite barrier between tiles. [Double-buffered LDS](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna4/w4a8/13-double-buffered-lds/README.md)

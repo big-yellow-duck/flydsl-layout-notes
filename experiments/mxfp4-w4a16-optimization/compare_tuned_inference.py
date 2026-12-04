@@ -54,7 +54,7 @@ def main():
     prior = json.loads(
         (RESULTS / "lesson05-vs-aiter-full-graph-gfx1151.json").read_bytes()
     )
-    group = QUANTIZED / "01-mxfp4-w4a16"
+    group = QUANTIZED / "mxfp4/rdna3/w4a16"
     native = runpy.run_path(str(group / "05-lds-bank-conflicts/solution.py"))
     repacked = runpy.run_path(str(group / "06-repacked-weights/solution.py"))
     bench = runpy.run_path(str(QUANTIZED / "benchmark.py"))

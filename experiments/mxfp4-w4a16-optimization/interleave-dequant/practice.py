@@ -11,7 +11,7 @@ import torch
 def _load_fused():
     path = (
         Path(__file__).resolve().parents[3]
-        / "lessons/01-gpu-programming/14-quantized-matmul/01-mxfp4-w4a16/03-fused-dequant-matmul/solution.py"
+        / "lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/03-fused-dequant-matmul/solution.py"
     )
     spec = importlib.util.spec_from_file_location("_mxfp4_interleave_fused", path)
     module = importlib.util.module_from_spec(spec)

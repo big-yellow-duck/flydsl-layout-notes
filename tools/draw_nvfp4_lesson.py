@@ -3,8 +3,8 @@
 from draw_lesson_visuals import BLUE, GOLD, TEAL, Diagram
 from draw_wave_tiles import describe
 
-BASE = "01-gpu-programming/14-quantized-matmul/03-nvfp4-w4a16"
-FORMAT = f"{BASE}/01-nvfp4-format"
+BASE = "01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16"
+FORMAT = "01-gpu-programming/14-quantized-matmul/nvfp4/format"
 
 
 def vector_groups():
@@ -142,7 +142,7 @@ def scale_boundary():
     )
     d.text(46, 250, "BF16 result   1 × 1 × 0.5 = 0.5", 22)
     d.text(507, 250, "BF16 result   1 × 1.5 × 0.5 = 0.75", 22)
-    d.save(f"{BASE}/01-nvfp4-format/scale-boundary")
+    d.save(f"{FORMAT}/scale-boundary")
 
 
 def one_weight():
