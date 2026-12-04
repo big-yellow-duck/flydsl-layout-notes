@@ -409,11 +409,29 @@ def _launch_matmul_bf16(
 
 
 SHAPES = ((16, 1024, 8192), (32, 1024, 8192), (16, 4096, 8192))
+# BEGIN GENERATED MATMUL CONFIGS
+# Edit configs/*.csv, then run tools/sync_matmul_configs.py.
 CONFIGS_BY_SHAPE = {
-    (16, 1024, 8192): Config(16, 64, 64, 1, 2, split_k=4),
-    (32, 1024, 8192): Config(32, 64, 64, 1, 2, split_k=4),
-    (16, 4096, 8192): Config(16, 32, 16, 1, 1, split_k=1),
+    (16, 1024, 8192): Config(),
+    (32, 1024, 8192): Config(group_tile_m=32),
+    (16, 4096, 8192): Config(
+        group_tile_n=32,
+        stage_k=16,
+        waves_per_group_n=1,
+        split_k=1,
+    ),
 }
+CONFIGS_BY_ARCH = {}
+# END GENERATED MATMUL CONFIGS
+
+
+def default_config(shape, *, architecture=None):
+    """Find the preset for the exact workload and active GPU."""
+    if architecture is None and torch.version.hip is not None and torch.cuda.is_available():
+        architecture = torch.cuda.get_device_properties().gcnArchName
+    arch = architecture.split(":", 1)[0] if architecture else None
+    shape = tuple(shape)
+    return CONFIGS_BY_ARCH.get(arch, {}).get(shape, CONFIGS_BY_SHAPE.get(shape))
 
 
 @lru_cache(maxsize=128)
@@ -529,7 +547,7 @@ def matmul_bf16(input, other, *, out=None, config=None, stream=None):
         raise RuntimeError(f"matmul_bf16 requires gfx1151/gfx1152/gfx1201; detected {arch}")
     shape = (a.shape[0], b.shape[1], a.shape[1])
     if config is None:
-        config = CONFIGS_BY_SHAPE.get(shape)
+        config = default_config(shape, architecture=arch)
         if config is None:
             raise ValueError(
                 f"No default config for M,N,K={shape}; supply config=Config(...)"
@@ -644,7 +662,10 @@ def check_boundaries(config):
 
 def solve(config=None, shape=SHAPES[0], seed=13):
     shape = tuple(shape)
-    config = CONFIGS_BY_SHAPE[shape] if config is None else config
+    if config is None:
+        config = default_config(shape)
+        if config is None:
+            raise ValueError(f"No default config for M,N,K={shape}; supply config=Config(...)")
     validate_config(config, shape)
     arch = torch.cuda.get_device_properties(0).gcnArchName.split(":")[0]
     if arch not in ("gfx1151", "gfx1152", "gfx1201"):
@@ -700,7 +721,8 @@ def main():
     if globals().get("_COURSE_CHECK_ONLY", False):
         from dataclasses import replace
 
-        for shape, config in CONFIGS_BY_SHAPE.items():
+        for shape in CONFIGS_BY_SHAPE:
+            config = default_config(shape)
             for split_k in (1, 2, 4):
                 print(
                     "Exercise passed:",
@@ -714,9 +736,9 @@ def main():
     parser.add_argument("--check-only", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     shape = tuple(args.shape)
-    if shape not in CONFIGS_BY_SHAPE:
+    config = default_config(shape)
+    if config is None:
         parser.error("Choose a supported skinny shape")
-    config = CONFIGS_BY_SHAPE[shape]
     if args.split_k is not None:
         from dataclasses import replace
 

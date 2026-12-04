@@ -10,11 +10,13 @@ Use the same program structure in every practice and solution:
 - Put the native `.launch(...)` in a private `@flyc.jit` bridge named `_launch_<operation>`.
 - Expose one Python launcher named for the operation, such as `matmul_bf16(a, b, out=None, config=None)` or `copy_tile(source, out=None)`, with optional arguments passed by keyword. It validates dtype, shape, layout, and configuration, allocates output when omitted, and returns it. Unsupported inputs raise a specific error; do not fall back to Torch.
 - Keep `solve()` as the independent checker. Infer sizes in the public launcher rather than asking callers to repeat dimensions already present in tensors. Layout-only lessons retain their fixed coordinate-domain APIs.
-- Keep the inputs, expected results, and assertions in each practice and solution. Running either script checks correctness with code from its own lesson directory. Shared runtime helpers can live beside the exercises and use ordinary imports. Benchmark and tuning scripts import the implementation they measure.
+- Keep the inputs, expected results, and assertions in each practice and solution. Each script must run when copied by itself outside the repository. Benchmark and tuning scripts can import the implementation they measure.
 - Print the complete tuning report as JSON to stdout and send progress to stderr. Save a report with shell redirection when needed.
 - Allocate partials and counters only for Split-K configurations that need them. Cache scratch separately by config, shape, device, stream, and graph capture; keep guards and counter-reset checks in the checker. Do not hide kernels in `build` factories or expose `run`/`launch_for` aliases.
 
 Run `pixi run python tools/check_lesson_style.py --gpu --practices --output /tmp/lesson-style-check` and `pixi run gpu-check` when changing this structure. Preserve existing learner edits and unfinished expressions; temporary completed copies provide practice validation.
+
+Edit BF16 matmul workload presets in the lesson's `configs/` directory. Put shared rows in `default.csv` and architecture-specific rows in `<gfx>_config.csv`, for example `gfx1201_config.csv`. Use one row per exact shape with columns `m,n,k` followed by every field in that lesson's `Config` in declaration order. Run `python3 tools/sync_matmul_configs.py` to regenerate both standalone scripts. Use `--check` to check for drift without writing. The course style checker runs the same check.
 
 - Preserve the coordinate/offset distinction and show parentheses explicitly.
 - Use `math.ceil(a / b)` for host-side integer round-up and `//` for floor division in Python and FlyDSL. In FlyDSL kernels and launches, use `fx.ceildiv` for integer round-up. When a round-up of compile-time constants feeds a Python shape or range, extract the static result with `.value`.

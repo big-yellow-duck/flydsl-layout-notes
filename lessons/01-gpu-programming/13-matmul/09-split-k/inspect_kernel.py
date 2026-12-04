@@ -52,7 +52,7 @@ def main():
         raise RuntimeError(f"Expected one ISA dump, found {len(files)}")
     text = files[0].read_text()
     module = import_module(args.implementation)
-    config = module.CONFIGS_BY_SHAPE[(16, 1024, 8192)]
+    config = module.default_config((16, 1024, 8192))
     if args.implementation == "practice":
         config = replace(config, counter_scope=args.counter_scope)
     resources = {}

@@ -9,7 +9,7 @@ import random
 import runpy
 import statistics
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import partial
 from pathlib import Path
 
@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 MODULE = runpy.run_path(str(HERE / "solution.py"))
 COMMON = runpy.run_path(str(HERE.parent / "09-split-k/tune.py"))
 PREFETCH = runpy.run_path(str(HERE.parent / "10c-k-unrolling/solution.py"))
+MATCHED_PREFETCH = runpy.run_path(str(HERE.parent / "11-lds-buffer-stages/solution.py"))
 CONTEXT = COMMON["inputs"].__globals__
 CONTEXT.update(MODULE=MODULE, BUILD=MODULE["_matmul_bf16"]._original_func)
 
@@ -106,21 +107,23 @@ def measure(launches, data, batches=7, repeats=20, order_seed=0, timing="graph-h
 
 def controls(shape, config):
     launches = {"torch": COMMON["torch_launch"]}
-    tuned = PREFETCH["CONFIGS_BY_SHAPE"].get(shape)
+    tuned = PREFETCH["default_config"](shape)
     if tuned is not None:
         launches["prefetch"] = partial(PREFETCH["matmul_bf16"], config=tuned)
     compatible = {
         name: value
         for name, value in asdict(config).items()
-        if name in PREFETCH["Config"].__dataclass_fields__
+        if name in MATCHED_PREFETCH["Config"].__dataclass_fields__
     }
     try:
-        matched = PREFETCH["Config"](**compatible)
-        PREFETCH["validate_config"](matched, shape)
+        matched = MATCHED_PREFETCH["Config"](**compatible)
+        MATCHED_PREFETCH["validate_config"](matched, shape)
     except ValueError:
         pass
     else:
-        launches["matched_prefetch"] = partial(PREFETCH["matmul_bf16"], config=matched)
+        launches["matched_prefetch"] = partial(
+            MATCHED_PREFETCH["matmul_bf16"], config=matched
+        )
     return launches
 
 
@@ -129,7 +132,7 @@ def environment(shape):
     factory_hash = hashlib.sha256(
         inspect.getsource(MODULE["_matmul_bf16"]._original_func).encode()
     ).hexdigest()
-    prefetch = PREFETCH["CONFIGS_BY_SHAPE"].get(shape)
+    prefetch = PREFETCH["default_config"](shape)
     return {
         **COMMON["environment"](),
         "kernel_build_sha256": factory_hash,
@@ -150,6 +153,7 @@ def environment(shape):
             for path in (
                 HERE.parent / "09-split-k/tune.py",
                 HERE.parent / "10c-k-unrolling/solution.py",
+                HERE.parent / "11-lds-buffer-stages/solution.py",
             )
         },
     }
@@ -238,6 +242,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shape", type=int, nargs=3, default=(32, 1024, 8192))
     parser.add_argument("--config", help="Explicit JSON configuration object")
+    parser.add_argument("--lds-buffer-stages", type=int, choices=(1, 2))
     parser.add_argument(
         "--timing", choices=("graph-host", "direct-host"), default="graph-host"
     )
@@ -250,8 +255,12 @@ def main():
     config = (
         MODULE["Config"](**json.loads(args.config))
         if args.config
-        else MODULE["CONFIGS_BY_SHAPE"][shape]
+        else MODULE["default_config"](shape)
     )
+    if config is None:
+        parser.error("No tuned config for this shape")
+    if args.lds_buffer_stages is not None:
+        config = replace(config, lds_buffer_stages=args.lds_buffer_stages)
     MODULE["validate_config"](config, shape)
     report = (
         verify(config, shape, args.seeds, args.timing)

@@ -18,10 +18,10 @@ def main():
     parser.add_argument("--pairs", type=int, default=8)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    from solution import CONFIGS_BY_SHAPE
+    from solution import default_config
 
     config = replace(
-        CONFIGS_BY_SHAPE[(32, 1024, 8192)],
+        default_config((32, 1024, 8192)),
         left_in_registers=args.left_path == "registers",
     )
     subprocess.run(

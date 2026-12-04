@@ -55,7 +55,7 @@ def main():
         inspect.getsource(solution._matmul_bf16._original_func).encode()
     ).hexdigest()
     print("Current kernel SHA256:", factory_hash, flush=True)
-    defaults = {shape: solution.CONFIGS_BY_SHAPE[shape] for shape in solution.SHAPES}
+    defaults = {shape: solution.default_config(shape) for shape in solution.SHAPES}
     for shape, config in defaults.items():
         solution.validate_config(config, shape)
     for name in (
@@ -78,11 +78,13 @@ def main():
         with log_path.open("w") as log:
             if report is None:
                 result = subprocess.run(
-                    command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT
+                    command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=False
                 )
             else:
                 with report.open("w") as output:
-                    result = subprocess.run(command, cwd=ROOT, stdout=output, stderr=log)
+                    result = subprocess.run(
+                        command, cwd=ROOT, stdout=output, stderr=log, check=False
+                    )
         if result.returncode:
             raise RuntimeError(f"{label} failed: {log_path}")
         print("DONE", label, result.returncode, flush=True)

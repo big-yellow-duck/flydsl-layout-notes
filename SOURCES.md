@@ -417,6 +417,18 @@ Fresh seeds 2026112801–03 each run three rounds, seven shuffled paired batches
 
 The rerun passed all 33 course solutions and extra GPU checks, nine selected shape/split cases, nine temporary completed-practice cases, ordinary CLIs, unfinished-starter behavior, AST equivalence, native offset traces and native ISA/scratch/ordering checks. Captures have exactly 32 kernel nodes per 32 GEMMs with changed-input replay and workspace/output sentinels. Retained controlled profiler evidence remains applicable because the native factory is unchanged; counter collection was not repeated. Runtime metadata again records Radeon 8060S gfx1151, FlyDSL 0.4.1, Torch 2.13.0+rocm10.0.0 and HIP 7.15.26333.
 
+## BF16 LDS buffer depth (2026-12-04)
+
+[Stage 11](lessons/01-gpu-programming/13-matmul/11-lds-buffer-stages/README.md) adds `lds_buffer_stages` to the unrolled all-wave prefetch kernel. It preserves split-local K ordering and uses separate LDS slots with a barrier after each publish. Stages 12–16 retain the setting for operands that use LDS. The slot layout follows the [quantized LDS-buffering lesson](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna4/w4a8/13-double-buffered-lds/README.md). See also the [pinned FlyDSL GEMM pipeline](https://github.com/ROCm/FlyDSL/blob/888d7d80528f0cf2abab8a86610d5ccca47f205d/kernels/gemm/rdna3_f16_gemm.py).
+
+The [matched graph timing](lessons/01-gpu-programming/13-matmul/11-lds-buffer-stages/results/gfx1201-lds-depth.json) used Radeon AI PRO R9700 (`gfx1201`), FlyDSL 0.4.1, PyTorch 2.13.0+rocm10.1.0, and HIP 7.16.26385. It compares one and two slots on the three declared skinny shapes using the same BF16 inputs, tile geometry, split count, and unroll per shape.
+
+On the same GPU, `pixi run gpu-check` passed all 73 compatible solutions and the mapping and sliced-load checks. Stages 11–16 also passed the standalone solution, starter, and temporary completion checks at both depths. The two-slot edge suites covered partial and empty K stages, nonfinite K tails, narrow copy widths, and all four combinations of A and B staging routes.
+
+## BF16 matmul configuration tables (2026-12-04)
+
+The 12 configurable matmul stages store shared workload presets in CSVs and generate standalone lookup tables for the practice and solution. Stage 15's five Radeon AI PRO R9700 selections come from the [gfx1201 search and paired verification](lessons/01-gpu-programming/13-matmul/15-edge-load-widths/results/retuned-workloads-gfx1201.json). The migration reproduced every prior preset field and preserved the FlyDSL kernels and launch bridges. Hardware validation used `gfx1201` with FlyDSL 0.4.1 and ROCm 10.1.0. The standalone checks included both the ordinary architecture-selected path and an architecture-only shape added to a temporary CSV.
+
 ## Focused skinny-prefetch course path (2026-11-07)
 
 The main path is now **09 → 10 → 10a → 10b → 10c → 12**. [10](lessons/01-gpu-programming/13-matmul/10-wave-local-tiles/README.md) teaches independent wave ownership with conservative barriers; [10a](lessons/01-gpu-programming/13-matmul/10a-synchronization-scope/README.md) isolates synchronization scope; [10b](lessons/01-gpu-programming/13-matmul/10b-cache-policy/README.md) isolates B's buffer cache hint; [10c](lessons/01-gpu-programming/13-matmul/10c-k-unrolling/README.md) isolates loop unrolling. Each has a standalone README, two-TODO native practice/solution pair, reproducible SVG/PNG diagram, controlled benchmark, and native inspector. The course now discovers **35 native solutions**, including eighteen matmul stages. The twelve-kernel 1024³ benchmark is unchanged.

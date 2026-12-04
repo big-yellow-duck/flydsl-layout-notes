@@ -94,7 +94,7 @@ The solution and practice use independently tuned defaults for all 15 benchmark 
 
 ## Radeon AI PRO R9700 defaults
 
-The launcher selects the `gfx1201` settings from the input tensor’s device. Five of the 15 published shapes use a separate configuration. Each candidate had to reduce median paired time by at least 3% on all three verification seeds. Other shapes retain the existing defaults. The `gfx1151` and `gfx1152` paths keep their original configuration table, and an explicit `Config` still takes precedence.
+The launcher selects the settings from the input tensor’s device. Five of the 15 published shapes have a `gfx1201` override. Each candidate had to reduce median paired time by at least 3% on all three verification seeds. Other shapes retain the existing defaults. The `gfx1151` and `gfx1152` paths keep their original configuration table, and an explicit `Config` still takes precedence.
 
 Each row reports median microseconds per BF16 matmul over three seeds, using synchronized graph replay with 32 matmuls per graph and a preallocated output.
 
@@ -106,7 +106,7 @@ Each row reports median microseconds per BF16 matmul over three seeds, using syn
 | 31 × 1025 × 8193 | 23.97 | 23.97 | 43.13 |
 | 2048 × 2048 × 2048 | 317.76 | 158.11 | 156.28 |
 
-The selected configurations are faster than PyTorch by more than 3% on 13 shapes. Both square cases shown above are within 2%. [RDNA 4 search and paired verification](results/retuned-workloads-gfx1201.json) · [RDNA 3.5 verification](results/retuned-workloads.json)
+The selected configurations are faster than PyTorch by more than 3% on 13 shapes. Both square cases shown above are within 2%. The lesson scripts embed the RDNA 4 selections so they can run on their own. [RDNA 4 configuration table](configs/gfx1201_config.csv) [RDNA 4 search and paired verification](results/retuned-workloads-gfx1201.json) · [RDNA 3.5 verification](results/retuned-workloads.json)
 
 ## Revision question
 
@@ -117,5 +117,7 @@ Why does the six-value suffix need both a 64-bit and a 32-bit copy when only six
 The 64-bit copy fills four BF16 slots, and the 32-bit copy fills the next two. A predicate on the whole 128-bit atom would skip all eight slots. Earlier B rows have enough physical storage for a full read when `N >= 8`. Any values fetched past the logical N edge can affect only C columns that the store masks.
 
 </details>
+
+Use `--lds-buffer-stages 2` with the lesson scripts or tuner to alternate two LDS slots for the staged operands.
 
 [Previous: targeted M/N/K guards](../14-targeted-guards/README.md) · [Matmul series](../README.md) · [Next · B register staging](../16-right-register-staging/README.md)

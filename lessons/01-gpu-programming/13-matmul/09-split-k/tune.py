@@ -77,18 +77,29 @@ def inputs(seed, trace=False):
     return a_cpu.cuda(), b_cpu.cuda(), storage, expected
 
 
+def _config_for_launch(launch, device):
+    callee = getattr(launch, "func", launch)
+    config = getattr(launch, "keywords", {}).get("config")
+    if config is not None:
+        return config
+    namespace = callee.__globals__
+    if "default_config" in namespace:
+        arch = torch.cuda.get_device_properties(device).gcnArchName
+        return namespace["default_config"](SHAPE, architecture=arch)
+    return namespace["CONFIGS_BY_SHAPE"][SHAPE]
+
+
 def _workspace_for_launch(launch, data, stream=None, capture_id=None):
     """Inspect the launcher-owned scratch for validation, never dispatch GEMM."""
     callee = getattr(launch, "func", launch)
     if callee.__name__ != "matmul_bf16":
         return None
-    namespace = callee.__globals__
-    config = getattr(launch, "keywords", {}).get("config")
-    config = config or namespace["CONFIGS_BY_SHAPE"][SHAPE]
+    device = data[0].device
+    config = _config_for_launch(launch, device)
     if config.split_k == 1:
         return None
-    device = data[0].device
     stream = stream or torch.cuda.current_stream(device)
+    namespace = callee.__globals__
     workspace = namespace["_workspace_for"](config, SHAPE, device, stream, capture_id)
     return namespace["check_workspace"], workspace
 
@@ -183,8 +194,7 @@ def capture(launch, data, operations=32):
     metadata = graph_nodes(graph)
     callee = getattr(launch, "func", launch)
     if callee.__name__ == "matmul_bf16":
-        config = getattr(launch, "keywords", {}).get("config")
-        config = config or callee.__globals__["CONFIGS_BY_SHAPE"][SHAPE]
+        config = _config_for_launch(launch, a.device)
         # Each graph owns scratch. Its one-time counter/guard initialization is
         # captured once before the GEMMs and is included in graph replay timing.
         metadata["workspace_initialization_nodes"] = 3 if config.split_k > 1 else 0
@@ -493,7 +503,7 @@ def main():
     SHAPE = tuple(args.shape)
     if SHAPE not in MODULE["SHAPES"]:
         parser.error("Choose a supported skinny shape")
-    config = MODULE["CONFIGS_BY_SHAPE"][SHAPE]
+    config = MODULE["default_config"](SHAPE)
     if args.config:
         values = tuple(map(int, args.config.split(",")))
         if len(values) != 6:

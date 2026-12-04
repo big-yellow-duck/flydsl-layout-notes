@@ -20,7 +20,7 @@ The course now has two sections. Work through each lesson's README and practice 
 - [10-predicates-and-tails](lessons/01-gpu-programming/10-predicates-and-tails/README.md)
 - [11-vector-addition](lessons/01-gpu-programming/11-vector-addition/README.md)
 - [12-inspect-and-tune](lessons/01-gpu-programming/12-inspect-and-tune/README.md)
-- [13-matmul](lessons/01-gpu-programming/13-matmul/README.md): BF16 GPU optimization, twenty-two stages complete through 16, including the 07a buffer-access, 07b operand-staging, and 07c grouped-traversal bridges
+- [13-matmul](lessons/01-gpu-programming/13-matmul/README.md): BF16 GPU optimization, twenty-three stages complete through 16, including the 07a buffer-access, 07b operand-staging, and 07c grouped-traversal bridges
 
 The native programs cover layout algebra, BF16 and quantized matmul, BF16 MoE, and attention. Mixed-width edge loads are validated on Radeon 8060S `gfx1151` with the pinned FlyDSL 0.4.1 / ROCm environment. Earlier gfx1152 validation covers 36 programs. Run `pixi run lessons-check`, or `pixi run gpu-check` to include the extra layout and sliced-view checks. Lesson 12 runs a small copy benchmark. Individual matmul files print local timing comparisons, and `pixi run matmul-bench` compares the twelve 1024³ kernels. Stage 14 has a matched multi-shape guard comparison.
 
@@ -49,6 +49,7 @@ Stages 00–08 and their GPU PyTorch baseline use **M=N=K=1024**; stages 09–12
 | [10a · Synchronization scope](lessons/01-gpu-programming/13-matmul/10a-synchronization-scope/README.md) | Separate memory address spaces from participating threads | Complete; gfx1151 checked |
 | [10b · B cache policy](lessons/01-gpu-programming/13-matmul/10b-cache-policy/README.md) | Compare cache-policy hints with addresses and ownership fixed | Complete; gfx1151 checked |
 | [10c · K-loop unrolling](lessons/01-gpu-programming/13-matmul/10c-k-unrolling/README.md) | Group steady steps, cover tails, and measure physical registers | Complete; gfx1151 checked |
+| [11 · LDS buffer stages](lessons/01-gpu-programming/13-matmul/11-lds-buffer-stages/README.md) | Alternate two LDS slots and measure the synchronization and storage trade-off | Complete. Both depths checked and measured on gfx1201. |
 | [12 · Operand paths](lessons/01-gpu-programming/13-matmul/12-operand-paths/README.md) | Profile Torch; compare direct A registers against tuned prefetch while preserving coalesced B staging | Complete; gfx1151 checked; M=32 wins 9/9 graph rounds versus tuned prefetch |
 | [13 · Edge safety](lessons/01-gpu-programming/13-matmul/13-edge-safety/README.md) | Predicate exact-shaped A/B/C views, zero skipped inputs, cover arbitrary positive M/N/K and empty split-K work | Complete; gfx1151 checked; measured vector-width edge examples versus Torch |
 | [14 · Targeted M/N/K guards](lessons/01-gpu-programming/13-matmul/14-targeted-guards/README.md) | Use descriptor bounds for whole rows, guard the remaining aliasing columns and empty K slots | Complete. Matched graph timing versus stage 13 and Torch on gfx1151. |
@@ -95,7 +96,7 @@ The [optional scale-reuse exercise](lessons/01-gpu-programming/14-quantized-matm
 
 The MXFP4 and MXFP8 benchmarks compare fused execution with Torch's compiled decode and BF16 matmul from the same quantized inputs. MXFP8 also times the full FlyDSL decode-then-matmul baseline using GPU events inside each graph. Future hardware-specific lessons can use native microscaled matrix instructions. [MXFP4 results](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/results/README.md) · [MXFP8 results](lessons/01-gpu-programming/14-quantized-matmul/mxfp8/rdna3/w8a16/results/README.md)
 
-The main skinny path is **09 → 10 → 10a → 10b → 10c → 12 → 13**. [Wave specialization and semaphore handoffs](experiments/wave-specialization/README.md) are archived research. [Lesson 12](lessons/01-gpu-programming/13-matmul/12-operand-paths/README.md#why-the-course-keeps-prefetch) explains their measured tradeoffs and why ordinary prefetch remains the course strategy. Global split-K arrival counters remain part of the single-kernel finalizer.
+The main skinny path is **09 → 10 → 10a → 10b → 10c → 11 → 12 → 13**. [Wave specialization and semaphore handoffs](experiments/wave-specialization/README.md) are archived research. [Lesson 12](lessons/01-gpu-programming/13-matmul/12-operand-paths/README.md#why-the-course-keeps-prefetch) explains their measured tradeoffs and why ordinary prefetch remains the course strategy. Global split-K arrival counters remain part of the single-kernel finalizer.
 
 ## 15 · BF16 MoE
 

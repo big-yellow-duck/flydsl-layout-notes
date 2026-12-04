@@ -150,7 +150,7 @@ def bf16_candidates(shape):
                         yield geometry
 
 
-def compare(name, modules, shared, shape):
+def compare(name, modules, shared, shape, lds_buffer_stages=1):
     m, n, _ = shape
     inputs, expected, flip = make_case(name, modules, shape)
     storage = torch.full((m * n + 16,), -99, device="cuda", dtype=torch.bfloat16)
@@ -164,6 +164,8 @@ def compare(name, modules, shared, shape):
         else candidates(shape, left_in_registers=name != "mxfp8")
     )
     for index, geometry in enumerate(geometries):
+        if name == "bf16":
+            geometry = {**geometry, "lds_buffer_stages": lds_buffer_stages}
         for route in ROUTES:
             config = config_module["Config"](**geometry, right_in_registers=route == "registers")
             config_module["validate_config"](config, shape)
@@ -251,6 +253,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shape", nargs=3, type=int, action="append")
     parser.add_argument("--kernel", action="append", choices=KERNELS)
+    parser.add_argument(
+        "--lds-buffer-stages", type=int, choices=(1, 2), default=1,
+        help="Set LDS depth for the BF16 comparison",
+    )
     args = parser.parse_args()
     shapes = tuple(map(tuple, args.shape)) if args.shape else SHAPES
     if any(min(shape) <= 0 for shape in shapes):
@@ -286,7 +292,7 @@ def main():
     }
     for shape in shapes:
         for name in kernels:
-            result = compare(name, modules, shared, shape)
+            result = compare(name, modules, shared, shape, args.lds_buffer_stages)
             report["cases"].append(result)
             us = {label: round(ms * 1000, 3) for label, ms in result["verified_median_ms"].items()}
             print(name, shape, us, result["finalists"], file=sys.stderr, flush=True)

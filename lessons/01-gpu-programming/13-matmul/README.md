@@ -2,7 +2,7 @@
 
 Every stage exposes `matmul_bf16(a, b, out=None, ...)`, with optional arguments passed by keyword. The launcher infers M,N,K, validates that stage's supported shapes and layout, allocates output if omitted, and returns it. Configurable stages accept `config=Config(...)`. Their `_matmul_bf16` kernels are defined at module scope with explicit constexpr parameters, and `_launch_matmul_bf16` is the thin FlyDSL bridge. Unsupported calls raise a specific error. Split-K scratch is cached per config, shape, device, stream, and graph capture and is absent when `split_k=1`.
 
-Build one GPU matrix product in twenty-two steps: a naive dot product, a column-major B storage experiment, native four-row thread windows, LDS staging, vectorized copies, a matrix instruction, measured LDS bank-conflict reduction, interleaved loads with compute, buffer global access, separate operand staging plans, grouped block traversal, measured parameter tuning, single-kernel split-K for skinny outputs, independent wave tiles, synchronization scope, B cache policy, K-loop unrolling, operand-specific memory paths, predicated tile edges, targeted M/N/K guards, mixed-width edge loads, and direct B register staging. Complete [lesson 12](../12-inspect-and-tune/README.md) first. Each stage has illustrated notes, a practice program, a worked solution, and a checker. Stage 12 asks you to complete two expressions in the direct A copy path.
+Build one GPU matrix product in twenty-three steps: a naive dot product, a column-major B storage experiment, native four-row thread windows, LDS staging, vectorized copies, a matrix instruction, measured LDS bank-conflict reduction, interleaved loads with compute, buffer global access, separate operand staging plans, grouped block traversal, measured parameter tuning, single-kernel split-K for skinny outputs, independent wave tiles, synchronization scope, B cache policy, K-loop unrolling, LDS buffer depth, operand-specific memory paths, predicated tile edges, targeted M/N/K guards, mixed-width edge loads, and direct B register staging. Complete [lesson 12](../12-inspect-and-tune/README.md) first. Each stage has illustrated notes, a practice program, a worked solution, and a checker. Stage 12 asks you to complete two expressions in the direct A copy path.
 
 Stages 00–08 retain the **M = N = K = 1024** comparison; stages 09–12 target declared skinny workloads with K=8192. Stage 13 extends the native view/copy path to arbitrary positive M,N,K with explicit predicates. A is row-major BF16. Stage 01 supplies a column-major BF16 B to make each thread's K walk contiguous; other stages supply row-major BF16 B. All tensors are on the GPU. Kernels accumulate in FP32 and write a BF16 matrix C implementing `C = A @ B`. There is no bias, activation, or alpha/beta scaling. Stage-01 B packing and all allocations are outside timing. Diagrams zoom into block tiles and thread fragments within this same workload; each stage states its tile dimensions.
 
@@ -27,6 +27,7 @@ From stage 04 onward, `staging_*` names describe the ownership shared by global-
 | [10a · Synchronization scope](10a-synchronization-scope/README.md) | Narrow memory ordering and execution participants independently | Same geometry as 10 |
 | [10b · B cache policy](10b-cache-policy/README.md) | Change a buffer-load hint while keeping addresses and ownership fixed | Same geometry as 10a |
 | [10c · K-loop unrolling](10c-k-unrolling/README.md) | Unroll steady steps, cover the tail, and inspect register use | Same geometry as 10b |
+| [11 · LDS buffer stages](11-lds-buffer-stages/README.md) | Alternate two LDS slots to reuse the publish barrier for reader protection | Same geometry as 10c |
 | [12 · Operand paths](12-operand-paths/README.md) | Profile hipBLASLt; load A into WMMA registers when useful while retaining coalesced B staging | Shape-specific; default 32×64 / 64 threads |
 | [13 · Edge safety](13-edge-safety/README.md) | Partition coordinate views with copy plans; predicate A/B/C, zero invalid inputs, and cover partial/empty split-K tiles | Any positive M,N,K; measured edge examples |
 | [14 · Targeted M/N/K guards](14-targeted-guards/README.md) | Use buffer bounds for whole rows and guard A’s K tail, C’s N tail, and empty split-K stages | Matched edge comparison against stage 13 and Torch |
@@ -40,6 +41,15 @@ Stage 09 tests all three split counts on `(16,1024,8192)`, `(32,1024,8192)`, and
 Stage 08 additionally supports a separately tuned **(M,N,K)=(1024,4096,2048)** workload through its shape selector. The standard course benchmark keeps the original 1024³ comparison. See [stage 08](08-parameter-tuning/README.md) for per-shape configurations and verification.
 
 ## Read a tuning configuration
+
+Stages 08–16 keep their workload presets in each lesson's `configs/` directory. An explicit `config=` takes precedence. Otherwise, the launcher looks up the exact `(M,N,K)` in the input GPU's `<gfx>_config.csv` presets, then in `default.csv`. Stages 13–16 also supply a general configuration for unlisted edge shapes. The earlier configurable stages require an explicit `Config` for an unlisted shape.
+
+Both scripts embed the generated tables so they run independently of the CSV files. To update a preset, edit the CSV and regenerate from the repository root. [Contributor instructions](../../../CONTRIBUTING.md)
+
+```bash
+python3 tools/sync_matmul_configs.py
+python3 tools/sync_matmul_configs.py --check
+```
 
 `group_tile_m` and `group_tile_n` give the output extent of one compute group.
 `stage_k` gives the K extent processed per pipeline stage.
@@ -55,8 +65,10 @@ groups together. `split_k` sets the number of K partitions. For example,
 two independent one-wave groups covering a 16×128 physical block.
 Each lesson defines its shape defaults in its Python source.
 
+[Stage 11](11-lds-buffer-stages/README.md) introduces `lds_buffer_stages`. Use `1` for one LDS slot per staged operand per group or `2` to alternate two slots. The default is `1`. Stages 11–16 accept `--lds-buffer-stages` in their standalone lesson CLIs.
+
 `left_in_registers` and `right_in_registers` choose the operand staging routes
-in stage 16. A config name ending in `_br1` selects B registers. Check
+in stage 16. A config name includes `_br1` for B registers and `_lds2` for two LDS slots. Check
 `config.lds_bytes` to see the size of the remaining operand tiles.
 
 ## Practice workflow
@@ -144,13 +156,13 @@ which can include several changes to tile geometry and instruction scheduling.
 
 ## Separate the skinny optimizations
 
-After 09, follow **10 → 10a → 10b → 10c → 12 → 13**. [10](10-wave-local-tiles/README.md) assigns independent wave tiles and disjoint LDS with conservative barriers. [10a](10a-synchronization-scope/README.md) narrows the tile handoffs. [10b](10b-cache-policy/README.md) compares B cache policies. [10c](10c-k-unrolling/README.md) expands the prefetched K loop and checks its full-group/tail boundary. Each step has a separate native practice/solution pair, one exact diagram, a controlled benchmark, and an ISA inspector. [Validation and current controlled measurements](10c-k-unrolling/results/README.md) distinguish isolated effects from the earlier combined result.
+After 09, follow **10 → 10a → 10b → 10c → 11 → 12 → 13**. [10](10-wave-local-tiles/README.md) assigns independent wave tiles and disjoint LDS with conservative barriers. [10a](10a-synchronization-scope/README.md) narrows the tile handoffs. [10b](10b-cache-policy/README.md) compares B cache policies. [10c](10c-k-unrolling/README.md) expands the prefetched K loop and checks its full-group/tail boundary. [11](11-lds-buffer-stages/README.md) compares one and two LDS slots using the same unrolled register-prefetch schedule. Each step has its own practice, solution, diagram, and controlled benchmark. [Validation and current controlled measurements](10c-k-unrolling/results/README.md) distinguish isolated effects from the earlier combined result.
 
 Stages 10–12 use the same view hierarchy for A, B, and C: select the physical block's tile, divide it into compute-group tiles, slice the group's view, then apply thread ownership. `GROUP_TILE_M/N` name one group's output extent, `STAGE_K` names one staged K extent, and `BLOCK_M/N` name the physical block's output extent. Block traversal and group coordinates use separate native layouts. The host uses `group_tile_m`, `group_tile_n`, and `stage_k` for these extents.
 
 [12](12-operand-paths/README.md) then derives direct global-to-register A copies from WMMA ownership, preserving B's coalesced staging path. It compares against tuned 10c and same-geometry prefetch on all three skinny workloads. Every wave loads and computes, and each GEMM remains one kernel.
 
-The [original combined experiment](../../../experiments/wave-local-prefetch/README.md) preserves the profiling/search evidence that motivated these steps. Its prefetched arithmetic continues in 10c with the explicit 2D physical-block/wave views introduced in 10. [Dedicated loader waves and semaphore handoffs](../../../experiments/wave-specialization/README.md) remain research; [12 explains why prefetch was retained](12-operand-paths/README.md#why-the-course-keeps-prefetch). Neither is a main-path prerequisite. Stage numbering is preserved, so the path skips 11.
+The [original combined experiment](../../../experiments/wave-local-prefetch/README.md) preserves the profiling/search evidence that motivated these steps. Its prefetched arithmetic continues in 10c with the explicit 2D physical-block/wave views introduced in 10. [Dedicated loader waves and semaphore handoffs](../../../experiments/wave-specialization/README.md) remain research; [12 explains why prefetch was retained](12-operand-paths/README.md#why-the-course-keeps-prefetch).
 
 The [2D wave-group sweep](10-wave-local-tiles/results/20261116-2d-wave-groups/README.md) covers all four `(1..2,1..2)` arrangements through lesson 12, with physical block views sliced into private wave tiles and `traversal_group_m` ordering physical block rows.
 
@@ -164,7 +176,7 @@ The [2D wave-group sweep](10-wave-local-tiles/results/20261116-2d-wave-groups/RE
 
 ## Scope and next experiments
 
-The WMMA stages use the target’s wave32 operand layout. Each matrix K step still covers 16 values, while direct staging derives the per-lane width from the WMMA fragment. All twenty-two worked stages passed their correctness checks on Radeon AI PRO R9700 (`gfx1201`) with FlyDSL 0.4.1 and ROCm 10.1.0. The published measurements identify their GPU and workload separately. Main-path skinny kernels keep one LDS stage per operand per independent group, with A bypassing LDS where selected in 12. Agent-scope split-K arrival counters still finalize partials in the same kernel.
+The WMMA stages use the target’s wave32 operand layout. Each matrix K step still covers 16 values, while direct staging derives the per-lane width from the WMMA fragment. The worked stages have been checked on Radeon AI PRO R9700 (`gfx1201`) with FlyDSL 0.4.1 and ROCm 10.1.0. The published measurements identify their GPU and workload separately. Stage 11 and later default to one LDS slot per staged operand per group. A can bypass LDS from stage 12, and B can bypass it from stage 16. Agent-scope split-K arrival counters still finalize partials in the same kernel.
 
 The [roadmap](../../../ROADMAP.md#matmul-continuation-planned) continues with deeper prefetch pipelines, shape/resource tuning, and a named-library challenge. Those stages are planned. Preserve the fixed 1024³ comparison while testing new optimizations; do not infer a general GPU result from one shape.
 

@@ -26,8 +26,10 @@ def main():
     config = (
         solution.Config(**json.loads(args.config))
         if args.config
-        else solution.CONFIGS_BY_SHAPE[shape]
+        else solution.default_config(shape)
     )
+    if config is None:
+        parser.error("No tuned config for this shape")
     if args.worker:
         import torch
 

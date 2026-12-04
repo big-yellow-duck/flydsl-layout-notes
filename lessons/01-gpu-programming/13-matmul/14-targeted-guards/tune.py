@@ -196,7 +196,7 @@ def square_candidates():
                 )
 
 
-def tune_square(shape):
+def tune_square(shape, lds_buffer_stages=1):
     """Rank only full-output-validated candidates using the training seed."""
     COMMON["inputs"].__globals__["SHAPE"] = shape
     data = COMMON["inputs"](TRAINING_SEED)
@@ -236,10 +236,12 @@ def tune_square(shape):
         )
 
     # Keep the search starting point fixed after publishing the tuned defaults.
-    baseline = PREDICATED["default_config"](shape)
+    baseline = replace(
+        PREDICATED["default_config"](shape), lds_buffer_stages=lds_buffer_stages
+    )
     evaluate(TARGETED["Config"](**asdict(baseline)))
     for config in square_candidates():
-        evaluate(config)
+        evaluate(replace(config, lds_buffer_stages=lds_buffer_stages))
     for finalist in ranked()[:2]:
         for field, values in (
             ("traversal_group_m", (1, 2, 8)),
@@ -284,6 +286,7 @@ def print_comparison(report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shape", type=int, nargs=3, metavar=("M", "N", "K"))
+    parser.add_argument("--lds-buffer-stages", type=int, choices=(1, 2))
     parser.add_argument(
         "--suite", choices=("edges", "square", "split-k"), default="edges"
     )
@@ -317,13 +320,16 @@ def main():
     for shape in (tuple(args.shape),) if args.shape else shapes:
         if args.suite == "split-k":
             config = TARGETED["Config"](
-                stage_k=32, waves_per_group_n=1, split_k=4, k_unroll=2
+                stage_k=32, waves_per_group_n=1, split_k=4, k_unroll=2,
+                lds_buffer_stages=args.lds_buffer_stages or 1,
             )
-        elif args.sweep:
-            config, search = tune_square(shape)
-            training.append(search)
         else:
             config = TARGETED["default_config"](shape)
+            if args.lds_buffer_stages is not None:
+                config = replace(config, lds_buffer_stages=args.lds_buffer_stages)
+            if args.sweep:
+                config, search = tune_square(shape, config.lds_buffer_stages)
+                training.append(search)
         for seed in args.seeds:
             for timing in timings:
                 comparison = compare_split_k if args.suite == "split-k" else compare

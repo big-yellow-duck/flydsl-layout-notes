@@ -9,7 +9,7 @@ import hashlib
 import json
 import runpy
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import partial
 from pathlib import Path
 
@@ -91,6 +91,7 @@ def main():
     parser.add_argument("--batches", type=int, default=7)
     parser.add_argument("--repeats", type=int, default=10)
     parser.add_argument("--config", help="Explicit JSON config object")
+    parser.add_argument("--lds-buffer-stages", type=int, choices=(1, 2))
     args = parser.parse_args()
     shape = tuple(args.shape)
     config = (
@@ -98,9 +99,12 @@ def main():
         if args.config
         else MODULE["default_config"](shape)
     )
+    if args.lds_buffer_stages is not None:
+        config = replace(config, lds_buffer_stages=args.lds_buffer_stages)
     training = []
     if args.sweep:
         for candidate in candidates():
+            candidate = replace(candidate, lds_buffer_stages=config.lds_buffer_stages)
             try:
                 MODULE["validate_config"](candidate, shape)
             except ValueError:

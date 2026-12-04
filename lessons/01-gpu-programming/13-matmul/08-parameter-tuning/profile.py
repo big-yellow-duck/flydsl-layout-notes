@@ -58,7 +58,7 @@ def worker(output):
     set_profiling(marker, False)
     tune = vars(tuning)
     data = tune["inputs"](2026110413)
-    config = tune["MODULE"]["SELECTED_CONFIG"]
+    config = tune["MODULE"]["default_config"]((1024, 1024, 1024))
     implementations = {
         "native": partial(tune["MODULE"]["matmul_bf16"], config=config),
         "torch": tune["torch_launch"],

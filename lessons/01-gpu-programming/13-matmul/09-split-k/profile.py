@@ -90,7 +90,7 @@ def worker(args):
     tune = runpy.run_path(str(HERE / "tune.py"))
     kernel_source = module["_matmul_bf16"]._original_func
     tune["inputs"].__globals__.update(SHAPE=shape, MODULE=module, BUILD=kernel_source)
-    config = module["CONFIGS_BY_SHAPE"].get(shape)
+    config = module["default_config"](shape)
     if args.config_json:
         config = module["Config"](**json.loads(args.config_json))
     elif args.config:

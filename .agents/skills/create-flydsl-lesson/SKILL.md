@@ -59,6 +59,14 @@ Keep the TODO assignment and guard together. Use the same assignment target in t
 
 Use the environment pinned in `pixi.toml` and `pixi.lock`. Follow the [repository conventions](../../../CONTRIBUTING.md) for launchers, naming, and integer division. See the [native exercise guidance](references/authoring-patterns.md#program-contract) for implementation details and the [checks by lesson type](references/authoring-patterns.md#checks-by-lesson-type) for fixtures and assertions.
 
+### Configure BF16 matmul lessons
+
+Keep shared presets in the lesson's `configs/default.csv` and architecture-specific presets in `configs/<gfx>_config.csv`. Use one row per exact shape, with columns `m,n,k` followed by every field in the lesson's `Config` in declaration order. Keep architectures in the same lesson when they share a kernel implementation. Split the lessons when an architecture requires a materially different kernel body. [Contributor workflow](../../../CONTRIBUTING.md)
+
+Use the same config selection in the launcher, CLI, and tuning tools. An explicit `config=` wins. Otherwise, select the exact `(M,N,K)` preset for the input GPU's architecture, then the shared shape preset, then the lesson's general fallback if it supports unlisted shapes.
+
+Edit the CSVs and run `python3 tools/sync_matmul_configs.py` from the repository root to embed the tables in both scripts. Run it again with `--check` to catch stale tables. Copy the solution, unfinished starter, and temporarily completed practice one at a time outside the repository and run each in the project environment to verify that the generated presets work without the CSVs.
+
 ## Link and verify the lesson
 
 Update the section index, affected previous and next links, and course overview and roadmap where the learning path changes. Update the cheatsheet for new operations and record sources and the tested FlyDSL version and GPU target in `SOURCES.md`.

@@ -3,7 +3,7 @@
 import argparse
 import ctypes
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 import flydsl.compiler as flyc
@@ -28,6 +28,7 @@ class Config:
     right_cache_modifier: int = 2
     left_cache_modifier: int = 0
     left_in_registers: bool = True
+    lds_buffer_stages: int = 1
 
     @property
     def name(self):
@@ -36,6 +37,7 @@ class Config:
             f"_waves{self.waves_per_group_m}x{self.waves_per_group_n}_groups{self.wave_groups_m}x{self.wave_groups_n}"
             f"_traversalm{self.traversal_group_m}_splitk{self.split_k}"
             f"_u{self.k_unroll}_ac{self.left_cache_modifier}_bc{self.right_cache_modifier}_ar{int(self.left_in_registers)}"
+            + ("_lds2" if self.lds_buffer_stages == 2 else "")
         )
 
     @property
@@ -63,7 +65,9 @@ class Config:
         left_values = (
             0 if self.left_in_registers else self.group_tile_m * (self.stage_k + 8)
         )
-        return 2 * self.wave_groups * (left_values + self.stage_k * self.group_tile_n)
+        return (
+            2 * self.lds_buffer_stages * self.wave_groups * (left_values + self.stage_k * self.group_tile_n)
+        )
 
 
 def validate_config(config, shape=(16, 1024, 8192)):
@@ -94,6 +98,11 @@ def validate_config(config, shape=(16, 1024, 8192)):
         raise ValueError("Each wave-group dimension must be 1 or 2")
     if config.wave_groups > 1 and config.compute_threads != 32:
         raise ValueError("Independent groups each contain exactly one wave32")
+    if (
+        type(config.lds_buffer_stages) is not int
+        or config.lds_buffer_stages not in (1, 2)
+    ):
+        raise ValueError("lds_buffer_stages must be 1 or 2")
     if config.k_unroll not in (1, 2, 4, 8, 16):
         raise ValueError("k_unroll must be 1, 2, 4, 8, or 16")
     if config.right_cache_modifier not in range(
@@ -152,11 +161,23 @@ def _predicated_copy(
     fx.copy(atom, source, destination, pred=predicate)
 
 
+def _lds_slot(relative_tile, buffer_stages):
+    # Each split starts at slot zero, regardless of its global K offset.
+    slot_index = relative_tile % buffer_stages
+    return slot_index
+
+
+def _lds_slot_view(first_view, slot, slot_stride):
+    # Slots are outside the existing wave-group and tile layouts.
+    return fx.make_view(fx.get_iter(first_view) + slot * slot_stride, first_view.layout)
+
+
 def _create_staging_views(
     a_group_global_view,
     GROUP_TILE_M,
     GROUP_TILE_N,
     STAGE_K,
+    LDS_BUFFER_STAGES,
     LEFT_IN_REGISTERS,
     WAVE_GROUPS_M,
     WAVE_GROUPS_N,
@@ -168,12 +189,18 @@ def _create_staging_views(
     @fx.struct
     class SharedStorage:
         # Only B crosses LDS; A stays in each WMMA owner's registers.
-        b: fx.Array[fx.BFloat16, WAVE_GROUPS * STAGE_K * GROUP_TILE_N, 16]
+        b: fx.Array[
+            fx.BFloat16, LDS_BUFFER_STAGES * WAVE_GROUPS * STAGE_K * GROUP_TILE_N, 16
+        ]
 
     @fx.struct
     class BothSharedStorage:
-        a: fx.Array[fx.BFloat16, WAVE_GROUPS * GROUP_TILE_M * (STAGE_K + 8), 16]
-        b: fx.Array[fx.BFloat16, WAVE_GROUPS * STAGE_K * GROUP_TILE_N, 16]
+        a: fx.Array[
+            fx.BFloat16, LDS_BUFFER_STAGES * WAVE_GROUPS * GROUP_TILE_M * (STAGE_K + 8), 16
+        ]
+        b: fx.Array[
+            fx.BFloat16, LDS_BUFFER_STAGES * WAVE_GROUPS * STAGE_K * GROUP_TILE_N, 16
+        ]
 
     if fx.const_expr(LEFT_IN_REGISTERS):
         lds = fx.SharedAllocator().allocate(SharedStorage).peek()
@@ -231,6 +258,7 @@ def _matmul_bf16(
     WAVE_GROUPS_M: fx.Constexpr,
     WAVE_GROUPS_N: fx.Constexpr,
     K_UNROLL: fx.Constexpr,
+    LDS_BUFFER_STAGES: fx.Constexpr,
     RIGHT_CACHE_MODIFIER: fx.Constexpr,
     LEFT_CACHE_MODIFIER: fx.Constexpr,
     LEFT_IN_REGISTERS: fx.Constexpr,
@@ -370,6 +398,7 @@ def _matmul_bf16(
         GROUP_TILE_M,
         GROUP_TILE_N,
         STAGE_K,
+        LDS_BUFFER_STAGES,
         LEFT_IN_REGISTERS,
         WAVE_GROUPS_M,
         WAVE_GROUPS_N,
@@ -559,17 +588,31 @@ def _matmul_bf16(
                 RIGHT_WIDTH,
             )
 
-    def publish_stage():
+    A_SLOT_STRIDE = WAVE_GROUPS * GROUP_TILE_M * (STAGE_K + 8)
+    B_SLOT_STRIDE = WAVE_GROUPS * STAGE_K * GROUP_TILE_N
+
+    def publish_stage(buffer_slot):
         if fx.const_expr(LEFT_IN_REGISTERS):
             # Make the prefetched A stage current within each lane. This frees
             # the staging registers for the next global load.
             fx.copy(copy_16b, a_staging_fragment, a_compute_fragment)
         else:
-            fx.copy(copy_128b, a_staging_fragment, a_staging_destination)
-        fx.copy(copy_128b, b_staging_fragment, b_staging_destination)
+            a_destination = _lds_slot_view(
+                a_staging_destination, buffer_slot, A_SLOT_STRIDE
+            )
+            fx.copy(copy_128b, a_staging_fragment, a_destination)
+        b_destination = _lds_slot_view(
+            b_staging_destination, buffer_slot, B_SLOT_STRIDE
+        )
+        fx.copy(copy_128b, b_staging_fragment, b_destination)
         lds_barrier()
 
-    def compute_stage():
+    def compute_stage(buffer_slot):
+        if fx.const_expr(not LEFT_IN_REGISTERS):
+            a_stage = _lds_slot_view(a_group_staging_tiled, buffer_slot, A_SLOT_STRIDE)
+        b_stage = _lds_slot_view(
+            b_group_staging_transposed_tiled, buffer_slot, B_SLOT_STRIDE
+        )
         for inner_k in fx.range_constexpr(STAGE_K // MMA_K):
             if fx.const_expr(LEFT_IN_REGISTERS):
                 # Keep the three inner axes that match a_r_tile. The outer
@@ -579,13 +622,9 @@ def _matmul_bf16(
                     a_compute_tiled, (None, None, None, 0, 0, inner_k)
                 )
             else:
-                a_mma_view = fx.slice(
-                    a_group_staging_tiled, (None, None, 0, inner_k)
-                )
+                a_mma_view = fx.slice(a_stage, (None, None, 0, inner_k))
                 a_source = a_lds2reg_thread_copy.partition_S(a_mma_view)
-            b_mma_view = fx.slice(
-                b_group_staging_transposed_tiled, (None, None, 0, inner_k)
-            )
+            b_mma_view = fx.slice(b_stage, (None, None, 0, inner_k))
             b_source = b_lds2reg_thread_copy.partition_S(b_mma_view)
             fx.copy(copy_16b, a_source, a_r_destination)
             fx.copy(copy_16b, b_source, b_r_destination)
@@ -596,25 +635,25 @@ def _matmul_bf16(
     tiles_per_split = fx.ceildiv(K, STAGE_K * SPLIT_K)
     initial_tile_k = split_id * tiles_per_split
     load_stage(initial_tile_k)
-    publish_stage()
+    publish_stage(0)
+
+    def advance(relative_tile):
+        load_stage(initial_tile_k + relative_tile)
+        compute_stage(_lds_slot(relative_tile - 1, LDS_BUFFER_STAGES))
+        if fx.const_expr(LDS_BUFFER_STAGES == 1):
+            # A single slot must wait for every reader before it can be overwritten.
+            lds_barrier()
+        publish_stage(_lds_slot(relative_tile, LDS_BUFFER_STAGES))
 
     full_groups, tail_stages = divmod(tiles_per_split - 1, K_UNROLL)
     for group_k in range(full_groups):
         for step in fx.range_constexpr(K_UNROLL):
-            next_tile_k = initial_tile_k + group_k * K_UNROLL + step + 1
-            load_stage(next_tile_k)
-            compute_stage()
-            lds_barrier()
-            publish_stage()
+            advance(group_k * K_UNROLL + step + 1)
     for tail in fx.range_constexpr(tail_stages):
-        next_tile_k = initial_tile_k + full_groups * K_UNROLL + tail + 1
-        load_stage(next_tile_k)
-        compute_stage()
-        lds_barrier()
-        publish_stage()
+        advance(full_groups * K_UNROLL + tail + 1)
 
-    # Drain the last published stage.
-    compute_stage()
+    # Drain the last published stage without fetching another global tile.
+    compute_stage(_lds_slot(tiles_per_split - 1, LDS_BUFFER_STAGES))
     lds_barrier()
 
     def store_output():
@@ -722,6 +761,7 @@ def _launch_matmul_bf16(
     WAVE_GROUPS_M: fx.Constexpr,
     WAVE_GROUPS_N: fx.Constexpr,
     K_UNROLL: fx.Constexpr,
+    LDS_BUFFER_STAGES: fx.Constexpr,
     RIGHT_CACHE_MODIFIER: fx.Constexpr,
     LEFT_CACHE_MODIFIER: fx.Constexpr,
     LEFT_IN_REGISTERS: fx.Constexpr,
@@ -750,6 +790,7 @@ def _launch_matmul_bf16(
         WAVE_GROUPS_M=WAVE_GROUPS_M,
         WAVE_GROUPS_N=WAVE_GROUPS_N,
         K_UNROLL=K_UNROLL,
+        LDS_BUFFER_STAGES=LDS_BUFFER_STAGES,
         RIGHT_CACHE_MODIFIER=RIGHT_CACHE_MODIFIER,
         LEFT_CACHE_MODIFIER=LEFT_CACHE_MODIFIER,
         LEFT_IN_REGISTERS=LEFT_IN_REGISTERS,
@@ -768,95 +809,38 @@ def _launch_matmul_bf16(
 
 # The tiny example teaches the masks; the larger shapes are timing examples.
 SHAPES = ((17, 65, 33), (7, 1032, 8200), (17, 1032, 8200), (31, 1048, 8184))
+# BEGIN GENERATED MATMUL CONFIGS
+# Edit configs/*.csv, then run tools/sync_matmul_configs.py.
 CONFIGS_BY_SHAPE = {
     (17, 65, 33): Config(
-        group_tile_m=16,
         group_tile_n=32,
         stage_k=32,
-        waves_per_group_m=1,
         waves_per_group_n=1,
         split_k=1,
         wave_groups_m=2,
         k_unroll=1,
         left_in_registers=False,
     ),
-    (7, 1032, 8200): Config(
-        group_tile_m=16,
-        group_tile_n=64,
-        stage_k=32,
-        waves_per_group_m=1,
-        waves_per_group_n=2,
-        split_k=4,
-        k_unroll=2,
-        left_in_registers=True,
-    ),
-    (17, 1032, 8200): Config(
-        group_tile_m=32,
-        group_tile_n=64,
-        stage_k=64,
-        waves_per_group_m=1,
-        waves_per_group_n=2,
-        split_k=4,
-        k_unroll=8,
-        left_in_registers=True,
-    ),
-    (31, 1048, 8184): Config(
-        group_tile_m=32,
-        group_tile_n=64,
-        stage_k=64,
-        waves_per_group_m=1,
-        waves_per_group_n=2,
-        split_k=4,
-        k_unroll=2,
-        left_in_registers=True,
-    ),
-    (16, 1024, 8192): Config(
-        group_tile_m=16,
-        group_tile_n=64,
-        stage_k=64,
-        waves_per_group_m=1,
-        waves_per_group_n=2,
-        traversal_group_m=8,
-        split_k=4,
-        k_unroll=2,
-        left_in_registers=True,
-    ),
+    (7, 1032, 8200): Config(stage_k=32, k_unroll=2),
+    (17, 1032, 8200): Config(group_tile_m=32),
+    (31, 1048, 8184): Config(group_tile_m=32, k_unroll=2),
+    (16, 1024, 8192): Config(traversal_group_m=8, k_unroll=2),
     (17, 1024, 8192): Config(
         group_tile_m=32,
-        group_tile_n=64,
         stage_k=32,
-        waves_per_group_m=1,
-        waves_per_group_n=2,
-        split_k=4,
         k_unroll=1,
         left_in_registers=False,
     ),
     (16, 1032, 8192): Config(
-        group_tile_m=16,
-        group_tile_n=64,
         stage_k=32,
-        waves_per_group_m=1,
         waves_per_group_n=1,
-        split_k=4,
         wave_groups_n=2,
         k_unroll=2,
-        left_in_registers=True,
     ),
-    (16, 1024, 8200): Config(
-        group_tile_m=16,
-        group_tile_n=64,
-        stage_k=64,
-        waves_per_group_m=1,
-        waves_per_group_n=2,
-        split_k=4,
-        k_unroll=8,
-        left_in_registers=False,
-    ),
+    (16, 1024, 8200): Config(left_in_registers=False),
     (16, 64, 24): Config(
-        group_tile_m=16,
         group_tile_n=32,
         stage_k=32,
-        waves_per_group_m=1,
         waves_per_group_n=1,
         split_k=1,
         k_unroll=1,
@@ -864,58 +848,48 @@ CONFIGS_BY_SHAPE = {
     ),
     (65, 1032, 8200): Config(
         group_tile_m=32,
-        group_tile_n=64,
         stage_k=16,
-        waves_per_group_m=1,
-        waves_per_group_n=2,
-        split_k=4,
         k_unroll=2,
         right_cache_modifier=1,
-        left_in_registers=True,
     ),
     (31, 1025, 8193): Config(
         group_tile_m=32,
-        group_tile_n=64,
-        stage_k=64,
         waves_per_group_m=2,
         waves_per_group_n=1,
-        split_k=4,
-        k_unroll=8,
         left_in_registers=False,
     ),
-    (31, 1034, 8202): Config(
-        group_tile_m=32,
-        group_tile_n=64,
-        stage_k=64,
-        waves_per_group_m=1,
-        waves_per_group_n=2,
-        split_k=4,
-        k_unroll=8,
-        left_in_registers=False,
-    ),
+    (31, 1034, 8202): Config(group_tile_m=32, left_in_registers=False),
     (31, 1036, 8204): Config(
         group_tile_m=32,
-        group_tile_n=64,
         stage_k=32,
-        waves_per_group_m=1,
-        waves_per_group_n=2,
-        split_k=4,
         k_unroll=1,
         left_in_registers=False,
     ),
 }
+CONFIGS_BY_ARCH = {}
+# END GENERATED MATMUL CONFIGS
 
 
-def default_config(shape):
-    """A correctness default for every positive shape; examples can be tuned."""
-    return CONFIGS_BY_SHAPE.get(
-        tuple(shape),
-        Config(
-            stage_k=32,
-            waves_per_group_n=1,
-            split_k=4 if shape[2] >= 256 else 1,
-            k_unroll=2,
-        ),
+def _preset_config(shape, *, architecture=None):
+    """Find the preset for the exact workload and active GPU."""
+    if architecture is None and torch.version.hip is not None and torch.cuda.is_available():
+        architecture = torch.cuda.get_device_properties().gcnArchName
+    arch = architecture.split(":", 1)[0] if architecture else None
+    shape = tuple(shape)
+    return CONFIGS_BY_ARCH.get(arch, {}).get(shape, CONFIGS_BY_SHAPE.get(shape))
+
+
+def default_config(shape, *, architecture=None):
+    """Use the tuned preset or the lesson's general edge configuration."""
+    shape = tuple(shape)
+    preset = _preset_config(shape, architecture=architecture)
+    if preset is not None:
+        return preset
+    return Config(
+        stage_k=32,
+        waves_per_group_n=1,
+        split_k=4 if shape[2] >= 256 else 1,
+        k_unroll=2,
     )
 
 
@@ -1038,7 +1012,7 @@ def matmul_bf16(input, other, *, out=None, config=None, stream=None):
         raise RuntimeError(f"matmul_bf16 requires gfx1151/gfx1152/gfx1201; detected {arch}")
     shape = (a.shape[0], b.shape[1], a.shape[1])
     if config is None:
-        config = default_config(shape)
+        config = default_config(shape, architecture=arch)
     if not isinstance(config, Config):
         raise TypeError("config must be a Config")
     validate_config(config, shape)
@@ -1086,6 +1060,7 @@ def matmul_bf16(input, other, *, out=None, config=None, stream=None):
             WAVE_GROUPS_M=config.wave_groups_m,
             WAVE_GROUPS_N=config.wave_groups_n,
             K_UNROLL=config.k_unroll,
+            LDS_BUFFER_STAGES=config.lds_buffer_stages,
             RIGHT_CACHE_MODIFIER=config.right_cache_modifier,
             LEFT_CACHE_MODIFIER=config.left_cache_modifier,
             LEFT_IN_REGISTERS=config.left_in_registers,
@@ -1160,10 +1135,8 @@ def solve(config=None, shape=SHAPES[0], seed=13):
     }
 
 
-def check_edges():
+def check_edges(lds_buffer_stages=1):
     """Small, complementary cases exercise all transfer widths and empty splits."""
-    from dataclasses import replace
-
     cases = []
     for shape in (
         (1, 1, 1),
@@ -1180,6 +1153,7 @@ def check_edges():
     ):
         for registers in (True, False):
             config = Config(
+                lds_buffer_stages=lds_buffer_stages,
                 stage_k=32,
                 waves_per_group_n=1,
                 split_k=4,
@@ -1191,12 +1165,15 @@ def check_edges():
             )
             cases.append(solve(config, shape))
     # One-/two-/three-stage prologues, unroll boundaries, and all split counts.
-    base = Config(stage_k=16, waves_per_group_n=1, k_unroll=2)
+    base = Config(
+        stage_k=16, waves_per_group_n=1, k_unroll=2, lds_buffer_stages=lds_buffer_stages
+    )
     for split in (1, 2, 4):
         for k in (15, 16, 17, 47, 49):
             cases.append(solve(replace(base, split_k=split), (3, 9, k)))
     for gm, gn in ((1, 2), (2, 1)):
         config = Config(
+            lds_buffer_stages=lds_buffer_stages,
             stage_k=32,
             waves_per_group_n=1,
             wave_groups_m=gm,
@@ -1208,6 +1185,7 @@ def check_edges():
         cases.append(solve(config, (97, 75, 71)))
     for registers in (True, False):
         config = Config(
+            lds_buffer_stages=lds_buffer_stages,
             group_tile_m=32,
             stage_k=32,
             waves_per_group_m=2,
@@ -1224,6 +1202,7 @@ def check_edges():
 def main():
     torch.set_num_threads(1)
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lds-buffer-stages", type=int, choices=(1, 2))
     parser.add_argument(
         "--shape",
         type=int,
@@ -1235,12 +1214,12 @@ def main():
     args = parser.parse_args([] if globals().get("_COURSE_CHECK_ONLY", False) else None)
     try:
         if args.shape is None:
-            print("Edge cases passed:", len(check_edges()), flush=True)
+            print("Edge cases passed:", len(check_edges(args.lds_buffer_stages or 1)), flush=True)
         for shape in (tuple(args.shape),) if args.shape else SHAPES:
             config = default_config(shape)
+            if args.lds_buffer_stages is not None:
+                config = replace(config, lds_buffer_stages=args.lds_buffer_stages)
             if args.split_k:
-                from dataclasses import replace
-
                 config = replace(config, split_k=args.split_k)
             print("Exercise passed:", solve(config, shape), flush=True)
     except NotImplementedError as error:

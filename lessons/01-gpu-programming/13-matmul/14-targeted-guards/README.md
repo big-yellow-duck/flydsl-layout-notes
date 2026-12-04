@@ -113,4 +113,6 @@ Each B column contributes only to its corresponding C column. An extra B load ca
 
 </details>
 
+Use `--lds-buffer-stages 2` with the lesson scripts or tuner to alternate two LDS slots for the staged operands.
+
 [Previous: edge safety](../13-edge-safety/README.md) · [Matmul series](../README.md) · [Next: mixed-width edge loads](../15-edge-load-widths/README.md)

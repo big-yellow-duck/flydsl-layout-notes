@@ -74,4 +74,6 @@ Lanes 4 and 20 read `16 * 7 + 4 = 116`. This value is their first K slot in stag
 
 </details>
 
+Use `--lds-buffer-stages 2` with the lesson scripts or the BF16 tuner to alternate two LDS slots for any operand still staged through LDS. When both operands use registers, the kernel allocates zero LDS bytes at either depth.
+
 [Previous · Mixed-width edge loads](../15-edge-load-widths/README.md) · [BF16 matmul](../README.md) · [Next · Read an MXFP4 weight](../../14-quantized-matmul/mxfp4/format/README.md)

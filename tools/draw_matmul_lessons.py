@@ -963,6 +963,28 @@ def parameter_tuning():
     d.save(f"{BASE}/08-parameter-tuning/fragment-lifetime")
 
 
+def lds_buffer_stages():
+    d = Figure(405, "11 - Alternate LDS slots while prefetching one tile ahead")
+    d.text(32, 67, "Block 0, split 0, group (0,0). Each K tile spans 16 BF16 positions.")
+    for i, (step, current, publish) in enumerate(
+        (
+            ("Prologue", "-", "Tile 0, slot 0"),
+            ("Steady step 1", "Tile 0, slot 0", "Tile 1, slot 1"),
+            ("Steady step 2", "Tile 1, slot 1", "Tile 2, slot 0"),
+            ("Steady step 3", "Tile 2, slot 0", "Tile 3, slot 1"),
+        )
+    ):
+        y = 149 + 47 * i
+        d.text(32, y + 9, step, 19)
+        d.cell(246, y, current, GOLD if "slot 1" in current else BLUE, 265)
+        d.cell(524, y, publish, GOLD if "slot 1" in publish else BLUE, 395)
+    d.text(246, 117, "Read for WMMA", 19)
+    d.text(524, 117, "Publish from staging registers, then synchronize", 16)
+    d.text(32, 355, "Slot 1 starts 768 A elements and 2,048 B elements after slot 0.")
+    d.text(32, 382, "After the last publish, the drain reads that slot without a global prefetch.", 17)
+    d.save(f"{BASE}/11-lds-buffer-stages/slot-rotation")
+
+
 def right_register_staging():
     d = Diagram(360, "WMMA lanes 1 and 17 gather a column of B")
     describe(
@@ -1007,6 +1029,7 @@ def main():
     buffer_access()
     operand_staging()
     parameter_tuning()
+    lds_buffer_stages()
     right_register_staging()
 
 

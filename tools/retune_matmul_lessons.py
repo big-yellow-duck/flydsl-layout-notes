@@ -35,7 +35,7 @@ def key(shape):
     return "x".join(map(str, shape))
 
 
-def load_workloads():
+def load_workloads(architecture=None):
     suites = {}
     for stage, directory in STAGES.items():
         folder = ROOT / directory
@@ -46,6 +46,7 @@ def load_workloads():
                 (
                     *solution["SHAPES"],
                     *solution["CONFIGS_BY_SHAPE"],
+                    *solution["CONFIGS_BY_ARCH"].get(architecture, {}),
                     *tune.get("SHAPES", ()),
                     *tune.get("SQUARE_SHAPES", ()),
                 )
@@ -233,7 +234,10 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     torch.set_num_threads(1)
-    suites = load_workloads()
+    arch = None
+    if torch.version.hip is not None and torch.cuda.is_available():
+        arch = torch.cuda.get_device_properties().gcnArchName.split(":", 1)[0]
+    suites = load_workloads(arch)
     jobs = [
         (stage, shape)
         for stage in dict.fromkeys(args.stages)
@@ -261,9 +265,7 @@ def main():
             continue
         print(f"Start {number}/{len(jobs)} stage {stage} {key(shape)}", flush=True)
         Config = module["Config"]
-        base = module["CONFIGS_BY_SHAPE"].get(shape)
-        if base is None:
-            base = module["default_config"](shape)
+        base = module["default_config"](shape)
         proposals = []
         for other, (_, owner, _) in suites.items():
             if other != stage:

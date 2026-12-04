@@ -6,7 +6,7 @@ import json
 import runpy
 import statistics
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import partial
 from pathlib import Path
 
@@ -87,6 +87,7 @@ def print_comparison(report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shape", type=int, nargs=3, metavar=("M", "N", "K"))
+    parser.add_argument("--lds-buffer-stages", type=int, choices=(1, 2))
     parser.add_argument(
         "--timing", choices=("graph-host", "direct-host", "both"), default="graph-host"
     )
@@ -102,6 +103,8 @@ def main():
     rows = []
     for shape in (tuple(args.shape),) if args.shape else SHAPES:
         config = MODULE["default_config"](shape)
+        if args.lds_buffer_stages is not None:
+            config = replace(config, lds_buffer_stages=args.lds_buffer_stages)
         for seed in args.seeds:
             for timing in timings:
                 row = compare(

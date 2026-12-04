@@ -519,6 +519,8 @@ def practice_checks(output, skipped=()):
 
 
 def main():
+    from sync_matmul_configs import sync_configs
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--gpu", action="store_true", help="Check each public solution API on GPU"
@@ -537,6 +539,7 @@ def main():
     )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    sync_configs(check=True)
     with contextlib.ExitStack() as stack:
         output = args.output or Path(
             stack.enter_context(tempfile.TemporaryDirectory(prefix="lesson-style-"))

@@ -183,4 +183,6 @@ WMMA consumes every input position in its fragment. An unguarded A load at colum
 
 References: [FlyDSL layout and predicated-copy guide](https://rocm.docs.amd.com/projects/FlyDSL/en/latest/layout_system_guide.html), [pinned buffer-copy lowering](https://github.com/ROCm/FlyDSL/blob/888d7d80528f0cf2abab8a86610d5ccca47f205d/lib/Dialect/FlyROCDL/CDNA3/CopyAtom.cpp). Executable signatures and scalar-predicate behavior were checked against the installed FlyDSL 0.4.1 package.
 
+Use `--lds-buffer-stages 2` with the lesson scripts or tuner to alternate two LDS slots for the staged operands.
+
 [Previous: operand paths](../12-operand-paths/README.md) · [Matmul series](../README.md) · [Next: targeted M/N/K guards](../14-targeted-guards/README.md)

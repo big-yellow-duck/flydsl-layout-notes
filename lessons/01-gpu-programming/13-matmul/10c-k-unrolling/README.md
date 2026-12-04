@@ -95,4 +95,4 @@ The unfinished starter reports `Practice not finished:`; the [worked solution](s
 
 See the [2D wave-group sweep](../10-wave-local-tiles/results/20261116-2d-wave-groups/README.md) and the [focused sequence's historical validation and controlled measurements](../10c-k-unrolling/results/README.md). These are gfx1151 observations with FlyDSL 0.4.1, not a guaranteed speedup on every shape or GPU.
 
-[Previous: B cache policy](../10b-cache-policy/README.md) · [Matmul series](../README.md) · [Next: operand-specific paths](../12-operand-paths/README.md)
+[Previous: B cache policy](../10b-cache-policy/README.md) · [Matmul series](../README.md) · [Next · LDS buffer stages](../11-lds-buffer-stages/README.md)

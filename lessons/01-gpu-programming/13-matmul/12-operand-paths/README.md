@@ -15,7 +15,7 @@ square and rectangular workloads.
 
 ## Why the course keeps prefetch
 
-The main path follows **09 → 10 → 10a → 10b → 10c → 12**. Every wave loads its future operands and computes its current tile. Dedicated loader waves, ready/free semaphore handoffs, polling sleeps, and signal-mode tuning are confined to the [wave-specialization research archive](../../../../experiments/wave-specialization/README.md).
+The main path follows **09 → 10 → 10a → 10b → 10c → 11 → 12**. Every wave loads its future operands and computes its current tile. Dedicated loader waves, ready/free semaphore handoffs, polling sleeps, and signal-mode tuning are confined to the [wave-specialization research archive](../../../../experiments/wave-specialization/README.md).
 
 That choice follows the measured tradeoff on Radeon 8060S (`gfx1151`). Tuned wave specialization improved the M=32 graph workload by about 7% over the earlier tuned prefetch control, but the other two shapes met prefetch parity and ordinary narrow Python calls were slower. It did not provide a consistent gain across the declared workloads.
 
@@ -27,7 +27,7 @@ The [original operand-path comparison](results/initial-study.md#fresh-graph-repl
 | 32,1024,8192 | 26.16 | 23.65 | About 9% lower time; all 9 rounds pass the 5% win criterion |
 | 16,4096,8192 | 272.40 | 273.69 | Parity |
 
-For these shapes, the retained operand paths deliver the stronger M=32 result with a simpler loading/compute schedule. They preserve one LDS stage and avoid the extra roles and handoff protocol. The [active comparison](results/README.md) measures the result directly against independently tuned 10c and same-geometry prefetch.
+For these shapes, the retained operand paths deliver the stronger M=32 result with a simpler loading/compute schedule. The measurements use one LDS slot for B and the all-wave handoff. The [active comparison](results/README.md) measures the result directly against independently tuned 10c and same-geometry prefetch.
 
 This comparison uses different tuned strategies. It does **not** test an otherwise-identical lesson-12 kernel with wave specialization toggled on, and it does not establish that specialization is ineffective on every GPU or shape. The archived code, sweeps, and raw samples remain available for that research.
 
@@ -149,7 +149,7 @@ The A/B cache modifiers are instruction policy hints. L0/L1/L2 contents remain h
 
 The comparison uses locked configurations selected on training seed 13, then tests fresh inputs. It compares the operand-path kernel directly with **independently tuned 10c prefetch**, **same-geometry prefetch**, and GPU Torch. Both native strategies let every wave load and compute; their timed kernels use no dedicated loader waves, semaphore polling, or ready/free signals.
 
-The independently tuned control uses stage 10c’s defaults for the same shape. The same-geometry control keeps the output tile, K chunk, wave arrangement, split count, unroll and B cache policy fixed while using the earlier A/B LDS path. This separates A's route from other tuning changes. The selected configurations stay fixed for the rerun; removing a benchmark reference does not change the native kernel.
+The independently tuned control uses stage 10c’s defaults for the same shape. The active same-geometry control uses [stage 11](../11-lds-buffer-stages/README.md) and keeps the output tile, K chunk, wave arrangement, split count, unroll, LDS buffer depth, and B cache policy fixed while using the earlier A/B LDS path. This separates A's route from other tuning changes. The selected configurations stay fixed for the rerun; removing a benchmark reference does not change the native kernel.
 
 [Current results and reproduction commands](results/README.md) report graph replay throughput and ordinary Python dispatch separately. The [initial study](results/initial-study.md) retains the earlier wave-specialization comparison and raw samples. The active lesson benchmark depends directly on stages 09 and 10c and contains no wave-specialized implementation.
 
@@ -193,4 +193,6 @@ pixi run gpu-check
 
 Both the walkthrough and the [worked solution](solution.py) report `Exercise passed:` after checking the output. Each timed GEMM runs in one native kernel, including split-K reduction and counter reset. Workspace reuse is serialized on one stream.
 
-[Previous: K-loop unrolling](../10c-k-unrolling/README.md) · [Matmul series](../README.md) · [Next: edge safety](../13-edge-safety/README.md)
+Use `--lds-buffer-stages 2` with the lesson scripts or tuner to alternate two LDS slots for the staged operands.
+
+[Previous · LDS buffer stages](../11-lds-buffer-stages/README.md) · [Matmul series](../README.md) · [Next: edge safety](../13-edge-safety/README.md)

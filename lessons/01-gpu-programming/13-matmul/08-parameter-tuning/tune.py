@@ -441,7 +441,7 @@ def main():
     if any(size <= 0 for size in SHAPE):
         parser.error("shape dimensions must be positive")
     config = (
-        MODULE["CONFIGS_BY_SHAPE"].get(SHAPE, MODULE["SELECTED_CONFIG"])
+        (MODULE["default_config"](SHAPE) or MODULE["SELECTED_CONFIG"])
         if args.config is None
         else Config(*map(int, args.config.split(",")))
     )

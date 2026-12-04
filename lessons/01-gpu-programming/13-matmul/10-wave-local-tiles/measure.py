@@ -1,4 +1,4 @@
-"""Shared host measurements for the four focused skinny-prefetch lessons."""
+"""Shared host measurements for the focused skinny-prefetch lessons."""
 
 import argparse
 import gc
@@ -42,6 +42,12 @@ def variants(module, config, stage, shape=(16, 4096, 8192)):
             f"B_cache_{policy}": replace(config, right_cache_modifier=policy)
             for policy in (0, 2)
             if policy != config.right_cache_modifier
+        }
+    if stage == "11":
+        return {
+            f"lds_{depth}": replace(config, lds_buffer_stages=depth)
+            for depth in (1, 2)
+            if depth != config.lds_buffer_stages
         }
     return {
         f"unroll_{unroll}": replace(config, k_unroll=unroll)
@@ -169,7 +175,9 @@ def main(module, here, stage):
     parser.add_argument("--seed", type=int, default=13)
     args = parser.parse_args()
     shape = tuple(args.shape)
-    config = module["CONFIGS_BY_SHAPE"][shape]
+    config = module["default_config"](shape)
+    if config is None:
+        parser.error("No tuned config for this shape")
     report = compare(module, config, shape, stage, args.timing, seed=args.seed)
     report["source_sha256"] = hashlib.sha256(
         (here / "solution.py").read_bytes()
