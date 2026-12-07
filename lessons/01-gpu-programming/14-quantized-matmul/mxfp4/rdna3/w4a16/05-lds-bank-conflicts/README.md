@@ -74,6 +74,10 @@ pixi run --locked rocprofv3 --output-format csv --output-directory /tmp/mxfp4-le
   -- python "$mxfp4/05-lds-bank-conflicts/solution.py"
 ```
 
+## B placement
+
+Set `right_in_registers=True` to load each lane's B words directly into its WMMA fragment. The B tile then takes no LDS space. Padding and row swizzling apply to whichever operand still uses LDS. [Matched placement benchmarks](../../../../../../../experiments/mxfp4-w4a16-optimization/results/right-in-registers-gfx1151.md)
+
 ## Practice
 
 Fill in two assignments in `_operand_rows`. The launcher uses this helper to construct both operand layouts. [Practice](practice.py) · [Worked solution](solution.py)

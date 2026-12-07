@@ -32,6 +32,10 @@ With lesson 06's launch settings fixed on Radeon 8060S (`gfx1151`), two slots fi
 
 The retune found a case where the second slot helps. For down `(M,N,K) = (512,5120,17408)`, the same K32 schedule took **3.343 ms** with one slot and **2.519 ms** with two. Lesson 06's tuned K64 schedule took **2.229 ms**. All three forwards reused the same prepared weights. The launcher defaults to `lds_buffers=1` for all measured shapes. To compare slots on your own valid schedule, pass `replace(config, lds_buffers=2)` as the launch config. [Timing controls and raw samples](../../../../../../../experiments/mxfp4-w4a16-optimization/results/lds-buffers-gfx1151.md)
 
+## Double buffering with B in registers
+
+With `right_in_registers=True`, B goes directly from the split-nibble words to each lane's decoded WMMA fragment. If A uses LDS, `lds_buffers` controls A's staging slots alone. When both operands use registers, the buffer setting has no effect on their register pipeline or LDS allocation. [Matched placement benchmarks](../../../../../../../experiments/mxfp4-w4a16-optimization/results/right-in-registers-gfx1151.md)
+
 ## Practice
 
 For TODO 1, fill in `slot_index` in `_lds_slot`. The expected slot sequence for two buffers is **`[0, 1, 0]`**, and the computed checkpoint is **`C[0,1] = 8.75`**. The checker compares both buffer counts with an independent CPU reference. It also checks output and workspace guards, both A placements, all three LDS row layouts, independent wave groups, one-stage K, and a split that starts on an odd global K tile and includes a tail and a zero stage. [Practice](practice.py) · [Worked solution](solution.py)

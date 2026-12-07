@@ -23,8 +23,15 @@ def candidates(lesson, case):
     }
     inherited = configs[case["winner"]]
     for stage_k in (32, 64, 128):
-        for mode in MODES:
-            candidate = replace(inherited, stage_k=stage_k, b_lds_mode=mode)
+        placements = [(False, mode) for mode in MODES]
+        placements.append((True, inherited.b_lds_mode))
+        for registers, mode in placements:
+            candidate = replace(
+                inherited,
+                stage_k=stage_k,
+                b_lds_mode=mode,
+                right_in_registers=registers,
+            )
             try:
                 lesson["validate_config"](candidate, case["shape"])
             except ValueError:

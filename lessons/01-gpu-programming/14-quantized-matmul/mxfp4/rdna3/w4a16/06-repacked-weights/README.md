@@ -60,6 +60,10 @@ On the 22 down and gate/up shapes, the tuner timed 537 legal configurations with
 
 The inference comparison runs the selected lesson 05, lesson 06 and AITER PR schedules together on the same GPU. With weights ready, lesson 06 had the lowest median on 19 of 22 shapes. Lesson 05 led on two and AITER on one. Preparing lesson 06 weights cost 2.016 ms for down and 6.180 ms for gate/up, once per layer. [Three-way inference timings](../../../../../../../experiments/mxfp4-w4a16-optimization/results/tuned-inference-gfx1151.md)
 
+## Decode B directly into WMMA registers
+
+Set `right_in_registers=True` to have each WMMA lane load its own words from the same prepared buffer. The lane builds BF16 byte tables once per scale slot and reuses them for its words. Special scale bytes select corrected table entries for subnormals, overflow, and NaN. With A in registers too, the forward allocates no LDS and uses no LDS barriers. [Matched placement benchmarks](../../../../../../../experiments/mxfp4-w4a16-optimization/results/right-in-registers-gfx1151.md)
+
 ## Practice
 
 - [practice-repack.py](practice-repack.py) runs on CPU. Fill in `split_words` and `scale_major`. The checker reconstructs every checkpoint row from the prepared buffers and checks the example word and scale.

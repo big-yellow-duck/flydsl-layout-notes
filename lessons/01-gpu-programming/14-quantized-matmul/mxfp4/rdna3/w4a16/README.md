@@ -10,6 +10,8 @@ Start with [stage 15's BF16 matmul](../../../../13-matmul/15-edge-load-widths/RE
 | [04 · Tune matmul across M](04-tune-matmul/README.md) | Reuse decoded B across taller M tiles and choose between fused and two-launch matmul for the Quark projections. |
 | [05 · Remove LDS bank conflicts](05-lds-bank-conflicts/README.md) | Tune baseline, padded, and padded/swizzled LDS rows with `b_lds_mode`. |
 | [06 · Repack weights once](06-repacked-weights/README.md) | Pack split-nibble words across neighboring channels at load time and decode with scaled BF16 byte tables. |
-| [07 · Double-buffer the LDS stage](07-double-buffered-lds/README.md) | Alternate slots for the repacked kernel's shared operands with `lds_buffers`. |
+| [07 · Double-buffer the LDS stage](07-double-buffered-lds/README.md) | Alternate slots for whichever operands use LDS. Both operands can use registers. |
+
+All fused lessons from 03 through 07 accept `Config(..., right_in_registers=True)`. Direct B can help when there is little reuse across waves. The effect depends on the tile, K depth, and whether the weights are prepared. [Matched placement benchmarks](../../../../../../experiments/mxfp4-w4a16-optimization/results/right-in-registers-gfx1151.md)
 
 [Previous · Mixed-width BF16 edge loads](../../../../13-matmul/15-edge-load-widths/README.md) · [Quantized matmul](../../../README.md) · [Next · Read an MXFP4 weight](../../format/README.md)

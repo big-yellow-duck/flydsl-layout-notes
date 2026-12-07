@@ -102,7 +102,7 @@ class Config:
 
     @property
     def lds_bytes(self):
-        staged_rows = self.group_tile_n
+        staged_rows = 0 if self.right_in_registers else self.group_tile_n
         if not self.left_in_registers:
             staged_rows += self.group_tile_m
         return (
@@ -377,6 +377,7 @@ def _create_staging_views(
     GROUP_TILE_N,
     STAGE_K,
     LEFT_IN_REGISTERS,
+    RIGHT_IN_REGISTERS,
     WAVE_GROUPS_M,
     WAVE_GROUPS_N,
     group_row,
@@ -403,9 +404,17 @@ def _create_staging_views(
             fx.BFloat16, LDS_BUFFERS * WAVE_GROUPS * B_LDS_STRIDE * GROUP_TILE_N, 16
         ]
 
-    if fx.const_expr(not LEFT_IN_REGISTERS):
+    @fx.struct
+    class ASharedStorage:
+        a: fx.Array[
+            fx.BFloat16, LDS_BUFFERS * WAVE_GROUPS * GROUP_TILE_M * A_LDS_STRIDE, 16
+        ]
+
+    if fx.const_expr(not LEFT_IN_REGISTERS and not RIGHT_IN_REGISTERS):
         lds = fx.SharedAllocator().allocate(BothSharedStorage).peek()
-    else:
+    elif fx.const_expr(not LEFT_IN_REGISTERS):
+        lds = fx.SharedAllocator().allocate(ASharedStorage).peek()
+    elif fx.const_expr(not RIGHT_IN_REGISTERS):
         lds = fx.SharedAllocator().allocate(BSharedStorage).peek()
 
     def operand_view(storage, rows, row_layout):
@@ -422,7 +431,9 @@ def _create_staging_views(
     a_group_staging_view = a_group_global_view
     if fx.const_expr(not LEFT_IN_REGISTERS):
         a_group_staging_view = operand_view(lds.a, GROUP_TILE_M, A_ROW_LAYOUT)
-    b_group_staging_view = operand_view(lds.b, GROUP_TILE_N, B_ROW_LAYOUT)
+    b_group_staging_view = None
+    if fx.const_expr(not RIGHT_IN_REGISTERS):
+        b_group_staging_view = operand_view(lds.b, GROUP_TILE_N, B_ROW_LAYOUT)
     return a_group_staging_view, b_group_staging_view
 
 
@@ -451,6 +462,25 @@ def _bf16_tables(scale_byte):
     high_first = high_base * 0x01010100 - ((1 - parity) << 8)
     high_last = (high_base + 1) * 0x01010101 - (1 - parity) * 0x00000101
     return low_first, low_last, high_first, high_last
+
+
+def _register_bf16_tables(scale_byte):
+    # Correct the normal byte tables at the five exceptional scale bytes.
+    # Reuse them for all words in this lane's scale slot.
+    low_first, low_last, high_first, high_last = _bf16_tables(scale_byte)
+    low_first = (scale_byte == 0).select(fx.Uint32(0x60402000), low_first)
+    low_first = (scale_byte == 1).select(fx.Uint32(0xC0804000), low_first)
+    high_first = (scale_byte == 0).select(fx.Uint32(0), high_first)
+    low_last = (scale_byte == 253).select(fx.Uint32(0x80804000), low_last)
+    low_last = (scale_byte == 254).select(fx.Uint32(0x80808080), low_last)
+    high_last = (scale_byte == 254).select(fx.Uint32(0x7F7F7F7F), high_last)
+    nan_scale = scale_byte == 255
+    return (
+        nan_scale.select(fx.Uint32(0xC0C0C0C0), low_first),
+        nan_scale.select(fx.Uint32(0xC0C0C0C0), low_last),
+        nan_scale.select(fx.Uint32(0x7F7F7F7F), high_first),
+        nan_scale.select(fx.Uint32(0x7F7F7F7F), high_last),
+    )
 
 
 def _lookup_bf16_pairs(codes, low_first, low_last, high_first, high_last):
@@ -496,8 +526,7 @@ def _decode_edge_word(word, scale_byte):
     return tuple(values)
 
 
-def _decode_normal_word(split_word, scale_byte):
-    tables = _bf16_tables(scale_byte)
+def _decode_bf16_word(split_word, tables):
     first = _lookup_bf16_pairs(split_word, *tables)
     last = _lookup_bf16_pairs(split_word >> 4, *tables)
     return Vector.from_elements([*first, *last], fx.Uint32).bitcast(fx.BFloat16)
@@ -507,7 +536,7 @@ def _decode_mxfp4_word(split_word, scale_byte, destination):
     normal_scale = (scale_byte >= 2) & (scale_byte <= 252)
     decode = scf.IfOp(normal_scale.ir_value(), [], has_else=True)
     with ir.InsertionPoint(decode.then_block):
-        destination.store(_decode_normal_word(split_word, scale_byte))
+        destination.store(_decode_bf16_word(split_word, _bf16_tables(scale_byte)))
         scf.yield_([])
     with ir.InsertionPoint(decode.else_block):
         values = _decode_edge_word(split_word, scale_byte)
@@ -539,6 +568,7 @@ def _matmul_mxfp4_repacked(
     RIGHT_CACHE_MODIFIER: fx.Constexpr,
     LEFT_CACHE_MODIFIER: fx.Constexpr,
     LEFT_IN_REGISTERS: fx.Constexpr,
+    RIGHT_IN_REGISTERS: fx.Constexpr,
     GROUP_M: fx.Constexpr,
     SPLIT_K: fx.Constexpr,
     A_ROW_LAYOUT: fx.Constexpr,
@@ -563,7 +593,8 @@ def _matmul_mxfp4_repacked(
 
     def lds_barrier():
         # LDS-only ordering; global split-K publication keeps its agent atomics.
-        fx.barrier(address_spaces=lds_address_spaces, scope=barrier_scope)
+        if fx.const_expr(not LEFT_IN_REGISTERS or not RIGHT_IN_REGISTERS):
+            fx.barrier(address_spaces=lds_address_spaces, scope=barrier_scope)
 
     # 1. Bound each buffer by the size of its incoming tensor.
     a_buffer = fx.rocdl.make_buffer_tensor(a, max_size=False)
@@ -691,6 +722,7 @@ def _matmul_mxfp4_repacked(
         GROUP_TILE_N,
         STAGE_K,
         LEFT_IN_REGISTERS,
+        RIGHT_IN_REGISTERS,
         WAVE_GROUPS_M,
         WAVE_GROUPS_N,
         group_row,
@@ -740,13 +772,14 @@ def _matmul_mxfp4_repacked(
         ).get_slice(thread_id_in_wave_group)
     a_global_destination = a_global_thread_copy.retile(a_staging_fragment)
 
-    # Distribute the (channel, eight-weight K word) pairs over the staging lanes.
-    WORDS_PER_CHANNEL = STAGE_K // 8
-    WORDS_PER_THREAD = GROUP_TILE_N * WORDS_PER_CHANNEL // THREADS_PER_GROUP
-    if fx.const_expr(B_ROWS_ARE_FACTORED):
-        b_lds_words = fx.flat_divide(b_group_staging_view, (GROUP_TILE_N, 8))
-    b_packed_staging_fragment = fx.make_rmem_tensor(WORDS_PER_THREAD, fx.Uint32)
-    b_scale_staging_fragment = fx.make_rmem_tensor(WORDS_PER_THREAD, fx.Uint8)
+    if fx.const_expr(not RIGHT_IN_REGISTERS):
+        # Distribute the (channel, eight-weight K word) pairs over the staging lanes.
+        WORDS_PER_CHANNEL = STAGE_K // 8
+        WORDS_PER_THREAD = GROUP_TILE_N * WORDS_PER_CHANNEL // THREADS_PER_GROUP
+        if fx.const_expr(B_ROWS_ARE_FACTORED):
+            b_lds_words = fx.flat_divide(b_group_staging_view, (GROUP_TILE_N, 8))
+        b_packed_staging_fragment = fx.make_rmem_tensor(WORDS_PER_THREAD, fx.Uint32)
+        b_scale_staging_fragment = fx.make_rmem_tensor(WORDS_PER_THREAD, fx.Uint8)
 
     lds_read = copy_128b if STAGE_K == 32 else copy_16b
     # MMA copies for A and B.
@@ -769,20 +802,55 @@ def _matmul_mxfp4_repacked(
         )
         a_r_destination = a_lds2reg_thread_copy.retile(a_r_tile)
 
-    b_group_staging_tiled = fx.flat_divide(b_group_staging_view, (GROUP_TILE_N, MMA_K))
+    if fx.const_expr(RIGHT_IN_REGISTERS):
+        # A typed shape model gives the WMMA register layout of (N,K).
+        b_group_model = fx.make_view(
+            fx.get_iter(a_group_staging_view),
+            fx.make_layout((GROUP_TILE_N, STAGE_K), (1, GROUP_TILE_N)),
+        )
+        b_stage_model = fx.flat_divide(b_group_model, (GROUP_TILE_N, MMA_K))
+        b_r_tile = thread_mma.make_fragment_B(
+            fx.slice(b_stage_model, (None, None, 0, 0))
+        )
+        b_r_destination = b_r_tile
+        b_compute_fragment = thread_mma.make_fragment_B(b_group_model)
+        B_COLUMNS_PER_THREAD = GROUP_TILE_N // (MMA_N * WAVES_N)
+        # Use 16-row slots when a stage starts between two scale boundaries.
+        B_REGISTER_ROWS_PER_SCALE = MX_BLOCK_K if STAGE_K % MX_BLOCK_K == 0 else MMA_K
+        B_REGISTER_SCALE_SLOTS = STAGE_K // B_REGISTER_ROWS_PER_SCALE
+        B_REGISTER_WORDS_PER_COLUMN = STAGE_K // 8
+        B_REGISTER_WORDS_PER_SCALE = B_REGISTER_ROWS_PER_SCALE // 8
+        b_packed_register_fragment = fx.make_rmem_tensor(
+            B_REGISTER_WORDS_PER_COLUMN * B_COLUMNS_PER_THREAD, fx.Uint32
+        )
+        b_scale_register_fragment = fx.make_rmem_tensor(
+            B_REGISTER_SCALE_SLOTS * B_COLUMNS_PER_THREAD, fx.Uint8
+        )
+        b_compute_tiled = fx.flat_divide(
+            b_compute_fragment, (MMA_K, B_COLUMNS_PER_THREAD, 1)
+        )
+        # gfx11 WMMA duplicates each lane's B column in the other half-wave.
+        wave_n = thread_id_in_wave_group // 32 // WAVES_M
+        b_first_column = wave_n * MMA_N + thread_id_in_wave_group % MMA_N
+    else:
+        b_group_staging_tiled = fx.flat_divide(
+            b_group_staging_view, (GROUP_TILE_N, MMA_K)
+        )
 
-    # One K=16 slice of B determines the operand register shape.
-    b_group_staging_initial_view = fx.slice(b_group_staging_tiled, (None, None, 0, 0))
+        # One K=16 slice of B determines the operand register shape.
+        b_group_staging_initial_view = fx.slice(
+            b_group_staging_tiled, (None, None, 0, 0)
+        )
 
-    b_group_staging2reg_copy_plan = fx.make_tiled_copy_B(lds_read, mma)
+        b_group_staging2reg_copy_plan = fx.make_tiled_copy_B(lds_read, mma)
 
-    b_lds2reg_thread_copy = b_group_staging2reg_copy_plan.get_slice(
-        thread_id_in_wave_group
-    )
+        b_lds2reg_thread_copy = b_group_staging2reg_copy_plan.get_slice(
+            thread_id_in_wave_group
+        )
 
-    b_r_tile = thread_mma.make_fragment_B(b_group_staging_initial_view)
+        b_r_tile = thread_mma.make_fragment_B(b_group_staging_initial_view)
 
-    b_r_destination = b_lds2reg_thread_copy.retile(b_r_tile)
+        b_r_destination = b_lds2reg_thread_copy.retile(b_r_tile)
 
     def b_word_tile(buffer, local_channel, first_k, group_k, copy_bytes):
         first_channel = output_group_col * GROUP_TILE_N
@@ -820,6 +888,21 @@ def _matmul_mxfp4_repacked(
         fx.copy(b_scale_load, scale_source, scale_register)
         return fx.Uint8(scale_register[0])
 
+    def prefetch_b_for_registers(stage_first_k):
+        for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):
+            local_channel = b_first_column + column_slot * MMA_N * WAVES_N
+            for scale_slot in fx.range_constexpr(B_REGISTER_SCALE_SLOTS):
+                first_k = stage_first_k + scale_slot * B_REGISTER_ROWS_PER_SCALE
+                b_scale_register_fragment[
+                    column_slot * B_REGISTER_SCALE_SLOTS + scale_slot
+                ] = load_b_scale(local_channel, first_k)
+
+            for word_slot in fx.range_constexpr(B_REGISTER_WORDS_PER_COLUMN):
+                first_k = stage_first_k + word_slot * 8
+                b_packed_register_fragment[
+                    column_slot * B_REGISTER_WORDS_PER_COLUMN + word_slot
+                ] = load_b_packed_word(local_channel, first_k)
+
     def prefetch_b_for_lds(stage_first_k):
         for slot in fx.range_constexpr(WORDS_PER_THREAD):
             word = slot * THREADS_PER_GROUP + thread_id_in_wave_group
@@ -835,7 +918,10 @@ def _matmul_mxfp4_repacked(
         a_source = a_global_thread_copy.partition_S(a_group_view)
 
         stage_first_k = tile_k * STAGE_K
-        prefetch_b_for_lds(stage_first_k)
+        if fx.const_expr(RIGHT_IN_REGISTERS):
+            prefetch_b_for_registers(stage_first_k)
+        else:
+            prefetch_b_for_lds(stage_first_k)
 
         if fx.const_expr(HAS_K_TAIL):
             # A's extra K columns can alias the next row, including nonfinite values.
@@ -873,8 +959,12 @@ def _matmul_mxfp4_repacked(
             # Check the stage before slicing. A singleton K-stage stride can be zero.
             stage_exists = tile_k < REAL_K_STAGES
             a_global_destination.fill(0)
-            b_packed_staging_fragment.fill(0)
-            b_scale_staging_fragment.fill(0)
+            if fx.const_expr(RIGHT_IN_REGISTERS):
+                b_packed_register_fragment.fill(0)
+                b_scale_register_fragment.fill(0)
+            else:
+                b_packed_staging_fragment.fill(0)
+                b_scale_staging_fragment.fill(0)
             if stage_exists:
                 load_nonempty_stage(tile_k)
         else:
@@ -888,6 +978,29 @@ def _matmul_mxfp4_repacked(
         return fx.make_view(
             fx.get_iter(b_group_staging_view) + offset, fx.make_layout(8, 1)
         )
+
+    def publish_b_to_registers():
+        for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):
+            for scale_slot in fx.range_constexpr(B_REGISTER_SCALE_SLOTS):
+                scale_byte = fx.Uint8(
+                    b_scale_register_fragment[
+                        column_slot * B_REGISTER_SCALE_SLOTS + scale_slot
+                    ]
+                ).to(fx.Int32)
+                tables = _register_bf16_tables(scale_byte)
+                for word_in_scale in fx.range_constexpr(B_REGISTER_WORDS_PER_SCALE):
+                    word_slot = scale_slot * B_REGISTER_WORDS_PER_SCALE + word_in_scale
+                    b_packed_word = fx.Uint32(
+                        b_packed_register_fragment[
+                            column_slot * B_REGISTER_WORDS_PER_COLUMN + word_slot
+                        ]
+                    )
+                    values = _decode_bf16_word(b_packed_word, tables)
+                    for value_id in fx.range_constexpr(8):
+                        local_k = word_slot * 8 + value_id
+                        b_compute_fragment[
+                            (local_k % MMA_K, column_slot, local_k // MMA_K)
+                        ] = values[value_id]
 
     def publish_b_to_lds(buffer_slot):
         for slot in fx.range_constexpr(WORDS_PER_THREAD):
@@ -910,11 +1023,15 @@ def _matmul_mxfp4_repacked(
                 a_staging_destination, buffer_slot, A_SLOT_STRIDE
             )
             fx.copy(copy_128b, a_staging_fragment, a_lds_destination)
-        publish_b_to_lds(buffer_slot)
+        if fx.const_expr(RIGHT_IN_REGISTERS):
+            publish_b_to_registers()
+        else:
+            publish_b_to_lds(buffer_slot)
         lds_barrier()
 
     def compute_stage(buffer_slot):
-        b_slot_tiled = _slot_view(b_group_staging_tiled, buffer_slot, B_SLOT_STRIDE)
+        if fx.const_expr(not RIGHT_IN_REGISTERS):
+            b_slot_tiled = _slot_view(b_group_staging_tiled, buffer_slot, B_SLOT_STRIDE)
         if fx.const_expr(not LEFT_IN_REGISTERS):
             a_slot_tiled = _slot_view(a_group_staging_tiled, buffer_slot, A_SLOT_STRIDE)
         for inner_k in fx.range_constexpr(STAGE_K // MMA_K):
@@ -926,8 +1043,11 @@ def _matmul_mxfp4_repacked(
             else:
                 a_mma_view = fx.slice(a_slot_tiled, (None, None, 0, inner_k))
                 a_source = a_lds2reg_thread_copy.partition_S(a_mma_view)
-            b_mma_view = fx.slice(b_slot_tiled, (None, None, 0, inner_k))
-            b_source = b_lds2reg_thread_copy.partition_S(b_mma_view)
+            if fx.const_expr(RIGHT_IN_REGISTERS):
+                b_source = fx.slice(b_compute_tiled, (None, None, None, 0, 0, inner_k))
+            else:
+                b_mma_view = fx.slice(b_slot_tiled, (None, None, 0, inner_k))
+                b_source = b_lds2reg_thread_copy.partition_S(b_mma_view)
             fx.copy(copy_16b, a_source, a_r_destination)
             fx.copy(copy_16b, b_source, b_r_destination)
             fx.gemm(mma_atom, c_accum, a_r_tile, b_r_tile, c_accum)
@@ -1086,6 +1206,7 @@ def _launch_matmul_mxfp4_repacked(
     RIGHT_CACHE_MODIFIER: fx.Constexpr,
     LEFT_CACHE_MODIFIER: fx.Constexpr,
     LEFT_IN_REGISTERS: fx.Constexpr,
+    RIGHT_IN_REGISTERS: fx.Constexpr,
     GROUP_M: fx.Constexpr,
     SPLIT_K: fx.Constexpr,
     A_ROW_LAYOUT: fx.Constexpr,
@@ -1119,6 +1240,7 @@ def _launch_matmul_mxfp4_repacked(
         RIGHT_CACHE_MODIFIER=RIGHT_CACHE_MODIFIER,
         LEFT_CACHE_MODIFIER=LEFT_CACHE_MODIFIER,
         LEFT_IN_REGISTERS=LEFT_IN_REGISTERS,
+        RIGHT_IN_REGISTERS=RIGHT_IN_REGISTERS,
         GROUP_M=GROUP_M,
         SPLIT_K=SPLIT_K,
         A_ROW_LAYOUT=A_ROW_LAYOUT,
@@ -1292,8 +1414,6 @@ def matmul_mxfp4_repacked(
         config = _default_config(shape, arch, gpu.multi_processor_count)
     elif not isinstance(config, Config):
         config = Config(**asdict(config))
-    if config.right_in_registers:
-        raise ValueError("This lesson stages B through LDS")
     validate_config(config, shape)
     if c is not None:
         if type(c) not in (torch.Tensor, torch.nn.Parameter):
@@ -1360,6 +1480,7 @@ def matmul_mxfp4_repacked(
             RIGHT_CACHE_MODIFIER=config.right_cache_modifier,
             LEFT_CACHE_MODIFIER=config.left_cache_modifier,
             LEFT_IN_REGISTERS=config.left_in_registers,
+            RIGHT_IN_REGISTERS=config.right_in_registers,
             GROUP_M=config.traversal_group_m,
             SPLIT_K=config.split_k,
             A_ROW_LAYOUT=config.lds_rows(config.group_tile_m),
@@ -1426,6 +1547,8 @@ def solve():
             _TRACE_CONFIG,
             replace(_TRACE_CONFIG, b_lds_mode="baseline", k_unroll=4),
             replace(_TRACE_CONFIG, b_lds_mode="padding_swizzle"),
+            replace(_TRACE_CONFIG, right_in_registers=True),
+            replace(_TRACE_CONFIG, left_in_registers=True, right_in_registers=True),
             replace(_TRACE_CONFIG, left_in_registers=True),
             replace(
                 _TRACE_CONFIG,
@@ -1441,9 +1564,25 @@ def solve():
     _check_buffers(32, (_TRACE_CONFIG,))
     # Three stages per split. Split 1 starts on global tile 3 and ends on a
     # zero stage, after the real K32 tail of tile 4.
-    _check_buffers(288, (replace(_TRACE_CONFIG, stage_k=64, split_k=2, k_unroll=2),))
+    _check_buffers(
+        288,
+        (
+            replace(_TRACE_CONFIG, stage_k=64, split_k=2, k_unroll=2),
+            replace(
+                _TRACE_CONFIG,
+                stage_k=64,
+                split_k=2,
+                k_unroll=2,
+                right_in_registers=True,
+            ),
+        ),
+    )
     _check_edge_scales(
-        tuple(replace(_TRACE_CONFIG, lds_buffers=buffers) for buffers in (1, 2))
+        tuple(
+            replace(_TRACE_CONFIG, lds_buffers=buffers, right_in_registers=direct_b)
+            for buffers in (1, 2)
+            for direct_b in (False, True)
+        )
     )
     return f"LDS slots {slots} give C[0, 1] = {value}. Both buffer counts passed."
 

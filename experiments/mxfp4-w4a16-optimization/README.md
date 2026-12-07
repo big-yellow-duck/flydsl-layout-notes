@@ -26,6 +26,8 @@ The K16-major B experiment reorders each wave group's LDS tile while keeping its
 
 The split-nibble experiment compares the RDNA 4 nibble order and a direct scaled BF16 byte lookup at the same lesson 07 launch settings. [Decoder timings and instruction counts](results/split-nibble-lut-gfx1151.md)
 
+The B placement experiment compares direct WMMA fragments with LDS staging across lessons 03–07. [Matched lessons and timing samples](results/right-in-registers-gfx1151.md)
+
 ## Archived interleaved decode
 
 The [interleave-dequant archive](interleave-dequant/README.md) contains the former lesson 05 walkthrough, practice, solution, and diagram.

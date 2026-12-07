@@ -29,6 +29,8 @@ On Radeon 8060S at `(17, 1046, 8224)`, the LDS path took 45.82 µs with these ti
 
 With `right_in_registers=True`, WMMA assigns each lane an output channel. The lane reads the same contiguous four-byte words along K, reuses the scale for words in the same group, and publishes each decoded value directly into its WMMA B fragment.
 
+To compare placement with a fixed shape, pass `--right-in-registers` or `--no-right-in-registers` to the solution. The fused tuner also evaluates both placements. [Matched placement benchmarks](../../../../../../../experiments/mxfp4-w4a16-optimization/results/right-in-registers-gfx1151.md)
+
 ## Practice
 
 In `publish_b_to_lds`, fill in `b_lds_destination`. The group's LDS tile has shape `(GROUP_TILE_N, STAGE_K)`. Each `word` owns eight adjacent K values, so its destination begins at BF16 offset `word * 8` from the iterator of `b_group_staging_view`. [Practice](practice.py)

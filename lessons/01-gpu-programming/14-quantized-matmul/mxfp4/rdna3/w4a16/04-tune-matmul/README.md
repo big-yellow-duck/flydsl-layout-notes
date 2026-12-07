@@ -70,6 +70,10 @@ Use a fused schedule through M=512, then use two launches. The measured points a
 
 Tile dimensions are M rows × N channels × K values per stage. The wave dimensions are M × N within each group. Down at M=64 uses two independent one-wave groups side by side, so the whole workgroup covers 64 columns. All fused schedules stage B through LDS. Through the M64 bucket, A is staged in registers. The M128 and larger buckets stage both operands in LDS.
 
+## Override B placement
+
+Pass an explicit `config=replace(config, right_in_registers=True)` to `matmul_mxfp4_tuned` to run a fused schedule with direct B. That bypasses bucket selection and works for any shape accepted by the fused launcher. With no override, the existing selection still chooses between a fused schedule and separate decode plus matmul. The practice and solution include both kernels. [Matched placement benchmarks](../../../../../../../experiments/mxfp4-w4a16-optimization/results/right-in-registers-gfx1151.md)
+
 ## Practice
 
 Fill in the two assignments in the starter. The schedule table and both launch paths are supplied. [Practice](practice.py) · [Worked solution](solution.py)
