@@ -16,15 +16,13 @@ For weight index `i` from 0 to 31, read `b_packed[i // 2]`. The low nibble (bits
 
 For example, if the first byte is `0x32`, weight 0 uses code `0x2` and weight 1 uses code `0x3`. These decode to `1.0` and `1.5`. With a scale byte of `126`, the shared multiplier is `0.5`, so the first two dequantized weights are `0.5` and `0.75`.
 
-### When the final block is partial
+### Require complete K32 groups
 
-In this lesson's packing layout, a 1D vector of 24 weights uses 12 packed bytes and one scale. For any valid index `i`, the scale is still `b_scales[i // 32]`. A vector of 56 weights uses 28 packed bytes and two scales. The first covers indices 0–31, and the second covers indices 32–55.
-
-The decoder needs the logical weight count to check bounds before reading or writing. For example, vectors of 23 and 24 weights both use 12 bytes. With 23 weights, the last byte's high nibble is unused and the decoded shape is `(23,)`. Checkpoint exporters may pad the final block to 32 slots, so the stored shape depends on the export layout.
+The standalone decoders take a positive multiple of 32 weights per row. A row of K weights has exactly `K // 2` packed bytes and `K // 32` scale bytes. A GPU tile may cover several scale groups. If the last tile has fewer groups, only lanes with valid groups read and write.
 
 ### Practice decoding a vector
 
-In the [1D practice](01-dequant-1d/practice.py), fill in the packed byte count, scale count, and decoded output shape from `weight_count`. Round up to count a byte that holds only one code and a scale that covers a partial block. The scalar GPU decoder assigns one logical weight to each thread and uses one scale per 32 consecutive weights.
+In the [1D practice](01-dequant-1d/practice.py), fill in the packed byte count, scale count, and decoded output shape from `weight_count`. Use exact division to count packed bytes and complete scale groups. The scalar GPU decoder assigns one logical weight to each thread and uses one scale per 32 consecutive weights.
 
 Run from the repository root.
 
@@ -33,7 +31,7 @@ pixi run python lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/01-d
 pixi run python lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/01-dequant-1d/solution.py
 ```
 
-The starter reports the first unfinished TODO. The [1D solution](01-dequant-1d/solution.py) checks every decoded value for lengths 32, 24, 23, and 56. The 23-weight case checks that the unused high nibble stays out of the output. In the 56-weight case, the scale changes at index 32, where the first value of the tail is `2.0`.
+The starter reports the first unfinished TODO. The [1D solution](01-dequant-1d/solution.py) checks every decoded value for lengths 32, 64, and 96. In the 96-weight case, weight 64 starts the third scale group and decodes to `1.0`.
 
 ## What fits in four bits
 
@@ -47,12 +45,12 @@ A shared E8M0 scale multiplies these levels by a power of two. A byte of `126` g
 
 ## Pack a 2D weight matrix along K
 
-Store the logical weight matrix as `(N, K)`, with one output channel per row and one input feature per column. Packing along K treats each row as its own 1D vector. Each row starts a fresh byte and a fresh scale block, so its last high nibble is unused when K is odd.
+Store the logical weight matrix as `(N, K)`, with one output channel per row and one input feature per column. Packing along K treats each row as its own 1D vector. Each row starts a fresh scale group, and both nibbles in every byte hold weights.
 
 | Tensor | Shape | Lookup for output channel `n` and input feature `k` |
 | --- | --- | --- |
-| `b_packed` | `(N, math.ceil(K / 2))` | `b_packed[n, k // 2]`, low nibble for even `k`, high for odd `k` |
-| `b_scales` | `(N, math.ceil(K / 32))` | `b_scales[n, k // 32]` |
+| `b_packed` | `(N, K // 2)` | `b_packed[n, k // 2]`, low nibble for even `k`, high for odd `k` |
+| `b_scales` | `(N, K // 32)` | `b_scales[n, k // 32]` |
 | Dequantized weights | `(N, K)` | One decoded value at `[n, k]` |
 
 ### From checkpoint storage to WMMA
@@ -61,7 +59,7 @@ Storing linear weights as `W[N, K]` is common in inference checkpoints. For exam
 
 The earlier matmul lessons write the right-hand operand as `B[K, N]` so that `C = A @ B`. For the same weight, `B[k, n] = W[n, k]`. A WMMA kernel can load directly from channel-first storage and stage each tile into the lane and register layout its instruction expects. This avoids a separate transpose of the weight buffer. A loader that supports strides can also use a logical `(K, N)` view of the decoded buffer with strides `(1, K)`. A loader written for contiguous `B[K, N]` needs its address calculation changed to read that view.
 
-In the [2D practice](02-dequant-2d/practice.py), derive the input shapes, then select the matching weight and scale rows for each output channel. The local GPU decoder handles each row as a vector, and the launcher stacks the results. With `N = 2` and `K = 33`, each row has 17 packed bytes and two scales. In row 0, weight 32 uses the low nibble of byte 16 (`0x2` in `0x32`) and scale byte 128, giving `1.0 × 2 = 2.0`.
+In the [2D practice](02-dequant-2d/practice.py), derive the input shapes, then select the matching weight and scale rows for each output channel. The local GPU decoder handles each row as a vector, and the launcher stacks the results. With `N = 2` and `K = 64`, each row has 32 packed bytes and two scales. In row 0, weight 32 uses the low nibble of byte 16 (`0x2` in `0x32`) and scale byte 128, giving `1.0 × 2 = 2.0`.
 
 Run from the repository root.
 
@@ -70,7 +68,7 @@ pixi run python lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/02-d
 pixi run python lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/02-dequant-2d/solution.py
 ```
 
-The [2D solution](02-dequant-2d/solution.py) checks all 66 decoded weights. The last column is `[2.0, 0.5]` because each output channel has its own tail scale.
+The [2D solution](02-dequant-2d/solution.py) checks all 128 decoded weights. Column 32 is `[2.0, 0.5]` because each output channel has its own second scale.
 
 ## Give each lane one packed byte
 
@@ -86,18 +84,18 @@ For the matrix, `block_layout` maps `(channel, K tile)` to a flat block ID with 
 
 The packed and scale loads use separate tiled copy plans with the same 8-bit atom. Both plans assign one value to each copy slot. The packed plan uses the lane ID as its slot. The scale plan uses `scale_slot`, so lanes 0–15 request the first scale and lanes 16–31 request the second. Each lane partitions both sources with `partition_S`. The output plan uses the packed thread layout with two values per lane, then `partition_D` selects that lane's adjacent BF16 slots.
 
-`fx.make_fragment_like` allocates the lane's registers. The 8-bit copies fill the packed and scale fragments once. The lane decodes and scales both nibbles and fills the output fragment. One predicate per 16-bit store allows the low-nibble result to be written when the high nibble falls outside K.
+`fx.make_fragment_like` allocates the lane's registers. The 8-bit copies fill the packed and scale fragments once. The lane decodes and scales both nibbles and fills the output fragment. A single lane predicate guards both loads and both stores. Every active lane owns a complete byte.
 
-For `N = 2` and `K = 33`, flat block 1 selects channel 1 and K tile 0. Lane 16 loads `b_packed[1, 16] = 0x54` and `b_scales[1, 1] = 125`. Code `0x4` decodes to `2.0` and the scale multiplies it by `0.25`, giving `out[1, 32] = 0.5`. The store for weight 33 is masked. Lanes 17–31 skip both loads and stores.
+For `N = 2` and `K = 64`, flat block 1 selects channel 1 and K tile 0. Lane 16 loads `b_packed[1, 16] = 0x54` and `b_scales[1, 1] = 125`. Code `0x4` decodes to `2.0` and the scale multiplies it by `0.25`, giving `out[1, 32] = 0.5`. The high nibble gives `out[1, 33] = 0.75`. At K = 96, the second tile has one complete group, so lanes 0–15 are active.
 
 ### Practice assigning blocks and lanes
 
 | Exercise | Expressions to fill in order | Worked solution | Decoded checkpoint |
 | --- | --- | --- | --- |
-| [1D layout practice](01-dequant-1d/layout_practice.py) | Use `packed_thread_layout` to assign one byte to each lane, then compute `scale_slot` for that lane. | [1D layout solution](01-dequant-1d/layout_solution.py) | In the 65-weight vector, weights 32 and 64 are `2.0` and `1.0`. |
-| [2D layout practice](02-dequant-2d/layout_practice.py) | Use `block_layout` to number K tiles within each channel, then use `output_value_layout` to give each lane two adjacent outputs along K. | [2D layout solution](02-dequant-2d/layout_solution.py) | The final columns for K = 33 and K = 65 are `[2.0, 0.5]` and `[1.0, 8.0]`. |
+| [1D layout practice](01-dequant-1d/layout_practice.py) | Use `packed_thread_layout` to assign one byte to each lane, then compute `scale_slot` for that lane. | [1D layout solution](01-dequant-1d/layout_solution.py) | In the 96-weight vector, weights 32 and 64 are `2.0` and `1.0`. |
+| [2D layout practice](02-dequant-2d/layout_practice.py) | Use `block_layout` to number K tiles within each channel, then use `output_value_layout` to give each lane two adjacent outputs along K. | [2D layout solution](02-dequant-2d/layout_solution.py) | The first columns of the last groups for K = 64 and K = 96 are `[2.0, 0.5]` and `[1.0, 8.0]`. |
 
-Both checkers compare every output, including the first lane of a second K tile at K = 65. Run the starters from the repository root. Each reports the first missing expression. Use the corresponding `layout_solution.py` path to run a completed decoder.
+Both checkers compare every output, including the first lane of a second K tile at K = 96. Run the starters from the repository root. Each reports the first missing expression. Use the corresponding `layout_solution.py` path to run a completed decoder.
 
 ```bash
 pixi run python lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/01-dequant-1d/layout_practice.py
@@ -113,6 +111,10 @@ The register LUT kernel assigns 32 lanes eight weights each. Its 256-weight GPU 
 ## Optional exercise · Reuse one scale across four words
 
 Give one lane the entire 32-weight group in a channel. The lane loads one E8M0 byte before the word loop and uses it to decode all four words. [Scale reuse exercise](05-scale-reuse/README.md)
+
+## Optional exercise · Look up scaled BF16 bytes
+
+Rearrange each word's nibbles once when the checkpoint weights are loaded. The decoder reuses the prepared weights and builds BF16 byte tables from one scale for every four words. [Split-nibble BF16 lookup](06-scaled-bf16-lut/README.md)
 
 ## Follow one checkpoint row into fused matmul
 

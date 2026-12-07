@@ -1,13 +1,12 @@
 """Decode 2D MXFP4 weights packed along the input-feature dimension."""
 
-import math
-
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
 from flydsl._mlir.dialects import llvm
 
 BLOCK_THREADS = 64
+WEIGHTS_PER_SCALE = 32
 
 
 @flyc.kernel
@@ -30,7 +29,7 @@ def _dequantize_vector(
         magnitude = (exponent == 0).select(half, normal)
         value = ((nibble & 8) != 0).select(-magnitude, magnitude)
 
-        b_scale_byte = fx.Uint8(b_scales[weight // 32]).to(fx.Int32)
+        b_scale_byte = fx.Uint8(b_scales[weight // WEIGHTS_PER_SCALE]).to(fx.Int32)
         power = b_scale_byte - 127
         # ldexp computes value * 2**power as one operation.
         scaled = fx.Float32(
@@ -48,6 +47,9 @@ def _launch_dequantize_vector(
     weight_count: fx.Constexpr,
     stream: fx.Stream,
 ):
+    assert weight_count > 0 and weight_count % WEIGHTS_PER_SCALE == 0, (
+        "MXFP4 requires complete K32 groups"
+    )
     _dequantize_vector(b_packed, b_scales, out, weight_count).launch(
         grid=(fx.ceildiv(weight_count, BLOCK_THREADS), 1, 1),
         block=(BLOCK_THREADS, 1, 1),
@@ -57,11 +59,15 @@ def _launch_dequantize_vector(
 
 def dequantize_vector(b_packed, b_scales, weight_count):
     """Decode a packed vector using its logical length and one scale per 32 weights."""
-    if type(weight_count) is not int or weight_count <= 0:
-        raise ValueError("weight_count must be a positive integer")
+    if (
+        type(weight_count) is not int
+        or weight_count <= 0
+        or weight_count % WEIGHTS_PER_SCALE
+    ):
+        raise ValueError("weight_count must be a positive multiple of 32")
 
-    packed_count = math.ceil(weight_count / 2)
-    scale_count = math.ceil(weight_count / 32)
+    packed_count = weight_count // 2
+    scale_count = weight_count // WEIGHTS_PER_SCALE
     output_shape = (weight_count,)
 
     if b_packed.shape != (packed_count,):
@@ -101,14 +107,14 @@ def dequantize_vector(b_packed, b_scales, weight_count):
 
 def dequantize_weights(b_packed, b_scales, k):
     """Decode an (N, K) matrix with independent MXFP4 blocks in each row."""
-    if type(k) is not int or k <= 0:
-        raise ValueError("k must be a positive integer")
+    if type(k) is not int or k <= 0 or k % WEIGHTS_PER_SCALE:
+        raise ValueError("k must be a positive multiple of 32")
     if b_packed.ndim != 2 or b_packed.shape[0] == 0:
         raise ValueError("b_packed must be 2D with at least one output channel")
 
     n = b_packed.shape[0]
-    packed_shape = (n, math.ceil(k / 2))
-    scale_shape = (n, math.ceil(k / 32))
+    packed_shape = (n, k // 2)
+    scale_shape = (n, k // WEIGHTS_PER_SCALE)
 
     if b_packed.shape != packed_shape:
         raise ValueError(f"b_packed must have shape {packed_shape}")
@@ -123,18 +129,18 @@ def dequantize_weights(b_packed, b_scales, k):
 
 
 def solve():
-    """Check two output channels with distinct codes and scales at the K tail."""
+    """Check independent scales for two output channels with complete groups."""
     b_packed = torch.tensor(
-        [[0x32] * 17, [0x54] * 17], dtype=torch.uint8, device="cuda"
+        [[0x32] * 32, [0x54] * 32], dtype=torch.uint8, device="cuda"
     )
     b_scales = torch.tensor([[126, 128], [127, 125]], dtype=torch.uint8, device="cuda")
-    actual = dequantize_weights(b_packed, b_scales, k=33)
+    actual = dequantize_weights(b_packed, b_scales, k=64)
     expected = torch.tensor(
-        [[0.5, 0.75] * 16 + [2.0], [2.0, 3.0] * 16 + [0.5]],
+        [[0.5, 0.75] * 16 + [2.0, 3.0] * 16, [2.0, 3.0] * 16 + [0.5, 0.75] * 16],
         dtype=torch.bfloat16,
     )
     torch.testing.assert_close(actual.cpu(), expected, rtol=0, atol=0)
-    return "Decoded shape (2, 33). The final column is [2.0, 0.5]."
+    return "Decoded shape (2, 64). Column 32 is [2.0, 0.5]."
 
 
 if __name__ == "__main__":

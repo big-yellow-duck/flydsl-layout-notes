@@ -12,6 +12,7 @@ import flydsl.expr as fx
 import torch
 from flydsl._mlir import ir
 from flydsl._mlir.dialects import gpu, llvm, scf
+from flydsl.expr.typing import Vector
 
 MX_BLOCK_K = 32
 
@@ -426,7 +427,7 @@ def _create_staging_views(
 
 
 def _lds_slot(relative_tile, buffers):
-    # TODO 1. Select the LDS slot for this relative K tile. See the lesson README.
+    # TODO 1. Select the LDS slot for this relative K tile.
     slot_index = None
     if slot_index is None:
         raise NotImplementedError("Fill in slot_index.")
@@ -438,32 +439,81 @@ def _slot_view(first_view, slot, slot_stride):
     return fx.make_view(fx.get_iter(first_view) + slot * slot_stride, first_view.layout)
 
 
-def _decode_mxfp4_word(b_packed_word, scale_byte):
-    """Decode eight consecutive K weights using their shared E8M0 scale."""
-    # The eight little-endian byte entries are twice the E2M1 magnitudes.
-    # Each perm_b32 looks up the four even or four odd nibbles in parallel.
-    low, high = fx.Uint32(0x03020100), fx.Uint32(0x0C080604)
-    even_codes = b_packed_word & 0x07070707
-    odd_codes = (b_packed_word >> 4) & 0x07070707
-    even_magnitudes = fx.Uint32(fx.rocdl.perm_b32(high, low, even_codes))
-    odd_magnitudes = fx.Uint32(fx.rocdl.perm_b32(high, low, odd_codes))
+def _bf16_tables(scale_byte):
+    # The BF16 exponent field for codes 1..7 is scale plus [-1, 0, 0, 1, 1, 2, 2].
+    # Code zero has zero in both byte tables. Codes 3, 5 and 7 set fraction bit 6.
+    scale = scale_byte.to(fx.Uint32)
+    parity = scale & 1
+    high_base = scale >> 1
+    odd = parity != 0
+    low_first = odd.select(fx.Uint32(0xC0800000), fx.Uint32(0x40008000))
+    low_last = odd.select(fx.Uint32(0xC0804000), fx.Uint32(0x4000C080))
+    high_first = high_base * 0x01010100 - ((1 - parity) << 8)
+    high_last = (high_base + 1) * 0x01010101 - (1 - parity) * 0x00000101
+    return low_first, low_last, high_first, high_last
 
+
+def _lookup_bf16_pairs(codes, low_first, low_last, high_first, high_last):
+    selectors = codes & 0x07070707
+    low_bytes = fx.Uint32(fx.rocdl.perm_b32(low_last, low_first, selectors))
+    high_bytes = fx.Uint32(fx.rocdl.perm_b32(high_last, high_first, selectors))
+    signed_high_bytes = high_bytes | ((codes & 0x08080808) << 4)
+    # Interleave byte planes into two dwords, each containing two BF16 values.
+    return (
+        fx.Uint32(
+            fx.rocdl.perm_b32(signed_high_bytes, low_bytes, fx.Uint32(0x05010400))
+        ),
+        fx.Uint32(
+            fx.rocdl.perm_b32(signed_high_bytes, low_bytes, fx.Uint32(0x07030602))
+        ),
+    )
+
+
+def _decode_edge_word(word, scale_byte):
+    # Use the lesson 05 arithmetic with the prepared nibble order.
+    low, high = fx.Uint32(0x03020100), fx.Uint32(0x0C080604)
+    first_codes = word & 0x0F0F0F0F
+    last_codes = (word >> 4) & 0x0F0F0F0F
+    first_magnitudes = fx.Uint32(fx.rocdl.perm_b32(high, low, first_codes & 0x07070707))
+    last_magnitudes = fx.Uint32(fx.rocdl.perm_b32(high, low, last_codes & 0x07070707))
+    power = scale_byte - 128
     values = []
-    for value_id in range(8):
-        magnitudes = even_magnitudes if value_id % 2 == 0 else odd_magnitudes
-        doubled_magnitude = (magnitudes >> (8 * (value_id // 2))) & 255
-        # Subtracting 128 applies the E8M0 scale and cancels the table's factor of two.
-        value = doubled_magnitude.to(fx.Int32).to(fx.Float32)
-        power = scale_byte - 128
+    for slot in fx.range_constexpr(8):
+        codes, magnitudes = (
+            (first_codes, first_magnitudes)
+            if slot < 4
+            else (last_codes, last_magnitudes)
+        )
+        shift = 8 * (slot % 4)
+        code = (codes >> shift) & 15
+        doubled = ((magnitudes >> shift) & 255).to(fx.Float32)
+        value = ((code & 8) != 0).select(-doubled, doubled)
         scaled = fx.Float32(
             llvm.intr_ldexp(fx.Float32.ir_type, value.ir_value(), power.ir_value())
         )
-        # Take the BF16 bits and restore the sign from the original nibble.
-        code = (b_packed_word >> (value_id * 4)) & 15
-        bits = (scaled.bitcast(fx.Uint32) >> 16) | ((code & 8) << 12)
-        bits = (scale_byte == 255).select(fx.Uint32(0x7FC0), bits)
-        values.append(bits.to(fx.Uint16).bitcast(fx.BFloat16))
+        scaled = (scale_byte == 255).select(fx.Float32(float("nan")), scaled)
+        values.append(scaled.to(fx.BFloat16))
     return tuple(values)
+
+
+def _decode_normal_word(split_word, scale_byte):
+    tables = _bf16_tables(scale_byte)
+    first = _lookup_bf16_pairs(split_word, *tables)
+    last = _lookup_bf16_pairs(split_word >> 4, *tables)
+    return Vector.from_elements([*first, *last], fx.Uint32).bitcast(fx.BFloat16)
+
+
+def _decode_mxfp4_word(split_word, scale_byte, destination):
+    normal_scale = (scale_byte >= 2) & (scale_byte <= 252)
+    decode = scf.IfOp(normal_scale.ir_value(), [], has_else=True)
+    with ir.InsertionPoint(decode.then_block):
+        destination.store(_decode_normal_word(split_word, scale_byte))
+        scf.yield_([])
+    with ir.InsertionPoint(decode.else_block):
+        values = _decode_edge_word(split_word, scale_byte)
+        for value_id in fx.range_constexpr(8):
+            destination[value_id] = values[value_id]
+        scf.yield_([])
 
 
 @flyc.kernel
@@ -844,10 +894,8 @@ def _matmul_mxfp4_repacked(
             word = slot * THREADS_PER_GROUP + thread_id_in_wave_group
             b_packed_word = fx.Uint32(b_packed_staging_fragment[slot])
             scale_byte = fx.Uint8(b_scale_staging_fragment[slot]).to(fx.Int32)
-            values = _decode_mxfp4_word(b_packed_word, scale_byte)
             b_decoded_fragment = fx.make_rmem_tensor(8, fx.BFloat16)
-            for value_id in fx.range_constexpr(8):
-                b_decoded_fragment[value_id] = values[value_id]
+            _decode_mxfp4_word(b_packed_word, scale_byte, b_decoded_fragment)
             b_lds_destination = _slot_view(
                 b_stage_word_view(word), buffer_slot, B_SLOT_STRIDE
             )
@@ -1148,7 +1196,7 @@ def _capture_id(stream):
 
 @dataclass(frozen=True)
 class RepackedWeights:
-    words: torch.Tensor  # uint8 [K/8, N, 4]
+    words: torch.Tensor  # split-nibble uint8 [K/8, N, 4]
     scales: torch.Tensor  # uint8 [K/32, N]
 
 
@@ -1166,7 +1214,9 @@ def repack_mxfp4_weights(packed, scales):
             "expected checkpoint shapes [N,K/2] and [N,K/32] with complete scale groups"
         )
     channel_words = packed.reshape(n, packed_k // 4, 4)
-    word_major = channel_words.permute(1, 0, 2)
+    codes = torch.stack((channel_words & 15, channel_words >> 4), dim=-1).flatten(-2)
+    split_words = codes[..., :4] | (codes[..., 4:] << 4)
+    word_major = split_words.permute(1, 0, 2)
     scale_major = scales.transpose(0, 1)
     return RepackedWeights(
         word_major.clone(memory_format=torch.contiguous_format),
@@ -1353,6 +1403,20 @@ def _check_buffers(k, configs):
     return out[0, 1].item()
 
 
+def _check_edge_scales(configs):
+    k = 96
+    packed = torch.full((3, k // 2), 0x22, dtype=torch.uint8, device="cuda")
+    scales = torch.tensor([[127], [253], [255]], dtype=torch.uint8, device="cuda")
+    prepared = repack_mxfp4_weights(packed, scales.repeat(1, k // MX_BLOCK_K))
+    a = torch.full((1, k), 2.0**-126, dtype=torch.bfloat16, device="cuda")
+    expected = torch.tensor(
+        [[k * 2.0**-126, float(k), float("nan")]], dtype=torch.bfloat16
+    )
+    for cfg in configs:
+        out = matmul_mxfp4_repacked(a, prepared, config=cfg)
+        torch.testing.assert_close(out.cpu(), expected, rtol=0, atol=0, equal_nan=True)
+
+
 def solve():
     slots = [_lds_slot(tile, 2) for tile in range(3)]
     assert slots == [0, 1, 0]
@@ -1378,6 +1442,9 @@ def solve():
     # Three stages per split. Split 1 starts on global tile 3 and ends on a
     # zero stage, after the real K32 tail of tile 4.
     _check_buffers(288, (replace(_TRACE_CONFIG, stage_k=64, split_k=2, k_unroll=2),))
+    _check_edge_scales(
+        tuple(replace(_TRACE_CONFIG, lds_buffers=buffers) for buffers in (1, 2))
+    )
     return f"LDS slots {slots} give C[0, 1] = {value}. Both buffer counts passed."
 
 

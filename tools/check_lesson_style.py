@@ -260,20 +260,25 @@ def public_api_checks():
             args = (packed, scales, 1)
             dtype = torch.float8_e4m3fn if "w4a8" in path.parts else torch.bfloat16
             reference = torch.tensor([[1.0], [1.5], [-0.25]], dtype=dtype)
-        elif operation in ("dequantize_lut", "dequantize_scale_reuse"):
-            # A complete tile in both standalone LUT decoders.
-            k = 1024
+        elif operation in (
+            "dequantize_lut",
+            "dequantize_scale_reuse",
+            "dequantize_scaled_bf16_lut",
+        ):
+            # The final GPU tile has one complete MXFP4 group.
+            k = 1056
             packed = torch.tensor(
                 [[0x11], [0x33], [0x99]], dtype=torch.uint8, device="cuda"
             ).repeat(1, k // 2)
             scales = torch.tensor(
                 [[128], [127], [126]], dtype=torch.uint8, device="cuda"
             ).repeat(1, k // 32)
-            args = (
-                (packed, scales, k)
-                if operation == "dequantize_lut"
-                else (packed, scales)
-            )
+            if operation == "dequantize_scaled_bf16_lut":
+                args = (module["repack_mxfp4_weights"](packed, scales),)
+            elif operation == "dequantize_lut":
+                args = (packed, scales, k)
+            else:
+                args = (packed, scales)
             reference = torch.tensor(
                 [[1.0], [1.5], [-0.25]], dtype=torch.bfloat16
             ).repeat(1, k)

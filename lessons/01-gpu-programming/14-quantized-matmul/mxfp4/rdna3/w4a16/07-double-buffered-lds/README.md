@@ -1,6 +1,6 @@
 # 07 · Double-buffer the LDS stage
 
-The repacked kernel prefetches the next A tile and packed B words into registers before it runs BF16 WMMA for the current K tile. With one LDS slot, all cooperating waves must finish reading before any wave can overwrite the slot. With two slots, a wave can publish the next tile to the other slot as soon as it finishes computing. The barrier after publication makes the new tile visible to all its readers. [Repack MXFP4 weights once](../06-repacked-weights/README.md)
+The repacked kernel prefetches the next A tile and split-nibble B words into registers before it runs BF16 WMMA for the current K tile. With one LDS slot, all cooperating waves must finish reading before any wave can overwrite the slot. With two slots, a wave can publish the next tile to the other slot as soon as it finishes computing. The barrier after publication makes the new tile visible to all its readers. [Repack MXFP4 weights once](../06-repacked-weights/README.md)
 
 ## Follow three K tiles
 
@@ -10,7 +10,7 @@ Both A and decoded B use padded BF16 rows of 40 elements. Slot 1 is 2,560 bytes 
 
 ![The first workgroup consumes K tiles 0, 1, and 2 from LDS slots 0, 1, and 0. Each publication precedes a barrier.](../../../../../../../assets/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/07-double-buffered-lds/layout.svg)
 
-1. **Prime.** Prefetch K positions 0–31, decode the packed B words, publish to slot 0, and wait at the publication barrier.
+1. **Prime.** Prefetch K positions 0–31, decode B with the scaled BF16 lookup from lesson 06, publish to slot 0, and wait at the publication barrier.
 2. **Advance.** Prefetch K positions 32–63 into registers, compute from slot 0, then publish to slot 1. The publication barrier also ensures all waves have finished reading slot 0 before it is reused for K positions 64–95.
 3. **Drain.** Consume the last tile from slot 0. Output row 0 selects K positions 1, 33, and 65. In channel 1 their nibbles are 3, 4, and 5 with scale multipliers 0.5, 1, and 2. The three BF16 weights are 0.75, 2, and 6, so `C[0,1] = 8.75`.
 
@@ -25,6 +25,8 @@ When a K unroll spans whole slot cycles, every unrolled group repeats the same s
 For the three-tile example, the source loop calls six barriers with one slot and four with two slots, including the barrier after the last compute. The padded LDS allocation rises from 7.5 KiB to 15 KiB. The launcher validates the allocation for every shared operand and wave group against 64 KiB per workgroup.
 
 ## Measure the tradeoff
+
+The original buffer-count timings below used the earlier word-major decoder. The slot schedule also supports lesson 06's scaled BF16 lookup.
 
 With lesson 06's launch settings fixed on Radeon 8060S (`gfx1151`), two slots fit for 13 of 22 Quark down and gate/up shapes. Two slots were slower on every timing seed for 12 of the 13 eligible shapes. Gate/up at M=32 was nearly tied.
 

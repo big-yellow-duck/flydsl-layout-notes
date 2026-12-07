@@ -1,6 +1,6 @@
 # 06 · Repack MXFP4 weights once for inference
 
-A loaded linear layer uses the same weights for many activation batches. Its checkpoint stores a contiguous K row per output channel. Lesson 05 reads that layout directly. Here the loader rearranges the weights once. In the worked 64-channel tile, a wave can then read eight K weights from each of 32 neighboring channels in one contiguous 128-byte span. The kernel keeps lesson 05’s eight-weight decoder, BF16 WMMA, FP32 accumulation, split-K support, and three tunable LDS layouts. [Lesson 05](../05-lds-bank-conflicts/README.md)
+A loaded linear layer uses the same weights for many activation batches. Its checkpoint stores a contiguous K row per output channel. Lesson 05 reads that layout directly. Here the loader rearranges the weights once. In the worked 64-channel tile, a wave can then read eight K weights from each of 32 neighboring channels in one contiguous 128-byte span. The loader also rearranges the nibbles within each word so the kernel can look up scaled BF16 bytes directly. The kernel uses BF16 WMMA, FP32 accumulation, split-K support, and three LDS layouts. [Lesson 05](../05-lds-bank-conflicts/README.md) · [Scaled BF16 lookup](../../../format/06-scaled-bf16-lut/README.md)
 
 ```python
 # Once when the layer loads, on the same device as its activations.
@@ -16,10 +16,10 @@ With `config` omitted, the launcher looks up the measured `(M,N,K)` on the Radeo
 
 | Tensor | Checkpoint layout | Prepared layout | What stays together |
 | --- | --- | --- | --- |
-| E2M1 weight bytes | `[N, K/2]` | `[K/8, N, 4]` | The four original bytes holding eight consecutive K weights in one channel |
+| E2M1 weight bytes | `[N, K/2]` | `[K/8, N, 4]` | Eight consecutive K weights in one channel, with K0–3 in the low nibbles and K4–7 in the high nibbles |
 | E8M0 scale bytes | `[N, K/32]` | `[K/32, N]` | The scales of neighboring channels at the same K group |
 
-Both buffers are contiguous and own their storage. Preparing them copies exactly `N*K/2 + N*K/32` bytes into the new buffers and preserves every nibble and scale. The original tensors can be released after preparation. A forward reads a four-byte word with `BufferCopy32b`, reads its scale with `BufferCopy8b`, then decodes directly to BF16 in registers. This layout matches lesson 05’s existing decoder. AITER PR #8835 also prepares weights at load time, but pairs neighboring **channels** within a byte. Each kernel needs its own prepared format. [AITER preparation code](https://github.com/ROCm/aiter/blob/fefed2a4dc1e533cdea5e3cc7ad6e1fc2c4c7c33/aiter/ops/flydsl/gemm_mxfp4_w4a16.py#L43-L67)
+Both buffers are contiguous and own their storage. Each eight-weight word still occupies four bytes. The one-time preparation makes the global loads contiguous across channels and arranges the nibbles so the two lookup passes address consecutive runs of K values. A forward reads the prepared word with `BufferCopy32b` and its scale with `BufferCopy8b`. E8M0 bytes 2–252 use the scaled BF16 byte tables. The arithmetic decoder handles subnormals, overflow, and NaN scales. [Scaled BF16 lookup](../../../format/06-scaled-bf16-lut/README.md)
 
 ## Trace lane 1
 
@@ -27,9 +27,9 @@ Use `N=67`, `K=96` and a `32×64×32` group tile with four wave32s. The exercise
 
 ![Offsets for channels 0–3 at K=32 before and after repacking. Channel 1 is highlighted.](../../../../../../../assets/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/06-repacked-weights/word-major.svg)
 
-1. **Group the checkpoint bytes.** Channel 1 starts at byte 48. K=32 advances by 16 packed bytes, so offsets 64–67 contain the four byte values `[64,65,66,67]` in this fixture. Reshape the weight to `[N,K/8,4]`, exchange the first two axes, and copy into contiguous storage.
+1. **Group the checkpoint bytes.** Channel 1 starts at byte 48. K=32 advances by 16 packed bytes, so offsets 64–67 contain the four byte values `[64,65,66,67]` in this fixture. Reshape the weight to `[N,K/8,4]`. Repack the nibbles from `40 41 42 43` to `20 44 31 44` in hex, then exchange the first two axes and copy into contiguous storage.
 2. **Find the word in prepared storage.** K=32 selects word group 4. Lane 1 owns channel 1, so the first byte offset is `(4*67 + 1)*4 = 1076`. Lanes 0, 1, 2 and 3 issue four-byte reads at offsets 1072, 1076, 1080 and 1084. Scale group 1 for channel 1 is at byte `1*67 + 1 = 68` in the separate scale buffer.
-3. **Decode and publish.** Byte 64 is `0x40`. Its low and high nibbles decode to 0 and 2. The scale byte is 127, giving multiplier 1. With the identity activation, output row 33 selects the high nibble and yields `C[33,1] = 2`. Lane 1 publishes the eight decoded values into logical LDS row 1 at local K=0–7. The configured LDS mode controls the physical row address. A padded channel at the right edge is redirected beyond the buffer so it cannot read the following K group.
+3. **Decode and publish.** The low nibbles of the prepared word are `0, 4, 1, 4` for K32–35. With scale byte 127, code 4 for K33 gives 2. The identity activation selects that weight, so `C[33,1] = 2`. Lane 1 publishes the eight decoded values into logical LDS row 1 at local K=0–7. The configured LDS mode controls the physical row address. A padded channel at the right edge is redirected beyond the buffer so it cannot read the following K group.
 
 ```python
 # Both the global load and the LDS store use this lane ownership.
@@ -39,7 +39,9 @@ word_in_row = word // GROUP_TILE_N
 first_k = stage_first_k + 8 * word_in_row
 ```
 
-## What the repack costs on gfx1151
+## Historical word-major timings on gfx1151
+
+These measurements predate the split-nibble decoder. The launch presets come from those runs. [Split-nibble decoder experiment](../../../../../../../experiments/mxfp4-w4a16-optimization/results/split-nibble-lut-gfx1151.md)
 
 These GPU-event medians use layer-zero Quark checkpoint weights on a Radeon 8060S with FlyDSL 0.4.1. Each row holds the tile, waves, K splits and LDS mode fixed at the earlier lesson 05 selection. Down uses `(N,K)=(5120,17408)`, gate/up uses `(34816,5120)`. Each graph produced one BF16 output per replay, with 15 shuffled batches of three replays after warmup.
 
@@ -60,8 +62,8 @@ The inference comparison runs the selected lesson 05, lesson 06 and AITER PR sch
 
 ## Practice
 
-- [practice-repack.py](practice-repack.py) runs on CPU. Fill in `word_major` and `scale_major`. The checker reconstructs every checkpoint row from the prepared buffers and checks the example word and scale.
-- After completing the repack exercise, run [practice.py](practice.py). It imports your `repack_mxfp4_weights` from `practice-repack.py`. Fill in `local_channel` and `word_in_row` in the shared lane mapping. Both the prefetch and the LDS store use it.
+- [practice-repack.py](practice-repack.py) runs on CPU. Fill in `split_words` and `scale_major`. The checker reconstructs every checkpoint row from the prepared buffers and checks the example word and scale.
+- The standalone [practice.py](practice.py) supplies the completed repack so you can focus on lane ownership. Fill in `local_channel` and `word_in_row` in the shared lane mapping. Both the prefetch and the LDS store use it.
 - [solution.py](solution.py) contains the complete repack and GPU kernel. The checker prepares once and overwrites the source buffers. It first uses identity activations to expose every decoded weight, then checks a 33-row forward against an independent CPU FP32 product. It exercises all three staging modes, a partial K64 stage with two splits, partial output tiles, and output guard bytes.
 
 ```bash

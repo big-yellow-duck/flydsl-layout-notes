@@ -26,9 +26,7 @@ def _load_module(name, path):
 def _measure_shape(decoder, timing, n, k):
     rng = torch.Generator().manual_seed(42)
     packed = torch.randint(256, (n, k // 2), dtype=torch.uint8, generator=rng)
-    scales = torch.randint(
-        121, 133, (n, k // 32), dtype=torch.uint8, generator=rng
-    )
+    scales = torch.randint(121, 133, (n, k // 32), dtype=torch.uint8, generator=rng)
     expected = decoder._reference_weights(packed, scales, k).cuda()
     packed, scales = packed.cuda(), scales.cuda()
     storage = torch.full((n * k + 16,), -99, dtype=torch.bfloat16, device="cuda")
@@ -65,8 +63,8 @@ def main():
     if any(min(shape) <= 0 for shape in shapes):
         parser.error("N and K must be positive")
 
-    if any(k % 256 for _, k in shapes):
-        parser.error("K must be a multiple of 256")
+    if any(k % 32 for _, k in shapes):
+        parser.error("K must be a multiple of 32")
 
     torch.set_num_threads(1)
     decoder = _load_module("mxfp4_lut_2d", HERE / "solution.py")

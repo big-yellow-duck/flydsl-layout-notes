@@ -22,6 +22,10 @@ Lesson 06 selects the tile and LDS mode using prepared weights. The three-way in
 
 Lesson 07 compares one and two LDS slots with the same prepared weights and launch settings. It also retunes the K stage and checks the full checkpoint-to-output cost. [Buffer count timings](results/lds-buffers-gfx1151.md)
 
+The K16-major B experiment reorders each wave group's LDS tile while keeping its allocation size and lesson 07's single-slot launch settings. [Layout timings and LDS counters](results/k16-major-b-lds-gfx1151.md)
+
+The split-nibble experiment compares the RDNA 4 nibble order and a direct scaled BF16 byte lookup at the same lesson 07 launch settings. [Decoder timings and instruction counts](results/split-nibble-lut-gfx1151.md)
+
 ## Archived interleaved decode
 
 The [interleave-dequant archive](interleave-dequant/README.md) contains the former lesson 05 walkthrough, practice, solution, and diagram.

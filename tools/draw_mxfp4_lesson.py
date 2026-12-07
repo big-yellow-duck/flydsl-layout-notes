@@ -294,8 +294,8 @@ def lds_bank_groups():
 
 def repacked_words():
     d = Diagram(380, "One eight-weight word per channel at K = 32")
-    describe(d, "The same four bytes for channel 1 move from byte offset 64 in the "
-             "checkpoint to 1076 in the prepared weights. Lane 1 reads them in one word.")
+    describe(d, "Channel 1 uses four bytes at offset 64 in the checkpoint and 1076 "
+             "after transposing and splitting the nibbles. Lane 1 reads one prepared word.")
     d.text(32, 68, "N = 67 channels, K = 96 weights per channel. Cells show byte offsets.", 20)
     for lane in range(4):
         x = 300 + 151 * lane
@@ -304,7 +304,7 @@ def repacked_words():
         d.cell(x, 237, 1072 + 4 * lane, GOLD if lane == 1 else TEAL, 140)
     d.text(32, 174, "Checkpoint word start", 20)
     d.text(32, 245, "Repacked word start", 20)
-    d.text(32, 312, "Lane 1 reads [64, 65, 66, 67]. Its E8M0 scale is at byte 68 in the scale buffer.", 19)
+    d.text(32, 312, "Lane 1 reads [32, 68, 49, 68]. Its E8M0 scale is at byte 68 in the scale buffer.", 19)
     d.save(f"{BASE}/06-repacked-weights/word-major")
 
 
@@ -424,6 +424,25 @@ def rdna4_feed_stages():
         d.save(f"{base}/{folder}/layout")
 
 
+def scaled_bf16_lut():
+    d = Diagram(352, "From one checkpoint word to eight BF16 weights")
+    describe(d, "Block 0, lane 1 reads scale byte 126 for W[0, 32:64].")
+    d.text(32, 70, "Block 0, lane 1 · W[0, 32:40] · E8M0 byte 126 gives 0.5", 21)
+    rows = (
+        ("Checkpoint bytes", ("0x10", "0x32", "0x54", "0x76"), BLUE),
+        ("Split-nibble bytes", ("0x40", "0x51", "0x62", "0x73"), GOLD),
+        ("BF16 values", ("0", "0.25", "0.5", "0.75", "1", "1.5", "2", "3"), TEAL),
+    )
+    for index, (label, values, color) in enumerate(rows):
+        y = (113, 180, 281)[index]
+        d.text(32, y + 9, label, 20)
+        width = 640 // len(values)
+        for column, value in enumerate(values):
+            d.cell(258 + column * width, y, value, color, width - 6)
+    d.text(258, 230, "Low nibbles give K32–35. High nibbles give K36–39.", 18)
+    d.save(f"{FORMAT}/06-scaled-bf16-lut/word-decode")
+
+
 if __name__ == "__main__":
     rdna4_feed_stages()
     rdna4_lane_word()
@@ -435,6 +454,7 @@ if __name__ == "__main__":
     register_lookup()
     lut_word_ownership()
     lut_scale_reuse()
+    scaled_bf16_lut()
     reuse_across_m_tiles()
     decode_between_wmma()
     lds_bank_groups()

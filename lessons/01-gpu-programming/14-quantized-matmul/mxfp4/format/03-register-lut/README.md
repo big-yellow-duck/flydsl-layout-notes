@@ -30,7 +30,7 @@ The 2D kernel uses `fx.idx2crd` to map a flat block ID to `(channel, K tile)`. A
 | Scales | `(1, 8)` | Slot `t // 4` |
 | BF16 output | `(1, 256)` | Eight slots starting at `8*t` |
 
-This exercise uses positive multiples of 256 for K. At `(N, K) = (2, 512)`, each row has 256 packed bytes and 16 scale bytes. The second block of a row reads packed bytes 128–255 and scale slots 8–15, then writes BF16 weights 256–511. Every lane loads one complete 32-bit word and stores eight BF16 values.
+K must be a positive multiple of 32. At K = 288, the second GPU tile contains one scale group, so only its first four lanes decode. At `(N, K) = (2, 512)`, each row has 256 packed bytes and 16 scale bytes. The second block of a row reads packed bytes 128–255 and scale slots 8–15, then writes BF16 weights 256–511. Every lane loads one complete 32-bit word and stores eight BF16 values.
 
 The kernel sets up the input and output copy plans before loading the packed weights and scales. Each lane owns eight consecutive BF16 values, or 16 bytes. A 16-byte-aligned output uses a 128-bit copy atom for the lane's full group. Other output addresses use a 16-bit copy atom with BF16 alignment.
 
@@ -41,7 +41,7 @@ Fill the two expressions in [practice.py](practice.py).
 1. `scale_slot` selects the scale shared by the lane’s eight weights.
 2. `even_codes` extracts the four magnitude selectors from the low nibbles of the packed word.
 
-The checker compares the LUT decoder with a CPU reference at `K = 256, 512` and checks guard values around the output. It also checks all 4,096 code and scale pairs, including negative zero and NaN scales. Both scripts run independently. [Worked solution](solution.py)
+The checker compares the LUT decoder with a CPU reference at K = 32, 256, 288, and 512 and checks guard values around the output. It also checks all 4,096 code and scale pairs, including negative zero and NaN scales. Both scripts run independently. [Worked solution](solution.py)
 
 ```bash
 pixi run python lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/03-register-lut/practice.py

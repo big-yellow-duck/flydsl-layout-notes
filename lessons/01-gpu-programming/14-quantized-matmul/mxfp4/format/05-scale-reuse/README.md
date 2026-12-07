@@ -12,7 +12,7 @@ The decoded matrix is `W[N, K]`. Each block still uses 32 lanes and covers one o
 | Scale bytes | `(N, K // 32)` | `(1, 32)` | Scale slot `t` |
 | BF16 output | `(N, K)` | `(1, 1024)` | 32 values starting at `32 * t` |
 
-This exercise uses positive multiples of 1,024 for `K` so every lane has a full group. The launcher infers `N` and `K` from the packed tensor, whose second dimension counts bytes.
+K must be a positive multiple of 32. A final GPU tile may have fewer than 32 active lanes, and each active lane owns one full group. The launcher infers `N` and `K` from the packed tensor, whose second dimension counts bytes.
 
 ![The previous decoder assigns the four words in scale group 1 to lanes 4 through 7. The scale-reuse decoder assigns all four words to lane 1, which loads the scale once.](../../../../../../assets/01-gpu-programming/14-quantized-matmul/mxfp4/format/05-scale-reuse/scale-group-ownership.svg)
 
@@ -55,7 +55,7 @@ Fill the two expressions in [practice.py](practice.py).
 1. `scale_slot` selects the scale for the lane's entire 32-weight group.
 2. `first_byte` selects the first byte of the current word in the lane's 16-byte packed fragment.
 
-The checker compares every BF16 weight with a CPU reference for `K = 1024` and `2048`, checks guard values around an offset output buffer, and covers all 4,096 code and scale pairs, including negative zero and NaN scales. [Worked solution](solution.py)
+The checker compares every BF16 weight with a CPU reference for K = 1,024, 1,056, and 2,048, checks guard values around an offset output buffer, and covers all 4,096 code and scale pairs, including negative zero and NaN scales. [Worked solution](solution.py)
 
 Run from the repository root.
 
@@ -64,7 +64,7 @@ pixi run python lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/05-s
 pixi run python lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/05-scale-reuse/solution.py
 ```
 
-The starter reports the first missing expression. The completed exercise reports that scale reuse matches the reference for both K sizes and all code and scale pairs.
+The starter reports the first missing expression. The completed exercise reports that scale reuse matches the reference for all three K sizes and all code and scale pairs.
 
 ## Revision question
 
@@ -76,4 +76,4 @@ The first three words cover local K slots 40–63 and can reuse scale slot 1. Th
 
 </details>
 
-[Previous · Register LUT](../03-register-lut/README.md) · [MXFP4 format](../README.md) · [Next · Decode MXFP4, then run BF16 matmul](../../rdna3/w4a16/02-dequant-matmul/README.md) · [Fused register lookup](../../rdna3/w4a16/03-fused-dequant-matmul/README.md)
+[Previous · Register LUT](../03-register-lut/README.md) · [MXFP4 format](../README.md) · [Next · Look up scaled BF16 bytes](../06-scaled-bf16-lut/README.md) · [Fused register lookup](../../rdna3/w4a16/03-fused-dequant-matmul/README.md)
