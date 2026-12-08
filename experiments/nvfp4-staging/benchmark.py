@@ -20,7 +20,7 @@ NV = QUANT / "nvfp4/rdna3/w4a16"
 tuned = runpy.run_path(str(NV / "04-tune-matmul/solution.py"))
 graph = runpy.run_path(str(QUANT / "benchmark.py"))
 fmt = runpy.run_path(str(QUANT / "nvfp4/format/benchmark.py"))
-decoder = tuned["_unfused"]._decoder
+decoder = runpy.run_path(str(fmt["TUNED"]))
 
 
 def repack(packed, scales):
@@ -78,10 +78,10 @@ def run(args, padded):
         n, half_k = packed.shape
         k = half_k * 2
         flat, flat_scales = repack(packed, scales)
-        reference = fmt["reference"](vars(decoder), packed, scales, divisor, k, True)
+        reference = fmt["reference"](decoder, packed, scales, divisor, k, True)
         dense = torch.empty_like(reference)
         decode = partial(
-            decoder.dequantize_tuned,
+            decoder["dequantize_scale_group"],
             packed,
             scales,
             divisor,

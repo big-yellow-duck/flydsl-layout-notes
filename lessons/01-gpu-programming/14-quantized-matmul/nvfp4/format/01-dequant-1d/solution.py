@@ -1,7 +1,5 @@
 """Decode a vector with one NVFP4 weight per thread."""
 
-import math
-
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
@@ -18,10 +16,8 @@ def _dequantize_vector(
     out: fx.Tensor,
     k: fx.Constexpr,
 ):
-    packed_view = fx.make_view(fx.get_iter(packed), fx.make_layout(fx.ceildiv(k, 2), 1))
-    scale_view = fx.make_view(
-        fx.get_iter(scales), fx.make_layout(fx.ceildiv(k, GROUP_K), 1)
-    )
+    packed_view = fx.make_view(fx.get_iter(packed), fx.make_layout(k // 2, 1))
+    scale_view = fx.make_view(fx.get_iter(scales), fx.make_layout(k // GROUP_K, 1))
     tensor_scale_view = fx.make_view(fx.get_iter(tensor_scale), fx.make_layout(1, 1))
     output_view = fx.make_view(fx.get_iter(out), fx.make_layout(k, 1))
 
@@ -91,6 +87,7 @@ def _dequantize_vector(
 def _launch_dequantize_vector(
     packed, scales, tensor_scale, out, k: fx.Constexpr, stream: fx.Stream
 ):
+    assert k > 0 and k % GROUP_K == 0, "NVFP4 requires complete K16 groups"
     _dequantize_vector(packed, scales, tensor_scale, out, k).launch(
         grid=(fx.ceildiv(k, BLOCK_THREADS), 1, 1),
         block=(BLOCK_THREADS, 1, 1),
@@ -100,13 +97,13 @@ def _launch_dequantize_vector(
 
 def dequantize_vector(packed, scales, tensor_scale, k):
     """Decode K weights from one row of packed FP4 and E4M3FN scale bytes."""
-    if type(k) is not int or k <= 0:
-        raise ValueError("K must be a positive integer")
+    if type(k) is not int or k <= 0 or k % GROUP_K:
+        raise ValueError("K must be a positive multiple of 16")
     if torch.version.hip is None:
         raise RuntimeError("This lesson requires ROCm")
     for tensor, dtype, length in (
-        (packed, torch.uint8, math.ceil(k / 2)),
-        (scales, torch.uint8, math.ceil(k / GROUP_K)),
+        (packed, torch.uint8, k // 2),
+        (scales, torch.uint8, k // GROUP_K),
         (tensor_scale, torch.float32, 1),
     ):
         if not isinstance(tensor, torch.Tensor) or tensor.dtype != dtype:

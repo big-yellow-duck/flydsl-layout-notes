@@ -204,7 +204,11 @@ def public_api_checks():
         finally:
             sys.path.pop(0)
         kernel_nodes = kernels(ast.parse(path.read_text()))
-        if not kernel_nodes or "16-attention" in path.parts:
+        if (
+            not kernel_nodes
+            or "16-attention" in path.parts
+            or "matmul_nvfp4_unfused" in module
+        ):
             module["solve"]()
             rows.append({"file": str(path.relative_to(ROOT)), "operation": "solve"})
             print("Check passed:", path.relative_to(LESSONS), flush=True)
@@ -316,10 +320,9 @@ def public_api_checks():
             "dequantize_words",
             "dequantize_bit_scales",
             "dequantize_scale_group",
-            "dequantize_tuned",
         ):
-            k = 32 if operation == "dequantize_words" else 17
-            packed_bytes = (k + 1) // 2
+            k = 32
+            packed_bytes = k // 2
             packed = torch.tensor(
                 [[0x32] * packed_bytes, [0x54] * packed_bytes],
                 dtype=torch.uint8,

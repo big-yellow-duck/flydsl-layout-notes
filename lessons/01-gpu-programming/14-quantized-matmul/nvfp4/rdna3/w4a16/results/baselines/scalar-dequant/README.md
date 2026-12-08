@@ -47,6 +47,6 @@ An odd row width flips the parity of each new row's starting index. For example,
 
 </details>
 
-[Previous · Tune the standalone decoder](../../../../../format/06-tune-dequant/README.md) · [NVFP4 W4A16](../../../README.md) · [Next · Fuse arithmetic decode](../fused-arithmetic/README.md)
+[Previous · Tune the standalone decoder](../../../../../format/05-scale-reuse/README.md) · [NVFP4 W4A16](../../../README.md) · [Next · Fuse arithmetic decode](../fused-arithmetic/README.md)
 
 Stage 16 compares the native LDS and register B routes, including separate-decode timings that include both GPU launches. [BF16 stage 16](../../../../../../../13-matmul/16-right-register-staging/README.md)

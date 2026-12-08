@@ -1,7 +1,5 @@
 """Map NVFP4 checkpoint rows to one or two weights per lane."""
 
-import math
-
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
@@ -37,8 +35,8 @@ def _dequantize_rows(
     k: fx.Constexpr,
     weights_per_lane: fx.Constexpr,
 ):
-    packed_k = fx.ceildiv(k, 2).value
-    scale_k = fx.ceildiv(k, GROUP_K).value
+    packed_k = k // 2
+    scale_k = k // GROUP_K
     packed_view = fx.make_view(
         fx.get_iter(packed), fx.make_layout((n, packed_k), (packed_k, 1))
     )
@@ -107,13 +105,7 @@ def _dequantize_rows(
             output_register[slot] = ((value * block_scale) * multiplier).to(fx.BFloat16)
 
         output_atom = fx.make_copy_atom(fx.UniversalCopy16b(), fx.BFloat16)
-        output_slots = fx.flat_divide(output_register, (1,))
-        destinations = fx.flat_divide(output_destination, (1,))
-        for slot in fx.range_constexpr(weights_per_lane):
-            if first_weight + slot < k:
-                register_slot = fx.slice(output_slots, (None, slot))
-                destination_slot = fx.slice(destinations, (None, slot))
-                fx.copy(output_atom, register_slot, destination_slot)
+        fx.copy(output_atom, output_register, output_destination)
 
 
 @flyc.jit
@@ -127,6 +119,7 @@ def _launch_dequantize_rows(
     weights_per_lane: fx.Constexpr,
     stream: fx.Stream,
 ):
+    assert k > 0 and k % GROUP_K == 0, "NVFP4 requires complete K16 groups"
     blocks_k = fx.ceildiv(k, BLOCK_THREADS * weights_per_lane).value
     _dequantize_rows(packed, scales, tensor_scale, out, n, k, weights_per_lane).launch(
         grid=(n * blocks_k, 1, 1),
@@ -137,8 +130,8 @@ def _launch_dequantize_rows(
 
 def dequantize_rows(packed, scales, tensor_scale, k, *, weights_per_lane=2, out=None):
     """Map NVFP4 checkpoint rows to one or two weights per lane."""
-    if type(k) is not int or k <= 0:
-        raise ValueError("K must be a positive integer")
+    if type(k) is not int or k <= 0 or k % GROUP_K:
+        raise ValueError("K must be a positive multiple of 16")
     if torch.version.hip is None:
         raise RuntimeError("This lesson requires ROCm")
     if weights_per_lane not in (1, 2):
@@ -165,12 +158,8 @@ def dequantize_rows(packed, scales, tensor_scale, k, *, weights_per_lane=2, out=
         if torch.is_grad_enabled() and tensor.requires_grad:
             raise RuntimeError("NVFP4 dequantization does not support autograd")
     n = packed.shape[0]
-    packed_k = math.ceil(k / 2)
-    if (
-        n <= 0
-        or packed.shape != (n, packed_k)
-        or scales.shape != (n, math.ceil(k / GROUP_K))
-    ):
+    packed_k = k // 2
+    if n <= 0 or packed.shape != (n, packed_k) or scales.shape != (n, k // GROUP_K):
         raise ValueError("Packed weights and scales must match the logical (N, K)")
     if tensor_scale.shape != (1,):
         raise ValueError("tensor_scale must contain one FP32 value")

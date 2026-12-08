@@ -39,7 +39,7 @@ def run(args):
         k = 2 * half_k
         weights = repack(w, s)
         prepare_ms = prep_time(partial(repack, w, s))
-        ref = fmt["reference"](vars(decoder), w, s, divisor, k, True)
+        ref = fmt["reference"](decoder, w, s, divisor, k, True)
         for m in (1, 16, 32, 64, 128, 256, 512):
             cfg = tuned["select_config"]((m, n, k))
             if cfg is None:

@@ -1,7 +1,5 @@
 """Construct E4M3FN block scales directly in a register."""
 
-import math
-
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
@@ -66,8 +64,8 @@ def _dequantize_bit_scales(
     packed_bits: fx.Constexpr,
     store_bits: fx.Constexpr,
 ):
-    packed_k = fx.ceildiv(k, 2).value
-    scale_k = fx.ceildiv(k, GROUP_K).value
+    packed_k = k // 2
+    scale_k = k // GROUP_K
     packed_view = fx.make_view(
         fx.get_iter(packed), fx.make_layout((n, packed_k), (packed_k, 1))
     )
@@ -119,29 +117,17 @@ def _dequantize_bit_scales(
         packed_atom = fx.make_copy_atom(fx.UniversalCopy(packed_bits), fx.Uint8)
         scale_atom = fx.make_copy_atom(fx.UniversalCopy8b(), fx.Uint8)
         tensor_scale_atom = fx.make_copy_atom(fx.UniversalCopy32b(), fx.Float32)
-        if k % WORD_K:
-            source_bytes = fx.flat_divide(packed_source, (1,))
-            register_bytes = fx.flat_divide(packed_register, (1,))
-            for byte_slot in fx.range_constexpr(BYTES_PER_WORD):
-                packed_register[byte_slot] = fx.Uint8(0)
-                if first_weight + 2 * byte_slot < k:
-                    source_byte = fx.slice(source_bytes, (None, byte_slot))
-                    register_byte = fx.slice(register_bytes, (None, byte_slot))
-                    fx.copy(packed_atom, source_byte, register_byte)
+        # A wide atom copies the whole lane span when the address allows it.
+        bytes_per_copy = packed_bits // 8
+        if bytes_per_copy == BYTES_PER_WORD:
+            fx.copy(packed_atom, packed_source, packed_register)
         else:
-            # A wide atom copies the whole lane span when the address allows it.
-            bytes_per_copy = packed_bits // 8
-            if bytes_per_copy == BYTES_PER_WORD:
-                fx.copy(packed_atom, packed_source, packed_register)
-            else:
-                packed_source_spans = fx.flat_divide(packed_source, (bytes_per_copy,))
-                packed_register_spans = fx.flat_divide(
-                    packed_register, (bytes_per_copy,)
-                )
-                for copy_slot in fx.range_constexpr(BYTES_PER_WORD // bytes_per_copy):
-                    source_span = fx.slice(packed_source_spans, (None, copy_slot))
-                    register_span = fx.slice(packed_register_spans, (None, copy_slot))
-                    fx.copy(packed_atom, source_span, register_span)
+            packed_source_spans = fx.flat_divide(packed_source, (bytes_per_copy,))
+            packed_register_spans = fx.flat_divide(packed_register, (bytes_per_copy,))
+            for copy_slot in fx.range_constexpr(BYTES_PER_WORD // bytes_per_copy):
+                source_span = fx.slice(packed_source_spans, (None, copy_slot))
+                register_span = fx.slice(packed_register_spans, (None, copy_slot))
+                fx.copy(packed_atom, source_span, register_span)
         fx.copy(scale_atom, scale_source, scale_register)
         fx.copy(tensor_scale_atom, tensor_scale_view, tensor_scale_register)
 
@@ -163,32 +149,19 @@ def _dequantize_bit_scales(
             output_register[slot] = ((value * block_scale) * multiplier).to(fx.BFloat16)
 
         output_atom = fx.make_copy_atom(fx.UniversalCopy(store_bits), fx.BFloat16)
-        if k % WORD_K:
-            output_slots = fx.flat_divide(output_register, (1,))
-            destinations = fx.flat_divide(output_destination, (1,))
-            for slot in fx.range_constexpr(WORD_K):
-                if first_weight + slot < k:
-                    register_slot = fx.slice(output_slots, (None, slot))
-                    destination_slot = fx.slice(destinations, (None, slot))
-                    fx.copy(output_atom, register_slot, destination_slot)
+        # An output copy spans one or more adjacent BF16 values.
+        weights_per_copy = store_bits // 16
+        if weights_per_copy == WORD_K:
+            fx.copy(output_atom, output_register, output_destination)
         else:
-            # An output copy spans one or more adjacent BF16 values.
-            weights_per_copy = store_bits // 16
-            if weights_per_copy == WORD_K:
-                fx.copy(output_atom, output_register, output_destination)
-            else:
-                output_register_spans = fx.flat_divide(
-                    output_register, (weights_per_copy,)
-                )
-                output_destination_spans = fx.flat_divide(
-                    output_destination, (weights_per_copy,)
-                )
-                for copy_slot in fx.range_constexpr(WORD_K // weights_per_copy):
-                    register_span = fx.slice(output_register_spans, (None, copy_slot))
-                    destination_span = fx.slice(
-                        output_destination_spans, (None, copy_slot)
-                    )
-                    fx.copy(output_atom, register_span, destination_span)
+            output_register_spans = fx.flat_divide(output_register, (weights_per_copy,))
+            output_destination_spans = fx.flat_divide(
+                output_destination, (weights_per_copy,)
+            )
+            for copy_slot in fx.range_constexpr(WORD_K // weights_per_copy):
+                register_span = fx.slice(output_register_spans, (None, copy_slot))
+                destination_span = fx.slice(output_destination_spans, (None, copy_slot))
+                fx.copy(output_atom, register_span, destination_span)
 
 
 @flyc.jit
@@ -204,6 +177,7 @@ def _launch_dequantize_bit_scales(
     store_bits: fx.Constexpr,
     stream: fx.Stream,
 ):
+    assert k > 0 and k % GROUP_K == 0, "NVFP4 requires complete K16 groups"
     blocks_k = fx.ceildiv(k, BLOCK_THREADS * WORD_K).value
     _dequantize_bit_scales(
         packed, scales, tensor_scale, out, n, k, use_bit_scale, packed_bits, store_bits
@@ -218,8 +192,8 @@ def dequantize_bit_scales(
     packed, scales, tensor_scale, k, *, use_bit_scale=True, out=None
 ):
     """Construct E4M3FN block scales directly in a register."""
-    if type(k) is not int or k <= 0:
-        raise ValueError("K must be a positive integer")
+    if type(k) is not int or k <= 0 or k % GROUP_K:
+        raise ValueError("K must be a positive multiple of 16")
     if torch.version.hip is None:
         raise RuntimeError("This lesson requires ROCm")
     for name, tensor, dtype, rank in (
@@ -244,12 +218,8 @@ def dequantize_bit_scales(
         if torch.is_grad_enabled() and tensor.requires_grad:
             raise RuntimeError("NVFP4 dequantization does not support autograd")
     n = packed.shape[0]
-    packed_k = math.ceil(k / 2)
-    if (
-        n <= 0
-        or packed.shape != (n, packed_k)
-        or scales.shape != (n, math.ceil(k / GROUP_K))
-    ):
+    packed_k = k // 2
+    if n <= 0 or packed.shape != (n, packed_k) or scales.shape != (n, k // GROUP_K):
         raise ValueError("Packed weights and scales must match the logical (N, K)")
     if tensor_scale.shape != (1,):
         raise ValueError("tensor_scale must contain one FP32 value")
@@ -271,10 +241,10 @@ def dequantize_bit_scales(
         weights_per_lane = WORD_K
         packed_bytes = weights_per_lane // 2
         packed_bits = 8
-        if k % weights_per_lane == 0 and packed.data_ptr() % packed_bytes == 0:
+        if packed.data_ptr() % packed_bytes == 0:
             packed_bits = packed_bytes * 8
         store_bits = 16
-        if k % weights_per_lane == 0 and out.data_ptr() % 16 == 0:
+        if out.data_ptr() % 16 == 0:
             store_bits = 128
         _launch_dequantize_bit_scales(
             packed,

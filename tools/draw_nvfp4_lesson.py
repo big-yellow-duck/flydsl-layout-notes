@@ -1,4 +1,6 @@
-"""Reproduce the NVFP4 lesson figures."""
+"""Reproduce the NVFP4 lesson and experiment figures."""
+
+from pathlib import Path
 
 from draw_lesson_visuals import BLUE, GOLD, TEAL, Diagram
 from draw_wave_tiles import describe
@@ -122,7 +124,7 @@ def decoder_traffic():
     d.card(304, 92, 265, "Read 1 byte", "One E4M3FN scale.", GOLD)
     d.card(593, 92, 335, "Write 32 bytes", "16 BF16 values.", TEAL)
     d.text(32, 208, "Count the shared FP32 tensor scale once per matrix.", 19)
-    d.save(f"{FORMAT}/06-tune-dequant/decoder-traffic")
+    d.save(f"{FORMAT}/05-scale-reuse/decoder-traffic")
 
 
 def scale_boundary():
@@ -343,6 +345,26 @@ def fixed_scale_lookup():
     d.save(f"{BASE}/06-repacked-weights/fixed-scale-lookup")
 
 
+def scaled_bf16_word():
+    d = Diagram(368, "Split nibbles keep each run of four weights in K order")
+    describe(d, "Block 0, lane 1 reads channel 0, K16–31. Follow the first word.")
+    for y, label, values, color in (
+        (83, "Checkpoint bytes", ("0x10", "0x32", "0x54", "0x76"), BLUE),
+        (137, "Prepared bytes", ("0x40", "0x51", "0x62", "0x73"), GOLD),
+        (191, "Low-nibble K", ("16", "17", "18", "19"), TEAL),
+        (245, "High-nibble K", ("20", "21", "22", "23"), TEAL),
+    ):
+        d.text(32, y + 9, label, 20)
+        for slot, value in enumerate(values):
+            d.cell(274 + 165 * slot, y, value, color, 155)
+    d.text(32, 310, "At K19, code 3 selects magnitude 1.5 in palette row 0x3c.", 19)
+    d.text(32, 337, "1.5 × 1.5 ÷ 2 = 1.125. The BF16 bytes are 0x90 and 0x3f.", 19)
+    d.save(
+        Path(__file__).resolve().parents[1]
+        / "experiments/nvfp4-staging/standalone-scaled-bf16-lut/word-decode"
+    )
+
+
 if __name__ == "__main__":
     vector_groups()
     checkpoint_rows()
@@ -360,3 +382,4 @@ if __name__ == "__main__":
     b_lds_rows()
     channel_pairs()
     fixed_scale_lookup()
+    scaled_bf16_word()

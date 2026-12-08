@@ -2,7 +2,7 @@
 
 NVFP4 represents a weight as an E2M1 value times an E4M3 block scale times an FP32 tensor scale. The block scale is shared by 16 elements. The tensor scale adjusts the range of the entire tensor so the smaller E4M3 scales can describe the ranges of individual blocks. [NVIDIA Transformer Engine NVFP4 format](https://docs.nvidia.com/deeplearning/transformer-engine/features/low_precision_training/nvfp4/nvfp4.html)
 
-The format exercises read packed checkpoint rows and write a dense BF16 matrix `W[N,K]`. Follow channel 0 across the boundary at `k=16`, then measure the complete decode. Each channel has its own packed K axis and its own scale blocks. Each block holds **16 four-bit E2M1 weights in eight `uint8` bytes**, with one E4M3FN scale byte. The examples use K divisible by 16, so the packed rows have shape `(N, K/2)` and the scales have shape `(N, K/16)`.
+The format exercises write a dense BF16 matrix `W[N,K]`. Follow channel 0 across the boundary at `k=16`, then tune checkpoint-native decode. Each channel has its own packed K axis and its own scale blocks. Each block holds **16 four-bit E2M1 weights in eight `uint8` bytes**, with one E4M3FN scale byte. The format launchers require positive K divisible by 16, exactly `(N, K/2)` packed bytes and `(N, K/16)` scale bytes, and one FP32 tensor scale. The last GPU launch tile may leave lanes idle while every stored group remains complete.
 
 | Exercise | What changes |
 | --- | --- |
@@ -10,8 +10,7 @@ The format exercises read packed checkpoint rows and write a dense BF16 matrix `
 | [02 · Decode checkpoint rows](02-dequant-2d/README.md) | Map one or two dense weights per lane to the original weight and scale rows. |
 | [03 · Decode eight weights with a register LUT](03-register-lut/README.md) | Decode four packed bytes with two permutes and store eight BF16 values with one 128-bit copy. |
 | [04 · Decode the E4M3FN scale with bit operations](04-e4m3-scale/README.md) | Build FP32 bits directly and check the exceptional encodings. |
-| [05 · Reuse one scale across two words](05-scale-reuse/README.md) | Give one lane both words in a scale group. |
-| [06 · Tune the complete decoder](06-tune-dequant/README.md) | Measure arithmetic, ownership, packed multiplication, and the cost of writing BF16. |
+| [05 · Reuse one scale across two words](05-scale-reuse/README.md) | Compare eight and 16 weights per lane, then tune block size and aligned copies. |
 
 [Standalone decoder timings and ISA](results/README.md)
 

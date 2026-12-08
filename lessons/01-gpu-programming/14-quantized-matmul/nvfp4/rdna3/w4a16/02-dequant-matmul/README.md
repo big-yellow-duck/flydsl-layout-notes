@@ -1,6 +1,6 @@
 # 02 · Decode NVFP4, then multiply
 
-Decode checkpoint-native weights into dense BF16 `W[N,K]` using the [tuned standalone decoder](../../../format/06-tune-dequant/README.md). Then launch BF16 matmul. Both this lesson and the fused lesson start from the same packed weights and scales.
+Decode checkpoint-native weights into dense BF16 `W[N,K]` using the [tuned standalone decoder](../../../format/05-scale-reuse/README.md). Then launch BF16 matmul. Both this lesson and the fused lesson start from the same packed weights and scales.
 
 ## Follow the scale boundary through both launches
 
@@ -33,4 +33,4 @@ It changes the axes and strides of the tensor view. The BF16 matmul reads the sa
 
 </details>
 
-[Previous · Tune standalone dequantization](../../../format/06-tune-dequant/README.md) · [NVFP4 W4A16](../README.md) · [Next · Fuse decode into matmul](../03-fused-dequant-matmul/README.md)
+[Previous · Reuse one scale across two words](../../../format/05-scale-reuse/README.md) · [NVFP4 W4A16](../README.md) · [Next · Fuse decode into matmul](../03-fused-dequant-matmul/README.md)

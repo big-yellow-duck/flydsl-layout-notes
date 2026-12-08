@@ -133,7 +133,7 @@ def run(args):
         )
         prepared = prepare()
         previous = repack(w, s) if args.phase == "verify" else None
-        dense = fmt["reference"](vars(decoder), w, s, divisor, k, True)
+        dense = fmt["reference"](decoder, w, s, divisor, k, True)
         if args.phase == "verify" and projection not in report.setdefault(
             "preparation_ms", {}
         ):
