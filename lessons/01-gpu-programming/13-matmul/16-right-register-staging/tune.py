@@ -41,10 +41,16 @@ def make_case(name, modules, shape):
         inputs, dense_a, dense_b, _ = modules[name]["make_inputs"](shape, 4404)
         flip_mask = 0x80
     elif name.startswith("nvfp4"):
-        source = modules["nvfp4-reuse"]
+        source = modules["nvfp4-arithmetic"]
         inputs = source["_random_inputs"](shape, 4404)
         dense_a, packed, scales, tensor_scale = inputs
         dense_b = source["_reference_b"](packed, scales, tensor_scale, k)
+        if name == "nvfp4-reuse":
+            # Repack the same logical weights in checkpoint (N, K) order.
+            codes = torch.stack((packed & 15, packed >> 4), dim=-1)
+            codes = codes.reshape(k, n).T.contiguous()
+            packed = codes[:, ::2] | (codes[:, 1::2] << 4)
+            inputs = (dense_a, packed, scales.T.contiguous(), tensor_scale)
         flip_mask = 0x88
     else:
         dense_a = torch.randn((m, k), generator=generator).bfloat16()
@@ -262,9 +268,11 @@ def main():
     if any(min(shape) <= 0 for shape in shapes):
         parser.error("M, N, and K must be positive")
 
-    torch.set_num_threads(1)
     kernels = args.kernel or KERNELS
-    dependencies = set(kernels) | {"bf16", "mxfp4-arithmetic", "nvfp4-reuse"}
+    if "nvfp4-reuse" in kernels and any(k % 16 for _, _, k in shapes):
+        parser.error("The nvfp4-reuse kernel requires K divisible by 16")
+    torch.set_num_threads(1)
+    dependencies = set(kernels) | {"bf16", "mxfp4-arithmetic", "nvfp4-arithmetic"}
     modules = {
         name: runpy.run_path(str(path)) for name, path in KERNELS.items()
         if name in dependencies and name != "bf16"

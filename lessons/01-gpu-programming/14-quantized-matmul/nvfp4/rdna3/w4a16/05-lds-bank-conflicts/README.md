@@ -1,6 +1,6 @@
 # 05 · Choose the B layout in LDS
 
-The fused path from [lesson 04](../04-tune-matmul/README.md) loads checkpoint bytes, decodes one E4M3FN scale per 16 weights, and writes BF16 values to LDS for WMMA. At stage K=64, adjacent output channels start 128 bytes apart. On gfx1151 they start on the same bank within a 32-bank slice. Changing the B layout can reduce the cost of the subsequent reads. Both scripts contain the full fused kernel.
+Both scripts build on the [lesson 03 fused kernel](../03-fused-dequant-matmul/README.md) and add one config field, `b_lds_mode`. The LDS route loads checkpoint bytes, decodes one E4M3FN scale per 16 weights, and writes BF16 values to LDS for WMMA. At stage K=64, adjacent output channels start 128 bytes apart. On gfx1151 they start on the same bank within a 32-bank slice. Changing the B layout can reduce the cost of the subsequent reads. With `right_in_registers=True`, B decodes directly into the WMMA operand fragment and bypasses the LDS mapping.
 
 ## Trace one row through the three layouts
 
@@ -18,7 +18,7 @@ The worked example uses one 32-thread workgroup, a `16×64×32` tile, and one K 
 
 The mode set follows the MXFP4 lesson. At K64, permuting whole unpadded rows preserves their starting bank because each row spans a full 128-byte bank period. The NVFP4 sweep covers the three layouts in the table. [MXFP4 layout comparison](../../../../mxfp4/rdna3/w4a16/05-lds-bank-conflicts/README.md#why-these-three-modes)
 
-Both padded modes add eight BF16 values per staged B row, or 1 KiB for this 64-channel tile. The swizzle exchanges row bits 0 and 2 within each group of eight channels. The publisher uses the row layout to locate the destination of each eight-value write. The WMMA fragment copy slices the same logical `(N,K)` view. A stays in registers in this example. Schedules that stage A in LDS retain lesson 04's eight-element A padding independently of the B mode.
+Both padded modes add eight BF16 values per staged B row, or 1 KiB for this 64-channel tile. The swizzle exchanges row bits 0 and 2 within each group of eight channels. The kernel derives the row shape, strides, and pitch at compile time from the tile dimensions and `b_lds_mode`. The publisher uses the mapping to locate each eight-value write. The WMMA fragment copy reads from the same logical `(N,K)` view. A stays in registers in this example. Schedules that stage A in LDS retain lesson 04's eight-element A padding independently of the B mode.
 
 The first activation row selects K=16. The second selects K=15 and K=16, crossing a scale boundary on channel 0. The complete output is `[[0.75, 1.0], [1.25, 2.0]]` in every layout.
 
@@ -44,7 +44,7 @@ out = matmul_nvfp4_padded_lds(a, packed, scales, divisor,
 1. Set `row_pitch` in BF16 elements. At K32 the unpadded pitch is 32 and the padded pitch is 40.
 2. Set `row_strides` for the three low row bits followed by the eight-row group. Logical row 1 maps to physical row 4, and logical row 8 starts the next group.
 
-The checker verifies the physical offset of each row in a 64-row tile, the full two-channel result, and a `33×67×80` case with staged A, output guards and two K splits. A separate swizzle check runs K16 and K64 stages. [Practice](practice.py) · [Worked solution](solution.py) · [gfx1151 settings](tuned-gfx1151.json)
+The checker verifies the physical offset of each row in a 64-row tile, the full two-channel result, and a `33×67×80` case with staged A, output guards and two K splits. It checks swizzling with K16 and K64 stages and direct B with both A staging routes. [Practice](practice.py) · [Worked solution](solution.py) · [gfx1151 settings](tuned-gfx1151.json)
 
 ```bash
 nv=lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16

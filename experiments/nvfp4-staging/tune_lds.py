@@ -319,7 +319,7 @@ def run(args):
                     geometry = asdict(installed)
                     geometry.pop("b_lds_mode")
                     fused = tuned["_fused"]
-                    matched = fused.Config(**geometry, right_in_registers=False)
+                    matched = fused.Config(**geometry)
                     launches = {
                         "04_matched": partial(
                             fused.matmul_nvfp4_w4a16,

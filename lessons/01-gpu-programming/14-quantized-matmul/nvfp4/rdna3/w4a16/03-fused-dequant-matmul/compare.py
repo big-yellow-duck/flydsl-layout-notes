@@ -1,22 +1,21 @@
-"""Compare decoded-scale reuse with step 04 at fixed geometry."""
+"""Reproduce the fixed-geometry comparison of the original flat-weight kernels."""
 
 import argparse
 import hashlib
 import json
 import runpy
+import subprocess
+import tempfile
 from dataclasses import asdict
 from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 
-import solution as scale_reuse
 import torch
 
 HERE = Path(__file__).resolve().parent
-STAGES = {
-    "lut": HERE.parent / "results/baselines/fused-lut/solution.py",
-    "scale_reuse": HERE / "solution.py",
-}
+LUT_SOURCE = HERE.parent / "results/baselines/fused-lut/solution.py"
+FLAT_REVISION = "e5adf0c091e880ca0498d5f4bb7d933fc378d07a"
 SHAPES = ((2, 9, 17), (16, 1024, 8192), (31, 1025, 8193), (512, 512, 512))
 SEEDS = (5101, 5202, 5303)
 
@@ -79,11 +78,23 @@ def main():
     parser.add_argument("--shape", type=int, nargs=3, action="append")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    shapes = tuple(map(tuple, args.shape or SHAPES))
+    if any(min(shape) <= 0 for shape in shapes):
+        parser.error("M, N, and K must be positive")
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "solution.py"
+        source.write_bytes(
+            subprocess.check_output(
+                ["git", "show", f"{FLAT_REVISION}:./solution.py"], cwd=HERE
+            )
+        )
+        run(shapes, args.output, source)
+
+
+def run(shapes, output, reuse_source):
     torch.set_num_threads(1)
-    modules = {
-        "lut": runpy.run_path(str(STAGES["lut"])),
-        "scale_reuse": vars(scale_reuse),
-    }
+    sources = {"lut": LUT_SOURCE, "scale_reuse": reuse_source}
+    modules = {name: runpy.run_path(str(path)) for name, path in sources.items()}
     shared = runpy.run_path(str(HERE.parents[3] / "benchmark.py"))
     report = {
         "device": torch.cuda.get_device_name(0),
@@ -93,22 +104,20 @@ def main():
         "hip": torch.version.hip,
         "source_sha256": {
             name: hashlib.sha256(path.read_bytes()).hexdigest()
-            for name, path in STAGES.items()
+            for name, path in sources.items()
         },
         "matmuls_per_graph": 24,
         "batches_per_round": 7,
         "replays_per_batch": 8,
         "shapes": [],
     }
-    for shape in map(tuple, args.shape or SHAPES):
-        if min(shape) <= 0:
-            parser.error("M, N, and K must be positive")
+    for shape in shapes:
         row = compare(shape, modules, shared)
         report["shapes"].append(row)
         print(shape, [r["median_ms"] for r in row["rounds"]], flush=True)
-        if args.output:
-            args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(json.dumps(report, indent=2) + "\n")
+        if output:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(json.dumps(report, indent=2) + "\n")
 
 
 if __name__ == "__main__":

@@ -31,10 +31,17 @@ SEEDS = {
 }
 
 
+def repacked_config(fields):
+    # The repacked kernel stages B through LDS.
+    geometry = dict(fields)
+    geometry.pop("right_in_registers", None)
+    return Config(**geometry)
+
+
 def candidates(phase, case, shape, old):
     m, _, _ = shape
-    options = {Config(**asdict(cfg)) for cfg in choices(phase, case, shape, old)}
-    control = Config(**asdict(lds["default_config"](shape)))
+    options = {repacked_config(asdict(cfg)) for cfg in choices(phase, case, shape, old)}
+    control = repacked_config(asdict(lds["default_config"](shape)))
     options.update(replace(control, b_lds_mode=mode) for mode in MODES)
     if phase == "screen":
         for width, depth, wm, wn, split in (
@@ -155,7 +162,7 @@ def run(args):
             incumbent = (
                 old
                 if args.channel_screen
-                else Config(**report["lesson05"][key((16 if 1 < m < 16 else m, n, k))])
+                else repacked_config(report["lesson05"][key((16 if 1 < m < 16 else m, n, k))])
             )
             faces = {}
             for cfg in (

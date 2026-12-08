@@ -55,6 +55,8 @@ With the original layout, adjacent output channels start 64 or 128 bytes apart i
 
 ## Reproduce
 
+The compact and padded variants load the fused source from the pinned revision in `benchmark.py`. The benchmark applies `padding.patch` to a temporary copy.
+
 Run from the repository root with `safetensors` available and a checkpoint containing the six layer 0 projection tensors. The benchmark uses the checkpoint's original FP32 divisor. Each timing run uses seven shuffled batches of three graph replays with GPU events inside the graph. Eager and replay outputs are checked against a BF16 GEMM on independently decoded weights, including a sign-flipped replay and an output guard. Preparation has a separate median over nine warmed eager GPU-event measurements. Data transfer, compilation and weight preparation are outside the forward timings. [First timing samples](timings.json) · [Repeat samples](repeat.json)
 
 ```bash

@@ -10,10 +10,9 @@ import flydsl.expr as fx
 import torch
 from flydsl._mlir import ir
 from flydsl._mlir.dialects import gpu, scf
-from flydsl.expr.typing import Vector as Vec
 
 NV_BLOCK_K = 16
-TRACE_SHAPE = (2, 9, 17)
+TRACE_SHAPE = (2, 2, 32)
 
 
 @dataclass(frozen=True)
@@ -80,6 +79,8 @@ def validate_config(config, shape=(16, 1024, 8192)):
         raise ValueError("Group tile dimensions and stage_k must be positive")
     if len(shape) != 3 or any(value <= 0 for value in shape):
         raise ValueError("Shape must contain positive M,N,K")
+    if shape[2] % NV_BLOCK_K:
+        raise ValueError("K must be divisible by 16")
     if config.split_k not in (1, 2, 4):
         raise ValueError("split_k must be 1, 2, or 4")
     if (
@@ -137,24 +138,8 @@ TRACE_CONFIG = Config(
     stage_k=32, waves_per_group_n=1, k_unroll=2, split_k=1,
 )
 
-# Validated by the gfx1151 route sweep. See the format tuning report.
+# Whole-block geometries from the gfx1151 route sweep.
 CONFIGS_BY_SHAPE = {
-    (2, 9, 17): Config(
-        group_tile_m=16,
-        group_tile_n=64,
-        stage_k=32,
-        waves_per_group_m=1,
-        waves_per_group_n=1,
-        traversal_group_m=1,
-        split_k=1,
-        wave_groups_m=1,
-        wave_groups_n=1,
-        k_unroll=2,
-        right_cache_modifier=2,
-        left_cache_modifier=0,
-        left_in_registers=True,
-        right_in_registers=True,
-    ),
     (16, 1024, 8192): Config(
         group_tile_m=16,
         group_tile_n=64,
@@ -169,22 +154,6 @@ CONFIGS_BY_SHAPE = {
         right_cache_modifier=0,
         left_cache_modifier=2,
         left_in_registers=True,
-        right_in_registers=False,
-    ),
-    (31, 1025, 8193): Config(
-        group_tile_m=32,
-        group_tile_n=128,
-        stage_k=32,
-        waves_per_group_m=1,
-        waves_per_group_n=4,
-        traversal_group_m=1,
-        split_k=4,
-        wave_groups_m=1,
-        wave_groups_n=1,
-        k_unroll=2,
-        right_cache_modifier=2,
-        left_cache_modifier=0,
-        left_in_registers=False,
         right_in_registers=False,
     ),
     (512, 512, 512): Config(
@@ -219,22 +188,6 @@ CONFIGS_BY_SHAPE = {
         left_in_registers=False,
         right_in_registers=True,
     ),
-    (16, 7, 4097): Config(
-        group_tile_m=16,
-        group_tile_n=16,
-        stage_k=64,
-        waves_per_group_m=1,
-        waves_per_group_n=1,
-        traversal_group_m=1,
-        split_k=4,
-        wave_groups_m=1,
-        wave_groups_n=1,
-        k_unroll=1,
-        right_cache_modifier=2,
-        left_cache_modifier=0,
-        left_in_registers=True,
-        right_in_registers=False,
-    ),
     (128, 16, 4096): Config(
         group_tile_m=16,
         group_tile_n=16,
@@ -260,7 +213,7 @@ def default_config(shape, *, arch="gfx1151"):
     return replace(TRACE_CONFIG, split_k=4 if shape[2] >= 128 else 1)
 
 
-def _copy_valid_columns(atom, source, destination, coordinates, extent, width, first=0):
+def _copy_valid_columns(atom, source, destination, coordinates, extent, width):
     """Guard the contiguous axis with one predicate per copy atom."""
     values = fx.size(coordinates.shape[0]).to_py_value()
     rest_rows = fx.size(coordinates.shape[1]).to_py_value()
@@ -278,40 +231,8 @@ def _copy_valid_columns(atom, source, destination, coordinates, extent, width, f
             for x in fx.range_constexpr(atoms):
                 coordinate = coordinates[(x * width, y, z)]
                 column = fx.get_scalar(coordinate[1])
-                valid = column + width <= extent
-                if first:
-                    valid = (column >= first) & valid
-                predicate[(x, y, z)] = valid
+                predicate[(x, y, z)] = column + width <= extent
     fx.copy(atom, source, destination, pred=predicate)
-
-
-def _tail_segments(extent):
-    """Decompose the suffix after the last eight-value chunk at trace time."""
-    column = extent // 8 * 8
-    segments = []
-    for width in (4, 2, 1):
-        if extent & width:
-            segments.append((column, width))
-            column += width
-    return tuple(segments)
-
-
-def _copy_tail_segments(
-    segments, cache_modifier, make_thread_copy, tile, coordinates, fragment
-):
-    # Each narrow plan retains the wide plan's lane ownership.
-    for index in fx.range_constexpr(len(segments)):
-        first, width = segments[index]
-        atom = fx.make_copy_atom(
-            fx.rocdl.BufferCopy(16 * width, cache_modifier), fx.BFloat16
-        )
-        thread_copy = make_thread_copy(atom)
-        source = thread_copy.partition_S(tile)
-        destination = thread_copy.retile(fragment)
-        thread_coordinates = thread_copy.partition_S(coordinates)
-        _copy_valid_columns(
-            atom, source, destination, thread_coordinates, first + width, width, first
-        )
 
 
 def _create_staging_views(
@@ -325,7 +246,6 @@ def _create_staging_views(
     group_row,
     group_col,
     RIGHT_IN_REGISTERS=False,
-    CHECKPOINT_NATIVE=False,
 ):
     WAVE_GROUPS = WAVE_GROUPS_M * WAVE_GROUPS_N
 
@@ -366,114 +286,20 @@ def _create_staging_views(
     b_group_staging_view = None
     if fx.const_expr(not RIGHT_IN_REGISTERS):
         # Checkpoint lanes publish contiguous K chunks for one column.
-        k_stride, n_stride = (1, STAGE_K) if CHECKPOINT_NATIVE else (GROUP_TILE_N, 1)
         b_lds_all = lds.b.view(
             fx.make_layout(
                 (WAVE_GROUPS_M, WAVE_GROUPS_N, STAGE_K, GROUP_TILE_N),
                 (
                     WAVE_GROUPS_N * STAGE_K * GROUP_TILE_N,
                     STAGE_K * GROUP_TILE_N,
-                    k_stride,
-                    n_stride,
+                    1,
+                    STAGE_K,
                 ),
             )
         )
         # Slice both group axes to select this group's disjoint B tile.
         b_group_staging_view = fx.slice(b_lds_all, (group_row, group_col, None, None))
     return a_group_staging_view, b_group_staging_view
-
-
-def _load_buffer_word(resource, byte_offset, dtype, cache_modifier):
-    # Byte addressing preserves unaligned row starts for odd widths.
-    result_type = (
-        ir.VectorType.get([2], fx.Uint32.ir_type)
-        if dtype == fx.Uint64
-        else dtype.ir_type
-    )
-    word = fx.rocdl.raw_ptr_buffer_load(
-        result_type, resource, fx.Int32(byte_offset), fx.Int32(0), aux=cache_modifier
-    )
-    if dtype == fx.Uint64:
-        return Vec(word, dtype=fx.Uint32).bitcast(fx.Uint64)[0]
-    return dtype(word)
-
-
-def _load_tail_bytes(resource, byte_offset, count, dtype, cache_modifier):
-    # Assemble 4-, 2-, and 1-byte pieces at their original word offsets.
-    word = dtype(0)
-    byte = 0
-    for width, piece_type in ((4, fx.Uint32), (2, fx.Uint16), (1, fx.Uint8)):
-        if count & width:
-            piece = _load_buffer_word(
-                resource, byte_offset + byte, piece_type, cache_modifier
-            )
-            word = word | (piece.to(dtype) << (8 * byte))
-            byte += width
-    return word
-
-
-def _load_packed_word(resource, row, column, k, n, cache_modifier, check_boundary=True):
-    first = row * n + column
-    byte_offset = first // 2
-    if n % 8 == 0:
-        return _load_buffer_word(resource, byte_offset, fx.Uint32, cache_modifier)
-
-    if n % 2:
-        # Odd row pitches can start on the high nibble. The fifth byte
-        # supplies the last nibble of a full chunk in that case.
-        shift = (first % 2 * 4).to(fx.Uint32)
-
-    def load_wide():
-        low = _load_buffer_word(resource, byte_offset, fx.Uint32, cache_modifier)
-        if n % 2:
-            high = _load_buffer_word(
-                resource, byte_offset + 4, fx.Uint8, cache_modifier
-            )
-            word = low.to(fx.Uint64) | (high.to(fx.Uint64) << 32)
-            return (word >> shift.to(fx.Uint64)).to(fx.Uint32)
-        return low
-
-    if not check_boundary:
-        return load_wide()
-
-    # A read that crosses a logical N boundary can feed invalid C columns.
-    # Narrow it only near the end of the physical packed allocation.
-    wide = first + 8 <= k * n
-    edge = scf.IfOp(wide.ir_value(), [fx.Uint32.ir_type], has_else=True)
-    with ir.InsertionPoint(edge.then_block):
-        scf.yield_([load_wide().ir_value()])
-    with ir.InsertionPoint(edge.else_block):
-        suffix = column == (n // 8) * 8
-        valid = suffix & (row < k)
-        offset = valid.select(byte_offset, fx.ceildiv(k * n, 2).value)
-        tail = _load_tail_bytes(
-            resource, offset, fx.ceildiv(n % 8, 2).value, fx.Uint32, cache_modifier
-        )
-        if n % 2:
-            tail = tail >> shift
-        scf.yield_([tail.ir_value()])
-    return fx.Uint32(edge.results[0])
-
-
-def _load_row_word(resource, row, column, rows, n, cache_modifier, check_boundary=True):
-    offset = row * n + column
-    if n % 8 == 0 or not check_boundary:
-        return _load_buffer_word(resource, offset, fx.Uint64, cache_modifier)
-
-    # Full words may cross logical rows while the physical allocation has room.
-    byte_count = rows * n
-    wide = offset + 8 <= byte_count
-    edge = scf.IfOp(wide.ir_value(), [fx.Uint64.ir_type], has_else=True)
-    with ir.InsertionPoint(edge.then_block):
-        word = _load_buffer_word(resource, offset, fx.Uint64, cache_modifier)
-        scf.yield_([word.ir_value()])
-    with ir.InsertionPoint(edge.else_block):
-        suffix = column == (n // 8) * 8
-        valid = suffix & (row < rows)
-        offset = valid.select(offset, byte_count)
-        word = _load_tail_bytes(resource, offset, n % 8, fx.Uint64, cache_modifier)
-        scf.yield_([word.ir_value()])
-    return fx.Uint64(edge.results[0])
 
 
 def _decode_e4m3_scale(b_scale_byte):
@@ -537,8 +363,6 @@ def _matmul_nvfp4_w4a16(
     LEFT_CACHE_MODIFIER: fx.Constexpr,
     LEFT_IN_REGISTERS: fx.Constexpr,
     RIGHT_IN_REGISTERS: fx.Constexpr,
-    CHECKPOINT_NATIVE: fx.Constexpr,
-    CHECKPOINT_COPY_BYTES: fx.Constexpr,
     SCALE_IS_DIVISOR: fx.Constexpr,
     GROUP_M: fx.Constexpr,
     SPLIT_K: fx.Constexpr,
@@ -564,31 +388,25 @@ def _matmul_nvfp4_w4a16(
 
     # 1. Bound the physical buffers. Whole rows past M or K land beyond them.
     a_buffer = fx.rocdl.make_buffer_tensor(a, max_size=False)
-    SCALE_ROWS = fx.ceildiv(k, NV_BLOCK_K).value
+    SCALE_ROWS = k // NV_BLOCK_K
     b_packed_buffer = fx.rocdl.make_buffer_tensor(b_packed, max_size=False)
     b_scale_buffer = fx.rocdl.make_buffer_tensor(b_scales, max_size=False)
-    if fx.const_expr(CHECKPOINT_NATIVE):
-        packed_rows = fx.make_view(
-            fx.get_iter(b_packed_buffer), fx.make_layout((n, k // 2), (k // 2, 1))
-        )
-        scale_rows = fx.make_view(
-            fx.get_iter(b_scale_buffer),
-            fx.make_layout((n, SCALE_ROWS), (SCALE_ROWS, 1)),
-        )
-        packed_groups = fx.flat_divide(packed_rows, (1, NV_BLOCK_K // 2))
-        scale_groups = fx.flat_divide(scale_rows, (1, 1))
-        checkpoint_packed_copy = fx.make_copy_atom(
-            fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER)
-            if CHECKPOINT_COPY_BYTES == NV_BLOCK_K // 2
-            else fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER),
-            fx.Uint8,
-        )
-        checkpoint_scale_copy = fx.make_copy_atom(
-            fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8
-        )
-    else:
-        b_packed_resource = fx.rocdl.get_buffer_rsrc(fx.get_iter(b_packed_buffer))
-        b_scale_resource = fx.rocdl.get_buffer_rsrc(fx.get_iter(b_scale_buffer))
+    packed_rows = fx.make_view(
+        fx.get_iter(b_packed_buffer), fx.make_layout((n, k // 2), (k // 2, 1))
+    )
+    scale_rows = fx.make_view(
+        fx.get_iter(b_scale_buffer),
+        fx.make_layout((n, SCALE_ROWS), (SCALE_ROWS, 1)),
+    )
+    packed_groups = fx.flat_divide(packed_rows, (1, NV_BLOCK_K // 2))
+    scale_groups = fx.flat_divide(scale_rows, (1, 1))
+    checkpoint_packed_copy = fx.make_copy_atom(
+        fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER),
+        fx.Uint8,
+    )
+    checkpoint_scale_copy = fx.make_copy_atom(
+        fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8
+    )
     c_buffer = fx.rocdl.make_buffer_tensor(c, max_size=False)
     a_global_view = fx.make_view(
         fx.get_iter(a_buffer),
@@ -599,7 +417,6 @@ def _matmul_nvfp4_w4a16(
         fx.make_layout((m, n), (n, 1)),
     )
     # Coordinate views are needed only where a contiguous axis can cross rows.
-    LEFT_TAIL_SEGMENTS = _tail_segments(k)
     REAL_K_STAGES = fx.ceildiv(k, STAGE_K).value
     HAS_EMPTY_K_STAGES = REAL_K_STAGES % SPLIT_K != 0
     HAS_K_TAIL = k % STAGE_K != 0
@@ -696,7 +513,6 @@ def _matmul_nvfp4_w4a16(
         group_row,
         group_col,
         RIGHT_IN_REGISTERS,
-        CHECKPOINT_NATIVE,
     )
 
     thread_mma = mma.thr_slice(thread_id_in_wave_group)
@@ -704,7 +520,7 @@ def _matmul_nvfp4_w4a16(
     ACCUMULATOR_VALUES = fx.size(c_accum.shape).to_py_value()
     c_accum.fill(0)
 
-    # Staging copies for A and B.
+    # Copy A from global memory into the staging registers.
     staging_value_layout = fx.make_ordered_layout((1, 8), (1, 0))
     a_gmem_load = fx.make_copy_atom(
         fx.rocdl.BufferCopy128b(LEFT_CACHE_MODIFIER), fx.BFloat16
@@ -714,6 +530,9 @@ def _matmul_nvfp4_w4a16(
         # Staging holds the next load while compute holds the current stage.
         a_staging_fragment = thread_mma.make_fragment_A(a_group_global_view)
         a_compute_fragment = fx.make_fragment_like(a_staging_fragment)
+        a_global_thread_copy = fx.make_tiled_copy_A(a_gmem_load, mma).get_slice(
+            thread_id_in_wave_group
+        )
     else:
         # Cooperatively load contiguous K chunks for the padded A tile in LDS.
         a_staging_thread_layout = fx.make_ordered_layout(
@@ -728,20 +547,13 @@ def _matmul_nvfp4_w4a16(
         ).get_slice(thread_id_in_wave_group)
         a_staging_destination = a_staging_thread_copy.partition_D(a_group_staging_view)
         a_staging_fragment = fx.make_fragment_like(a_staging_destination)
+        a_global_thread_copy = fx.make_tiled_copy(
+            a_gmem_load, a_staging_copy_tv, a_staging_copy_tile
+        ).get_slice(thread_id_in_wave_group)
 
-    def make_a_global_copy(atom):
-        if fx.const_expr(LEFT_IN_REGISTERS):
-            return fx.make_tiled_copy_A(atom, mma).get_slice(thread_id_in_wave_group)
-        else:
-            return fx.make_tiled_copy(
-                atom, a_staging_copy_tv, a_staging_copy_tile
-            ).get_slice(thread_id_in_wave_group)
-
-    # Both widths write into views of the same staging fragment.
-    a_global_thread_copy = make_a_global_copy(a_gmem_load)
     a_global_destination = a_global_thread_copy.retile(a_staging_fragment)
 
-    if fx.const_expr(CHECKPOINT_NATIVE and not RIGHT_IN_REGISTERS):
+    if fx.const_expr(not RIGHT_IN_REGISTERS):
         # Each lane stages whole scale blocks. Adjacent blocks of one column
         # are consecutive in the checkpoint and in the stage's LDS layout.
         CHECKPOINT_K_GROUPS = STAGE_K // NV_BLOCK_K
@@ -753,26 +565,6 @@ def _matmul_nvfp4_w4a16(
             2 * CHECKPOINT_GROUPS_PER_THREAD, fx.Uint32
         )
         checkpoint_scales = fx.make_rmem_tensor(CHECKPOINT_GROUPS_PER_THREAD, fx.Uint8)
-    elif fx.const_expr(not RIGHT_IN_REGISTERS):
-        # The fused staging trace uses eight adjacent N values per lane.
-        # Hold packed weights and scales until publish_stage expands them into LDS.
-        B_N_THREADS = GROUP_TILE_N // 8
-        B_K_THREADS = THREADS_PER_GROUP // B_N_THREADS
-        B_ROWS_PER_THREAD = STAGE_K // B_K_THREADS
-        b_k_lane = thread_id_in_wave_group // B_N_THREADS
-        b_col = thread_id_in_wave_group % B_N_THREADS * 8
-        global_col = output_group_col * GROUP_TILE_N + b_col
-
-        # Reuse a scale word for rows this lane owns in the same NVFP4 block.
-        if fx.const_expr(STAGE_K == NV_BLOCK_K):
-            ROW_SLOTS_PER_SCALE = B_ROWS_PER_THREAD
-        elif fx.const_expr(STAGE_K % NV_BLOCK_K == 0 and NV_BLOCK_K % B_K_THREADS == 0):
-            ROW_SLOTS_PER_SCALE = NV_BLOCK_K // B_K_THREADS
-        else:
-            ROW_SLOTS_PER_SCALE = 1
-        B_SCALE_SLOTS = B_ROWS_PER_THREAD // ROW_SLOTS_PER_SCALE
-        b_packed_fragment = fx.make_rmem_tensor(B_ROWS_PER_THREAD, fx.Uint32)
-        b_scale_fragment = fx.make_rmem_tensor(B_SCALE_SLOTS, fx.Uint64)
 
     # MMA copies for A and B.
     a_group_staging_tiled = fx.flat_divide(a_group_staging_view, (GROUP_TILE_M, MMA_K))
@@ -807,9 +599,7 @@ def _matmul_nvfp4_w4a16(
         b_r_destination = b_r_tile
         b_compute_fragment = thread_mma.make_fragment_B(b_group_model)
         B_COLUMNS_PER_THREAD = GROUP_TILE_N // (MMA_N * WAVES_N)
-        # Use 16-row slots when a stage starts between two scale boundaries.
-        B_REGISTER_ROWS_PER_SCALE = NV_BLOCK_K if STAGE_K % NV_BLOCK_K == 0 else MMA_K
-        B_REGISTER_SCALE_SLOTS = STAGE_K // B_REGISTER_ROWS_PER_SCALE
+        B_REGISTER_SCALE_SLOTS = STAGE_K // NV_BLOCK_K
         b_register_codes = fx.make_rmem_tensor(
             (STAGE_K // 8) * B_COLUMNS_PER_THREAD, fx.Uint32
         )
@@ -827,10 +617,7 @@ def _matmul_nvfp4_w4a16(
         # Describe the staged tile as (N,K) in the order WMMA expects.
         b_group_staging_transposed_view = fx.make_view(
             fx.get_iter(b_group_staging_view),
-            fx.make_layout(
-                (GROUP_TILE_N, STAGE_K),
-                (STAGE_K, 1) if CHECKPOINT_NATIVE else (1, GROUP_TILE_N),
-            ),
+            fx.make_layout((GROUP_TILE_N, STAGE_K), (STAGE_K, 1)),
         )
         b_group_staging_transposed_tiled = fx.flat_divide(
             b_group_staging_transposed_view, (GROUP_TILE_N, MMA_K)
@@ -854,17 +641,7 @@ def _matmul_nvfp4_w4a16(
     def copy_checkpoint_group(column, k_group, packed_bytes, scale_byte):
         packed_source = fx.slice(packed_groups, (0, None, column, k_group))
         scale_source = fx.slice(scale_groups, (0, None, column, k_group))
-        if fx.const_expr(CHECKPOINT_COPY_BYTES == NV_BLOCK_K // 2):
-            fx.copy(checkpoint_packed_copy, packed_source, packed_bytes)
-        else:
-            source_bytes = fx.flat_divide(packed_source, (1,))
-            dest_bytes = fx.flat_divide(packed_bytes, (1,))
-            for byte in fx.range_constexpr(NV_BLOCK_K // 2):
-                fx.copy(
-                    checkpoint_packed_copy,
-                    fx.slice(source_bytes, (None, byte)),
-                    fx.slice(dest_bytes, (None, byte)),
-                )
+        fx.copy(checkpoint_packed_copy, packed_source, packed_bytes)
         fx.copy(checkpoint_scale_copy, scale_source, scale_byte)
 
     def load_checkpoint_group(column, k_group):
@@ -909,108 +686,16 @@ def _matmul_nvfp4_w4a16(
                 checkpoint_words[2 * slot + 1] = words[1]
                 checkpoint_scales[slot] = scale
 
-    def load_b_registers(tile_k):
-        # Gather each owning lane's column into chunks of eight K codes.
-        for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):
-            if fx.const_expr(n == 1 and k % 8 == 0):
-                # All padded N columns may reuse column zero. Only C[:, 0] is stored.
-                b_column = fx.Int32(0)
-            else:
-                b_column = b_first_column + column_slot * MMA_N * WAVES_N
-            if fx.const_expr(HAS_N_TAIL):
-                valid_n = b_column < n
-            for scale_slot in fx.range_constexpr(B_REGISTER_SCALE_SLOTS):
-                first_k = tile_k * STAGE_K + scale_slot * B_REGISTER_ROWS_PER_SCALE
-                scale_offset_b = (first_k // NV_BLOCK_K) * n + b_column
-                if fx.const_expr(HAS_N_TAIL):
-                    scale_offset_b = valid_n.select(scale_offset_b, SCALE_ROWS * n)
-                b_register_scale_bytes[column_slot * B_REGISTER_SCALE_SLOTS + scale_slot] = _load_buffer_word(
-                    b_scale_resource, scale_offset_b, fx.Uint8, RIGHT_CACHE_MODIFIER
-                )
-            for chunk in fx.range_constexpr(STAGE_K // 8):
-                if fx.const_expr(n == 1 and k % 8 == 0):
-                    # Eight consecutive K values form one complete packed word.
-                    first_k = tile_k * STAGE_K + chunk * 8
-                    word = _load_buffer_word(
-                        b_packed_resource,
-                        first_k // 2,
-                        fx.Uint32,
-                        RIGHT_CACHE_MODIFIER,
-                    )
-                else:
-                    word = fx.Uint32(0)
-                    for value_id in fx.range_constexpr(8):
-                        b_row = tile_k * STAGE_K + chunk * 8 + value_id
-                        b_position = b_row * n + b_column
-                        b_byte_offset = b_position // 2
-                        if fx.const_expr(HAS_N_TAIL):
-                            b_byte_offset = valid_n.select(
-                                b_byte_offset, fx.ceildiv(k * n, 2).value
-                            )
-                        byte = _load_buffer_word(
-                            b_packed_resource,
-                            b_byte_offset,
-                            fx.Uint8,
-                            RIGHT_CACHE_MODIFIER,
-                        )
-                        code = (byte.to(fx.Uint32) >> ((b_position % 2) * 4)) & 15
-                        word = word | (code << (value_id * 4))
-                b_register_codes[column_slot * (STAGE_K // 8) + chunk] = word
-
-    def load_b_stage(tile_k, check_boundary):
-        first_row = tile_k * STAGE_K + b_k_lane
-        for row_slot in fx.range_constexpr(B_ROWS_PER_THREAD):
-            b_row = first_row + row_slot * B_K_THREADS
-            b_packed_fragment[row_slot] = _load_packed_word(
-                b_packed_resource,
-                b_row,
-                global_col,
-                k,
-                n,
-                RIGHT_CACHE_MODIFIER,
-                check_boundary,
-            )
-        for scale_slot in fx.range_constexpr(B_SCALE_SLOTS):
-            b_scale_row = (first_row + scale_slot * ROW_SLOTS_PER_SCALE * B_K_THREADS) // NV_BLOCK_K
-            b_scale_fragment[scale_slot] = _load_row_word(
-                b_scale_resource,
-                b_scale_row,
-                global_col,
-                SCALE_ROWS,
-                n,
-                RIGHT_CACHE_MODIFIER,
-                check_boundary,
-            )
-
     def load_nonempty_stage(tile_k):
         a_block_view = fx.slice(a_block_tiles, (None, None, block_row, tile_k))
         a_group_tiles = fx.flat_divide(a_block_view, (GROUP_TILE_M, STAGE_K))
         a_group_view = fx.slice(a_group_tiles, (None, None, group_row, 0))
         a_source = a_global_thread_copy.partition_S(a_group_view)
 
-        if fx.const_expr(CHECKPOINT_NATIVE and RIGHT_IN_REGISTERS):
+        if fx.const_expr(RIGHT_IN_REGISTERS):
             load_checkpoint_registers(tile_k)
-        elif fx.const_expr(CHECKPOINT_NATIVE):
-            load_checkpoint_stage(tile_k, checkpoint_words, checkpoint_scales)
-        elif fx.const_expr(RIGHT_IN_REGISTERS):
-            load_b_registers(tile_k)
         else:
-            # A complete N group can stay wide. In an earlier NVFP4 block,
-            # the next rows of packed values and scales are still allocated.
-            if fx.const_expr(n >= 8 and n % 2 != 0):
-                full_group = (output_group_col + 1) * GROUP_TILE_N <= n
-                before_final_scale = (tile_k + 1) * STAGE_K <= (SCALE_ROWS - 1) * NV_BLOCK_K
-                edge = scf.IfOp(
-                    (full_group | before_final_scale).ir_value(), [], has_else=True
-                )
-                with ir.InsertionPoint(edge.then_block):
-                    load_b_stage(tile_k, False)
-                    scf.yield_([])
-                with ir.InsertionPoint(edge.else_block):
-                    load_b_stage(tile_k, True)
-                    scf.yield_([])
-            else:
-                load_b_stage(tile_k, True)
+            load_checkpoint_stage(tile_k, checkpoint_words, checkpoint_scales)
 
         if fx.const_expr(HAS_K_TAIL):
             # A's extra K columns can alias the next row, including nonfinite values.
@@ -1027,25 +712,16 @@ def _matmul_nvfp4_w4a16(
                     coordinate_groups, (None, None, group_row, 0)
                 )
                 a_global_destination.fill(0)
-                if fx.const_expr(k % STAGE_K >= 8):
-                    thread_coordinates = a_global_thread_copy.partition_S(
-                        group_coordinates
-                    )
-                    _copy_valid_columns(
-                        a_gmem_load,
-                        a_source,
-                        a_global_destination,
-                        thread_coordinates,
-                        k,
-                        8,
-                    )
-                _copy_tail_segments(
-                    LEFT_TAIL_SEGMENTS,
-                    LEFT_CACHE_MODIFIER,
-                    make_a_global_copy,
-                    a_group_view,
-                    group_coordinates,
-                    a_staging_fragment,
+                thread_coordinates = a_global_thread_copy.partition_S(
+                    group_coordinates
+                )
+                _copy_valid_columns(
+                    a_gmem_load,
+                    a_source,
+                    a_global_destination,
+                    thread_coordinates,
+                    k,
+                    8,
                 )
                 scf.yield_([])
             with ir.InsertionPoint(tail.else_block):
@@ -1062,12 +738,9 @@ def _matmul_nvfp4_w4a16(
             if fx.const_expr(RIGHT_IN_REGISTERS):
                 b_register_codes.fill(0)
                 b_register_scale_bytes.fill(0)
-            elif fx.const_expr(CHECKPOINT_NATIVE):
+            else:
                 checkpoint_words.fill(0)
                 checkpoint_scales.fill(0)
-            else:
-                b_packed_fragment.fill(0)
-                b_scale_fragment.fill(0)
             if stage_exists:
                 load_nonempty_stage(tile_k)
         else:
@@ -1116,13 +789,8 @@ def _matmul_nvfp4_w4a16(
             for scale_slot in fx.range_constexpr(B_REGISTER_SCALE_SLOTS):
                 scale_byte = fx.Uint8(b_register_scale_bytes[column_slot * B_REGISTER_SCALE_SLOTS + scale_slot]).to(fx.Int32)
                 block_scale = _decode_e4m3_scale(scale_byte)
-                for chunk_in_scale in fx.range_constexpr(
-                    B_REGISTER_ROWS_PER_SCALE // 8
-                ):
-                    chunk = (
-                        scale_slot * (B_REGISTER_ROWS_PER_SCALE // 8)
-                        + chunk_in_scale
-                    )
+                for chunk_in_scale in fx.range_constexpr(NV_BLOCK_K // 8):
+                    chunk = scale_slot * (NV_BLOCK_K // 8) + chunk_in_scale
                     word = fx.Uint32(
                         b_register_codes[column_slot * (STAGE_K // 8) + chunk]
                     )
@@ -1149,41 +817,8 @@ def _matmul_nvfp4_w4a16(
             fx.copy(copy_128b, a_staging_fragment, a_staging_destination)
         if fx.const_expr(RIGHT_IN_REGISTERS):
             publish_b_registers(tile_k)
-        elif fx.const_expr(CHECKPOINT_NATIVE):
-            publish_checkpoint_stage(tile_k)
         else:
-            # Keep just one scale slot's decoded FP32 values live at a time.
-            b_decoded_scales = fx.make_rmem_tensor(8, fx.Float32)
-            for scale_slot in fx.range_constexpr(B_SCALE_SLOTS):
-                b_scale_word = fx.Uint64(b_scale_fragment[scale_slot])
-                for value_id in fx.range_constexpr(8):
-                    b_scale_byte = ((b_scale_word >> (value_id * 8)) & 255).to(fx.Int32)
-                    b_decoded_scales[value_id] = _decode_e4m3_scale(b_scale_byte)
-
-                # Publish all rows that use this scale word before decoding the next.
-                for row_in_scale in fx.range_constexpr(ROW_SLOTS_PER_SCALE):
-                    row_slot = scale_slot * ROW_SLOTS_PER_SCALE + row_in_scale
-                    local_row = b_k_lane + row_slot * B_K_THREADS
-                    b_packed_word = fx.Uint32(b_packed_fragment[row_slot])
-                    even_magnitudes, odd_magnitudes = _lookup_e2m1_magnitudes(b_packed_word)
-                    b_staging_fragment = fx.make_rmem_tensor(8, fx.BFloat16)
-                    for value_id in fx.range_constexpr(8):
-                        value = _lookup_weight(
-                            b_packed_word, even_magnitudes, odd_magnitudes, value_id
-                        )
-                        b_block_scale = fx.Float32(b_decoded_scales[value_id])
-                        scaled = (value * b_block_scale) * tensor_scale
-                        if fx.const_expr(HAS_K_TAIL or HAS_EMPTY_K_STAGES):
-                            valid_k = tile_k * STAGE_K + local_row < k
-                            scaled = valid_k.select(scaled, fx.Float32(0.0))
-                        b_staging_fragment[value_id] = scaled.to(fx.BFloat16)
-                    b_lds_destination = fx.make_view(
-                        fx.get_iter(b_group_staging_view)
-                        + local_row * GROUP_TILE_N
-                        + b_col,
-                        fx.make_layout(8, 1),
-                    )
-                    fx.copy(copy_128b, b_staging_fragment, b_lds_destination)
+            publish_checkpoint_stage(tile_k)
         lds_barrier()
 
     def compute_stage():
@@ -1356,8 +991,6 @@ def _launch_matmul_nvfp4_w4a16(
     LEFT_CACHE_MODIFIER: fx.Constexpr,
     LEFT_IN_REGISTERS: fx.Constexpr,
     RIGHT_IN_REGISTERS: fx.Constexpr,
-    CHECKPOINT_NATIVE: fx.Constexpr,
-    CHECKPOINT_COPY_BYTES: fx.Constexpr,
     SCALE_IS_DIVISOR: fx.Constexpr,
     GROUP_M: fx.Constexpr,
     SPLIT_K: fx.Constexpr,
@@ -1390,8 +1023,6 @@ def _launch_matmul_nvfp4_w4a16(
         LEFT_CACHE_MODIFIER=LEFT_CACHE_MODIFIER,
         LEFT_IN_REGISTERS=LEFT_IN_REGISTERS,
         RIGHT_IN_REGISTERS=RIGHT_IN_REGISTERS,
-        CHECKPOINT_NATIVE=CHECKPOINT_NATIVE,
-        CHECKPOINT_COPY_BYTES=CHECKPOINT_COPY_BYTES,
         SCALE_IS_DIVISOR=SCALE_IS_DIVISOR,
         GROUP_M=GROUP_M,
         SPLIT_K=SPLIT_K,
@@ -1480,7 +1111,6 @@ def matmul_nvfp4_w4a16(
 
     Checkpoint inputs have packed shape (N, K/2) and scale shape (N, K/16).
     For a stored encode scale, set scale_is_divisor to take its reciprocal.
-    The staging trace passes a flat K-major weight tensor with (K-block, N) scales.
     """
     c = out
     for name, tensor in (
@@ -1519,29 +1149,18 @@ def matmul_nvfp4_w4a16(
     if a.ndim != 2:
         raise ValueError("activations must be a 2-D row-major matrix")
     m, k = a.shape
-    if b_scales.ndim != 2 or b_packed.ndim not in (1, 2):
+    if b_packed.ndim != 2 or b_scales.ndim != 2:
+        raise ValueError("packed weights and scales must be 2-D checkpoint tensors")
+    n = b_packed.shape[0]
+    if (
+        k % NV_BLOCK_K
+        or b_packed.shape != (n, k // 2)
+        or b_scales.shape != (n, k // NV_BLOCK_K)
+    ):
         raise ValueError(
-            "use 2-D scales and either packed checkpoint rows or flat weights"
+            "checkpoint weights and scales must have shapes (N,K/2) and "
+            "(N,K/16) with K divisible by 16"
         )
-    checkpoint_native = b_packed.ndim == 2
-    if checkpoint_native:
-        n = b_packed.shape[0]
-        if (
-            k % NV_BLOCK_K
-            or b_packed.shape != (n, k // 2)
-            or b_scales.shape != (n, k // NV_BLOCK_K)
-        ):
-            raise ValueError(
-                "checkpoint weights and scales must have shapes (N,K/2) and "
-                "(N,K/16) with K divisible by 16"
-            )
-    else:
-        n = b_scales.shape[1]
-        if b_packed.numel() != math.ceil(k * n / 2) or b_scales.shape != (
-            math.ceil(k / NV_BLOCK_K),
-            n,
-        ):
-            raise ValueError("packed weights or scale shape does not match K and N")
     if not isinstance(b_tensor_scale, torch.Tensor) or (
         b_tensor_scale.dtype != torch.float32
         or b_tensor_scale.shape not in ((), (1,))
@@ -1596,10 +1215,6 @@ def matmul_nvfp4_w4a16(
         config = default_config(shape, arch=arch)
     validate_config(config, shape)
 
-    checkpoint_copy_bytes = NV_BLOCK_K // 2
-    if checkpoint_native and b_packed.data_ptr() % checkpoint_copy_bytes:
-        checkpoint_copy_bytes = 1
-
     supplied_out = c is not None
     with torch.cuda.device(a.device), torch.cuda.stream(stream):
         current_stream = torch.cuda.current_stream(a.device)
@@ -1639,8 +1254,6 @@ def matmul_nvfp4_w4a16(
             LEFT_CACHE_MODIFIER=config.left_cache_modifier,
             LEFT_IN_REGISTERS=config.left_in_registers,
             RIGHT_IN_REGISTERS=config.right_in_registers,
-            CHECKPOINT_NATIVE=checkpoint_native,
-            CHECKPOINT_COPY_BYTES=checkpoint_copy_bytes,
             SCALE_IS_DIVISOR=scale_is_divisor,
             GROUP_M=config.traversal_group_m,
             SPLIT_K=config.split_k,
@@ -1651,34 +1264,24 @@ def matmul_nvfp4_w4a16(
 
 
 def _reference_b(b_packed, b_scales, b_tensor_scale, k):
-    block_scales = b_scales.view(torch.float8_e4m3fn).float()
+    block_scales = b_scales.view(torch.float8_e4m3fn).float().T
     codes = torch.stack((b_packed & 15, b_packed >> 4), dim=-1)
-    if b_packed.ndim == 2:
-        codes = codes.reshape(b_packed.shape[0], k).T
-        block_scales = block_scales.T
-    else:
-        n = b_scales.shape[1]
-        codes = codes.flatten()[: k * n].reshape(k, n)
+    codes = codes.reshape(b_packed.shape[0], k).T
     levels = torch.tensor([0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0])
     magnitude = levels[(codes & 7).long()]
     values = torch.where((codes & 8) != 0, -magnitude, magnitude)
-    row_scales = block_scales.repeat_interleave(NV_BLOCK_K, dim=0)[:k]
+    row_scales = block_scales.repeat_interleave(NV_BLOCK_K, dim=0)
     return (values * row_scales * b_tensor_scale).bfloat16()
 
 
 def _trace_inputs():
-    # Rows 15 and 16 straddle a scale boundary. The last byte's spare
-    # high nibble holds 0xf so accessing it cannot silently produce zero.
-    codes = torch.zeros((17, 9), dtype=torch.uint8)
-    codes[15:] = torch.tensor([9, 2, 3, 4, 5, 6, 7, 15, 1], dtype=torch.uint8)
-    flat = torch.cat((codes.flatten(), torch.tensor([15], dtype=torch.uint8)))
-    b_packed = flat[0::2] | (flat[1::2] << 4)
-    b_scales = torch.tensor([[0x38] * 9, [0x3C] * 8 + [0x01]], dtype=torch.uint8)
-    b_tensor_scale = torch.tensor([0.5], dtype=torch.float32)
-    a = torch.zeros((2, 17), dtype=torch.bfloat16)
+    m, n, k = TRACE_SHAPE
+    a = torch.zeros((m, k), dtype=torch.bfloat16)
     a[0, 16] = 1
-    a[1, 15:] = 1
-    return a, b_packed, b_scales, b_tensor_scale
+    a[1, 15:17] = 1
+    packed = torch.full((n, k // 2), 0x22, dtype=torch.uint8)
+    scales = torch.tensor([[0x38, 0x3C], [0x38, 0x38]], dtype=torch.uint8)
+    return a, packed, scales, torch.tensor(0.5, dtype=torch.float32)
 
 
 def _check_matmul(inputs, config, *, scale_is_divisor=False):
@@ -1719,17 +1322,13 @@ def _check_matmul(inputs, config, *, scale_is_divisor=False):
     return c
 
 
-def _random_inputs(shape, seed=13, *, checkpoint_native=False):
+def _random_inputs(shape, seed=13):
     m, n, k = shape
+    if k % NV_BLOCK_K:
+        raise ValueError("K must be divisible by 16")
     rng = torch.Generator().manual_seed(seed)
     a = torch.randn(m, k, generator=rng).bfloat16()
-    if checkpoint_native:
-        packed_shape, scale_shape = (n, k // 2), (n, k // NV_BLOCK_K)
-    else:
-        packed_shape, scale_shape = (
-            (math.ceil(k * n / 2),),
-            (math.ceil(k / NV_BLOCK_K), n),
-        )
+    packed_shape, scale_shape = (n, k // 2), (n, k // NV_BLOCK_K)
     b_packed = torch.randint(256, packed_shape, generator=rng, dtype=torch.uint8)
     scale_codes = torch.tensor(
         [0, 1, 0x18, 0x31, 0x38, 0x3C, 0x42, 0x48], dtype=torch.uint8
@@ -1740,36 +1339,19 @@ def _random_inputs(shape, seed=13, *, checkpoint_native=False):
 
 
 def solve():
-    a = torch.zeros((2, 32), dtype=torch.bfloat16)
-    a[0, 16] = 1
-    a[1, 15:17] = 1
-    packed = torch.tensor([[0x22] * 16] * 2, dtype=torch.uint8)
-    scales = torch.tensor([[0x38, 0x3C], [0x38, 0x38]], dtype=torch.uint8)
-    native = _check_matmul((a, packed, scales, torch.tensor(0.5)), TRACE_CONFIG)
-    assert native[0, 0].item() == 0.75 and native[1, 0].item() == 1.25
-
     c = _check_matmul(_trace_inputs(), TRACE_CONFIG)
-    assert c[0, 1].item() == 0.75 and c[1, 1].item() == 1.25
+    assert c[0, 0].item() == 0.75 and c[1, 0].item() == 1.25
+
     # Cover a full stage, an odd N edge, and a partial K tile with split-K.
-    for shape in ((16, 64, 32), (17, 77, 46), (3, 33, 145)):
+    for shape in ((16, 64, 32), (17, 77, 48), (3, 33, 144)):
         cfg = default_config(shape)
         _check_matmul(_random_inputs(shape), cfg)
         _check_matmul(_random_inputs(shape), replace(cfg, left_in_registers=False))
-    # Also cover a stage equal to an NVFP4 block, and the one-row-per-scale-slot path.
+    # Also cover a stage equal to one NVFP4 block.
     _check_matmul(_trace_inputs(), replace(TRACE_CONFIG, stage_k=16))
-    single_row_slot = Config(
-        group_tile_m=32,
-        group_tile_n=16,
-        stage_k=64,
-        waves_per_group_m=2,
-        waves_per_group_n=1,
-        split_k=1,
-        k_unroll=2,
-    )
-    _check_matmul(_trace_inputs(), single_row_slot)
 
     # Check native scale groups at an N edge and a short final K stage with split-K.
-    a, packed, scales, _ = _random_inputs((3, 33, 80), checkpoint_native=True)
+    a, packed, scales, _ = _random_inputs((3, 33, 80))
     for right_in_registers in (False, True):
         cfg = replace(TRACE_CONFIG, split_k=4, right_in_registers=right_in_registers)
         _check_matmul(
@@ -1777,7 +1359,7 @@ def solve():
             cfg,
             scale_is_divisor=True,
         )
-    return f"C[0, 0] = {native[0, 0].item()}, C[1, 0] = {native[1, 0].item()}"
+    return f"C[0, 0] = {c[0, 0].item()}, C[1, 0] = {c[1, 0].item()}"
 
 
 if __name__ == "__main__":
