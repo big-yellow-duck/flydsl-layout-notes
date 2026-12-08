@@ -345,6 +345,25 @@ def fixed_scale_lookup():
     d.save(f"{BASE}/06-repacked-weights/fixed-scale-lookup")
 
 
+def tiled_dequant():
+    d = Diagram(416, "Follow channel 64, K64–79 from the checkpoint to BF16")
+    describe(
+        d,
+        "At N65 and K80, block 3 selects tile (1,1). Lane 0 copies eight weight bytes "
+        "and one scale byte, reads palette row 0x3c, and writes W[64,64:80].",
+    )
+    d.text(32, 70, "One 64-channel × K64 tile per block. Follow block 3, lane 0.", 20)
+    d.card(32, 110, 418, "Checkpoint row 64", "packed[64,32:40], scales[64,4] = 0x3c", BLUE)
+    d.arrow(459, 151, 494, 151)
+    d.card(506, 110, 422, "Prepared tile (1,1), local row 0", "packed[1,1,0,0:8], scales[1,1,0,0]", GOLD)
+    d.text(32, 212, "Byte 0x32 holds low code 2 at K64 and high code 3 at K65.", 19)
+    d.card(32, 248, 418, "Palette row 0x3c", "Scale 1.5 and divisor 2 are folded in.", GOLD)
+    d.arrow(459, 290, 494, 290)
+    d.card(506, 248, 422, "Dense BF16 row 64", "W[64,64:66] = [0.75, 1.125]", TEAL)
+    d.text(32, 373, "Lane 0 stores K64–79. Its neighbors skip padded rows and K spans.", 19)
+    d.save(f"{FORMAT}/06-repacked-weights/tiled-dequant")
+
+
 def scaled_bf16_word():
     d = Diagram(368, "Split nibbles keep each run of four weights in K order")
     describe(d, "Block 0, lane 1 reads channel 0, K16–31. Follow the first word.")
@@ -382,4 +401,5 @@ if __name__ == "__main__":
     b_lds_rows()
     channel_pairs()
     fixed_scale_lookup()
+    tiled_dequant()
     scaled_bf16_word()

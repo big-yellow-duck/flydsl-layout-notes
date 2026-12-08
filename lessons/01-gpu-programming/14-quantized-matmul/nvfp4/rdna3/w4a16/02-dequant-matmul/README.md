@@ -33,4 +33,4 @@ It changes the axes and strides of the tensor view. The BF16 matmul reads the sa
 
 </details>
 
-[Previous · Reuse one scale across two words](../../../format/05-scale-reuse/README.md) · [NVFP4 W4A16](../README.md) · [Next · Fuse decode into matmul](../03-fused-dequant-matmul/README.md)
+[Previous · Decode repacked weights to BF16](../../../format/06-repacked-weights/README.md) · [NVFP4 W4A16](../README.md) · [Next · Fuse decode into matmul](../03-fused-dequant-matmul/README.md)

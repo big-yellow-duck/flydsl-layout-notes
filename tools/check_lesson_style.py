@@ -340,6 +340,16 @@ def public_api_checks():
                 ],
                 dtype=torch.bfloat16,
             )[:, :k]
+        elif operation == "dequantize_repacked_weights":
+            packed, scales, divisor = module["_trace_inputs"]()
+            k = packed.shape[1] * 2
+            reference = module["_reference_weights"](
+                packed, scales, divisor, k, scale_is_divisor=True
+            )
+            prepared = module["repack_nvfp4_weights"](
+                packed.cuda(), scales.cuda(), divisor.cuda(), scale_is_divisor=True
+            )
+            args = (prepared,)
         elif operation in {
             "matmul_nvfp4_padded_lds",
             "matmul_nvfp4_repacked",

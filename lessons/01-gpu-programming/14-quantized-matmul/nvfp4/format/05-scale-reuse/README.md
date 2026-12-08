@@ -46,4 +46,4 @@ It starts a new group and uses scale slot 1. Reuse works because both words stay
 
 </details>
 
-[Previous · E4M3FN scale bits](../04-e4m3-scale/README.md) · [Format](../README.md) · [Next · Decode and run BF16 matmul](../../rdna3/w4a16/02-dequant-matmul/README.md)
+[Previous · E4M3FN scale bits](../04-e4m3-scale/README.md) · [Format](../README.md) · [Next · Decode repacked weights to BF16](../06-repacked-weights/README.md)

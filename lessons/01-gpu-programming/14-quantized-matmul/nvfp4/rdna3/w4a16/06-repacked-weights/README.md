@@ -1,6 +1,6 @@
 # 06 · Repack NVFP4 weights once for fused inference
 
-[Lesson 05](../05-lds-bank-conflicts/README.md) reads packed checkpoint rows and applies the tensor scale inside each matmul. When inference uses the same weights and tensor scale across forwards, lesson 06 can prepare both once. The fused kernel still reads four-bit weights and performs BF16 WMMA with the three B staging modes from lesson 05.
+[Lesson 05](../05-lds-bank-conflicts/README.md) reads packed checkpoint rows and applies the tensor scale inside each matmul. When inference uses the same weights and tensor scale across forwards, lesson 06 can prepare both once. The kernel keeps lesson 05's WMMA pipeline, register routes, and three B staging modes. It selects the decode from the prepared tensor's rank and derives the LDS layout from the tile dimensions and `b_lds_mode`.
 
 ## Prepare a layer with a fixed tensor scale
 
@@ -9,9 +9,9 @@ weights = repack_nvfp4_weights(packed, scales, divisor, scale_is_divisor=True)
 out = matmul_nvfp4_repacked(a, weights)  # Reuse for every M
 ```
 
-The repacker rearranges the checkpoint into blocks of 64 channels by 64 K positions. Each of the four K16 groups in a channel retains its eight weight bytes and one E4M3FN scale byte. A lane reads a complete group with a 64-bit weight load. The two physical tensor shapes are `[ceil(N/64),ceil(K/64),64,32]` for weights and `[ceil(N/64),ceil(K/64),64,4]` for scales. Both have contiguous last axes. The repacker zero-fills partial blocks.
+The repacker rearranges the checkpoint into blocks of 64 channels by 64 K positions. Each of the four K16 groups in a channel retains its eight weight bytes and one E4M3FN scale byte. A lane reads a complete group with a 64-bit weight load. The two physical tensor shapes are `[ceil(N/64),ceil(K/64),64,32]` for weights and `[ceil(N/64),ceil(K/64),64,4]` for scales. Both have contiguous last axes. The repacker pads the final tiles with zero-filled channels and whole K16 groups.
 
-The third tensor is a shared **4 KiB lookup table**. Each of the 256 possible scale bytes selects a 16-byte row containing eight BF16 values, one per E2M1 magnitude. Preparation multiplies the magnitude by the decoded block scale in FP32, applies the tensor multiplier (or reciprocal divisor), then rounds to BF16. The table stores the eight low bytes together and the eight high bytes together. A lane uses byte permutations to look up eight values at a time, applies their sign bits, and publishes contiguous BF16 values to LDS. Padding and swizzling now act on the **channel rows** of the staging tile.
+The third tensor is a shared **4 KiB lookup table**. Each of the 256 possible scale bytes selects a 16-byte row containing eight BF16 values, one per E2M1 magnitude. Preparation multiplies the magnitude by the decoded block scale in FP32, applies the tensor multiplier (or reciprocal divisor), then rounds to BF16. The table stores the eight low bytes together and the eight high bytes together. A lane uses byte permutations to look up eight values at a time, applies their sign bits, and publishes contiguous BF16 values to LDS. Padding and swizzling now act on the **channel rows** of the staging tile. [Standalone repack and decode walkthrough](../../../format/06-repacked-weights/README.md)
 
 ![Channel 0 at K=16 uses scale 0x3c and magnitude code 2 to select BF16 0.75.](../../../../../../../assets/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/06-repacked-weights/fixed-scale-lookup.svg)
 
@@ -45,6 +45,8 @@ For the `16×64×32` trace, a 32-thread workgroup assigns eight lanes across N a
 On Radeon 8060S, prepared lesson 06 reduced latency by more than 2% on both held-out seeds at 19 of 19 tested down and gate shapes. The paired reductions ranged from 10.3% at gate M=128 to 41.3% at down M=1. At gate M=128, lesson 05 took 0.795 ms. The prepared kernel took 0.779 ms with that schedule and 0.714 ms with its own. One-time preparation took 0.686 ms for down and 0.684 ms for gate. Its estimated break-even was 2–9 forwards depending on shape.
 
 The [retuning report](../../../../../../../experiments/nvfp4-staging/lesson06-retune.md) compares the installed fixed-scale forward with the installed checkpoint-native lesson 05 and the earlier channel-paired lesson 06. It includes separate timings for one-time preparation and for a complete graph that prepares the layer on every replay. Both scripts include gfx1151 defaults for the fixed-scale and runtime-scale paths and use updated JSON schedules when present. [Fixed-scale settings](tuned-fixed-scale-gfx1151.json) · [Channel-pair settings](tuned-gfx1151.json) · [Original fixed-geometry comparison](../../../../../../../experiments/nvfp4-staging/fused-lessons.md)
+
+The Lesson 05-based rewrite used the same Qwen checkpoint tensors and installed schedules as commit `9228fea` on Radeon 8060S. Across 19 shapes per format, the median paired prepared-forward latency changed by −0.17% to +0.48% for fixed scale and −1.08% to +0.64% for runtime scale. The 12 prepare-plus-forward comparisons were within 0.80%. All compared outputs matched bit for bit.
 
 ## Practice
 
