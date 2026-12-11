@@ -1,5 +1,7 @@
 # BF16 MoE measurements on gfx1151
 
+These archived measurements use the pre-alignment lesson from commit `9779887`. Its weight tensors had the contraction dimension first within each expert, and its epilogues used different intermediate rounding. The current benchmark uses the [shared vLLM BF16 contract](../README.md).
+
 Measured on the Radeon 8060S with FlyDSL 0.4.1, ROCm SDK 10.1.0 and PyTorch 2.13.0+rocm10.1.0. The harness warms and checks each implementation, captures six MoE invocations per graph, and shuffles the timing order in each round. The graph check changes expert IDs in place and includes a replay with invalid routes. GPU events measure complete invocations including GPU worklist construction. Direct launches also include the gaps between Python enqueues on the measured stream.
 
 The per-expert Torch control uses BF16 GEMMs with FP32 output and the lesson's rounding points. It builds the fixed expert index plan before timing. Weight initialization, compilation, reference checks, and FlyDSL scratch allocation take place before timing.

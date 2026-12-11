@@ -153,10 +153,19 @@ def structure():
         for kernel in kernel_nodes:
             operation = kernel.name[1:]
             if operation.endswith("_impl"):
-                bridge = functions["_launch_" + operation]
+                # A private kernel can share a JIT bridge with other pipeline stages.
                 assert any(
-                    ast.unparse(d) == "flyc.jit" for d in bridge.decorator_list
-                ), path
+                    any(ast.unparse(d) == "flyc.jit" for d in fn.decorator_list)
+                    and any(
+                        isinstance(node, ast.Attribute)
+                        and node.attr == "launch"
+                        and isinstance(node.value, ast.Call)
+                        and isinstance(node.value.func, ast.Name)
+                        and node.value.func.id == kernel.name
+                        for node in ast.walk(fn)
+                    )
+                    for fn in functions.values()
+                ), (path, kernel.name)
                 continue
             assert operation in functions and "_launch_" + operation in functions, path
             assert not functions[operation].decorator_list, path

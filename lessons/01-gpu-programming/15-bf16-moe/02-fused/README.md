@@ -1,14 +1,14 @@
 # 02 · Fuse expert projection epilogues
 
-Each gate/up workgroup already holds two FP32 accumulators for matching output positions. Apply SwiGLU there and store the BF16 activation that down projection consumes. This removes the FP32 gate/up scratch, its write and read, and the standalone activation launch.
+Each gate/up workgroup already holds two FP32 accumulators for matching output positions. Round both to BF16 in registers, apply SwiGLU, and store the BF16 activation that down projection consumes. This removes the gate/up scratch, its write and read, and the standalone activation launch.
 
 ![Gate/up accumulators flow through a SwiGLU epilogue and down accumulators are weighted before token reduction](../../../../assets/01-gpu-programming/15-bf16-moe/02-fused/epilogues.svg)
 
 ## Follow the weighted down contribution
 
-For route 0 in the [trace example](../00-naive/README.md), the down accumulator is `1.4609375`. Its routing weight is `0.5`. The epilogue multiplies in FP32 and stores `0.73046875` in route slot 0. The final kernel sums the preweighted FP32 slots and rounds to BF16.
+For route 0 in the [trace example](../00-naive/README.md), the down accumulator is `1.4609375`. Its routing weight is `0.5`. The epilogue multiplies in FP32, rounds to BF16, and stores `0.73046875` in route slot 0. The final kernel sums the preweighted slots in FP32 and returns BF16.
 
-The `atomic=True` path scatters weighted FP32 contributions directly into a cleared `[T,H]` accumulator. A final kernel converts that accumulator to BF16. This reduces scratch from `[T * top_k,H]` to `[T,H]`. Atomics introduce contention between routes for the same token, and their arrival order can vary across launches. The default path preserves the explicit top-k sum order.
+The `atomic=True` path adds the BF16-rounded contributions directly into a cleared FP32 `[T,H]` accumulator. A final kernel converts that accumulator to BF16. This reduces scratch from `[T * top_k,H]` to `[T,H]`. Atomics introduce contention between routes for the same token, and their arrival order can vary across launches. The default path preserves the explicit top-k sum order.
 
 ## Choose a path for sparse decode
 

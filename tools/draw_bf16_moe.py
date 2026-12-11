@@ -72,14 +72,14 @@ def epilogues():
     d = Diagram(325, "Keep the gate and up accumulators in the projection")
     d.card(33, 77, 263, "Gate/up WMMA", "FP32 gate and up", BLUE)
     d.arrow(305, 120, 337, 120)
-    d.card(347, 77, 263, "SwiGLU epilogue", "One BF16 activation", TEAL)
+    d.card(347, 77, 263, "SwiGLU epilogue", "Round gate and up to BF16", TEAL)
     d.arrow(619, 120, 651, 120)
     d.card(661, 77, 266, "Down WMMA", "FP32 expert result", BLUE)
-    d.card(33, 184, 263, "Weighted down", "Apply the route weight", GOLD)
+    d.card(33, 184, 263, "Weighted down", "Weight and round to BF16", GOLD)
     d.arrow(305, 227, 337, 227)
-    d.card(347, 184, 263, "Token reduction", "Sum FP32 contributions", PURPLE)
+    d.card(347, 184, 263, "Token reduction", "Accumulate in FP32", PURPLE)
     d.arrow(619, 227, 651, 227)
-    d.card(661, 184, 266, "Output", "Round once to BF16", TEAL)
+    d.card(661, 184, 266, "Output", "Return BF16", TEAL)
     d.text(
         33,
         290,
