@@ -2,6 +2,8 @@
 
 Each gate/up workgroup already holds two FP32 accumulators for matching output positions. Round both to BF16 in registers, apply SwiGLU, and store the BF16 activation that down projection consumes. This removes the gate/up scratch, its write and read, and the standalone activation launch.
 
+Each dispatch path takes the same expert inputs that vLLM supplies after routing. The correctness check starts with hidden states and learned router weights, computes the routes once per case, and feeds them to every dispatch variant. The Torch reference covers the same forward pass from router logits to the weighted sum. [Router walkthrough and vLLM comparison](../00-naive/README.md#match-the-steps-to-vllm)
+
 ![Gate/up accumulators flow through a SwiGLU epilogue and down accumulators are weighted before token reduction](../../../../assets/01-gpu-programming/15-bf16-moe/02-fused/epilogues.svg)
 
 ## Follow the weighted down contribution
@@ -23,7 +25,7 @@ pixi run python lessons/01-gpu-programming/15-bf16-moe/02-fused/practice.py
 pixi run python lessons/01-gpu-programming/15-bf16-moe/02-fused/solution.py
 ```
 
-The starter reports `Practice not finished` until the read is filled. The [solution](solution.py) checks grouped, direct WMMA, GEMV, and atomic variants and prints the same output column as the naive stage.
+The starter reports `Practice not finished` until the read is filled. The [solution](solution.py) checks grouped, direct WMMA, GEMV, and atomic variants and prints the router-driven output and the fixed-route output column.
 
 ## Revision question
 

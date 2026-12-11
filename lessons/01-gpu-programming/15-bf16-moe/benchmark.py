@@ -56,6 +56,53 @@ def parse_case(spec):
     return (*shape, fields[-1])
 
 
+def make_fixed_route_inputs(
+    tokens, hidden, experts, intermediate, top_k, *, routing="balanced", seed=15
+):
+    gen = torch.Generator().manual_seed(seed)
+    x = torch.randn(tokens, hidden, generator=gen).bfloat16()
+    gate_up = (
+        torch.randn(experts, 2 * intermediate, hidden, generator=gen) / hidden**0.5
+    ).bfloat16()
+    down = (
+        torch.randn(experts, hidden, intermediate, generator=gen) / intermediate**0.5
+    ).bfloat16()
+    row = torch.arange(tokens)[:, None]
+    slot = torch.arange(top_k)[None, :]
+    if routing == "balanced":
+        ids = (row * top_k + slot) % experts
+    elif routing == "skewed":
+        ids = (row * (row % 5 == 0) + slot) % experts
+    else:
+        raise ValueError(f"Unknown routing distribution {routing}")
+    weights = torch.softmax(torch.randn(tokens, top_k, generator=gen), dim=1)
+    return x, gate_up, down, weights, ids.int()
+
+
+def fixed_route_reference(x, w_gate_up, w_down, topk_weights, topk_ids):
+    """Independent per-expert Torch reference using the actual BF16 inputs."""
+    tokens, hidden = x.shape
+    experts = w_down.shape[0]
+    routes = torch.zeros(
+        (*topk_ids.shape, hidden), dtype=torch.float32, device=x.device
+    )
+    for expert in range(experts):
+        token, slot = torch.where(topk_ids == expert)
+        gate, up = (
+            torch.nn.functional.linear(x[token].float(), w_gate_up[expert].float())
+            .bfloat16()
+            .float()
+            .chunk(2, dim=-1)
+        )
+        silu = torch.nn.functional.silu(gate).bfloat16().float()
+        activated = (silu * up).bfloat16()
+        down = torch.nn.functional.linear(activated.float(), w_down[expert].float())
+        routes[token, slot] = (
+            (down * topk_weights[token, slot, None]).bfloat16().float()
+        )
+    return routes.sum(dim=1).bfloat16().view(tokens, hidden)
+
+
 def torch_control(cpu_ids, gpu, out):
     """Use BF16 GEMMs with FP32 output and fixed expert assignments."""
     x, gate_up, down, weights, _ = gpu
@@ -247,8 +294,7 @@ def route_stats(ids, experts, block_m):
 
 def run_case(lessons, case, args):
     shape, routing = case[:-1], case[-1]
-    naive = lessons["naive"]
-    inputs = naive.make_inputs(*shape, routing=routing, seed=args.seed)
+    inputs = make_fixed_route_inputs(*shape, routing=routing, seed=args.seed)
     experts = torch.randperm(
         shape[2], generator=torch.Generator().manual_seed(args.seed)
     )
@@ -258,8 +304,8 @@ def run_case(lessons, case, args):
     changed = gpu[4].clone()
     changed[::2] = -1
     changed[1::2] = torch.arange(shape[-1], dtype=changed.dtype, device=changed.device)
-    changed_expected = naive.reference(*inputs[:4], changed.cpu()).cuda()
-    expected = naive.reference(*inputs).cuda()
+    changed_expected = fixed_route_reference(*inputs[:4], changed.cpu()).cuda()
+    expected = fixed_route_reference(*inputs).cuda()
     output = torch.empty_like(gpu[0])
     launches = callbacks(lessons, shape, gpu, inputs[4], output, args.tune, args.vllm)
     if args.only:

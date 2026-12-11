@@ -319,8 +319,13 @@ def moe_bf16(
     return out
 
 
-def reference(x, w_gate_up, w_down, topk_weights, topk_ids):
-    """Independent per-expert Torch reference using the actual BF16 inputs."""
+def reference(x, router_weight, w_gate_up, w_down, top_k):
+    """Run the routed MoE in Torch from hidden states and model weights."""
+    router_logits = torch.nn.functional.linear(x, router_weight)
+    router_probs = torch.softmax(router_logits, dim=-1, dtype=torch.float32)
+    topk_weights, topk_ids = torch.topk(router_probs, top_k, dim=-1)
+    topk_weights = topk_weights / topk_weights.sum(dim=-1, keepdim=True)
+
     tokens, hidden = x.shape
     experts = w_down.shape[0]
     routes = torch.zeros(
@@ -343,6 +348,16 @@ def reference(x, w_gate_up, w_down, topk_weights, topk_ids):
     return routes.sum(dim=1).bfloat16().view(tokens, hidden)
 
 
+def router_example():
+    x = torch.tensor([[1, 0], [0, 1]], dtype=torch.bfloat16)
+    router_weight = torch.tensor([[2, 0], [1, 1], [0, 2]], dtype=x.dtype)
+    gate_up = torch.tensor(
+        [[[1, 0], [2, 0]], [[1, 1], [1, 1]], [[0, 1], [0, 2]]], dtype=x.dtype
+    )
+    down = torch.tensor([[[1], [0]], [[1], [1]], [[0], [1]]], dtype=x.dtype)
+    return x, router_weight, gate_up, down, 2
+
+
 def trace_inputs():
     x = torch.tensor([[1], [2], [3]], dtype=torch.bfloat16)
     # Zero gate for experts 1–3 makes the trace depend only on expert 0.
@@ -355,55 +370,79 @@ def trace_inputs():
     return x, gate_up, down, weights, ids
 
 
-def make_inputs(
-    tokens, hidden, experts, intermediate, top_k, *, routing="balanced", seed=15
-):
+def make_inputs(tokens, hidden, experts, intermediate, top_k, *, seed=15):
     gen = torch.Generator().manual_seed(seed)
     x = torch.randn(tokens, hidden, generator=gen).bfloat16()
+    router_weight = (
+        torch.randn(experts, hidden, generator=gen) / hidden**0.5
+    ).bfloat16()
     gate_up = (
         torch.randn(experts, 2 * intermediate, hidden, generator=gen) / hidden**0.5
     ).bfloat16()
     down = (
         torch.randn(experts, hidden, intermediate, generator=gen) / intermediate**0.5
     ).bfloat16()
-    row = torch.arange(tokens)[:, None]
-    slot = torch.arange(top_k)[None, :]
-    if routing == "balanced":
-        ids = (row * top_k + slot) % experts
-    elif routing == "skewed":
-        ids = (row * (row % 5 == 0) + slot) % experts
-    else:
-        raise ValueError(f"Unknown routing distribution {routing}")
-    weights = torch.softmax(torch.randn(tokens, top_k, generator=gen), dim=1)
-    return x, gate_up, down, weights, ids.int()
+    return x, router_weight, gate_up, down, top_k
 
 
 def solve():
     cases = [
-        trace_inputs(),
+        router_example(),
         make_inputs(0, 19, 4, 23, 2),
         make_inputs(1, 19, 4, 23, 1),
         make_inputs(3, 48, 16, 32, 8),
-        make_inputs(17, 31, 5, 37, 3, routing="skewed"),
+        make_inputs(17, 31, 5, 37, 3),
         make_inputs(41, 28, 4, 34, 2),
         make_inputs(64, 64, 8, 96, 2),
-        make_inputs(79, 127, 7, 65, 4, routing="skewed"),
+        make_inputs(79, 127, 7, 65, 4),
     ]
-    invalid = list(make_inputs(9, 18, 5, 27, 2))
-    invalid[4][0] = torch.tensor([-1, 5], dtype=torch.int32)
-    cases.append(invalid)
-    for inputs in cases:
-        expected = reference(*inputs)
-        gpu = tuple(t.cuda() for t in inputs)
+    for index, inputs in enumerate(cases):
+        x, router_weight, gate_up, down = (tensor.cuda() for tensor in inputs[:-1])
+        top_k = inputs[-1]
+        # Use the same device for top-k ties in the reference and the check.
+        expected = reference(x, router_weight, gate_up, down, top_k).cpu()
+
+        # Route on the GPU, then pass the selected experts to the FlyDSL kernel.
+        logits = torch.nn.functional.linear(x, router_weight)
+        probs = torch.softmax(logits, dim=-1, dtype=torch.float32)
+        topk_weights, topk_ids = torch.topk(probs, top_k, dim=-1)
+        topk_weights = topk_weights / topk_weights.sum(dim=-1, keepdim=True)
+        topk_ids = topk_ids.to(torch.int32)
         output_storage = torch.full(
-            (gpu[0].numel() + 16,), float("nan"), device="cuda", dtype=gpu[0].dtype
+            (x.numel() + 16,), float("nan"), device=x.device, dtype=x.dtype
         )
-        out = output_storage[: gpu[0].numel()].view_as(gpu[0])
-        assert moe_bf16(*gpu, out=out) is out
+        out = output_storage[: x.numel()].view_as(x)
+        assert moe_bf16(x, gate_up, down, topk_weights, topk_ids, out=out) is out
         torch.testing.assert_close(out.cpu(), expected, atol=0.008, rtol=0.018)
         assert torch.isnan(output_storage[-16:]).all()
-    result = moe_bf16(*(t.cuda() for t in cases[0])).cpu().view(-1)
-    return result.tolist()
+
+        if index == 0:
+            torch.testing.assert_close(
+                topk_ids.cpu(), torch.tensor([[0, 1], [2, 1]], dtype=torch.int32)
+            )
+            expected_weights = torch.tensor([[0.7310586, 0.2689414]]).expand(2, 2)
+            torch.testing.assert_close(topk_weights.cpu(), expected_weights)
+            torch.testing.assert_close(
+                expected,
+                torch.tensor(
+                    [[1.265625, 0.1962890625], [0.1962890625, 1.265625]],
+                    dtype=torch.bfloat16,
+                ),
+            )
+            router_output = out.cpu().tolist()
+
+    # The hand trace and invalid IDs exercise the expert kernel directly.
+    x, gate_up, down, weights, ids = (tensor.cuda() for tensor in trace_inputs())
+    result = moe_bf16(x, gate_up, down, weights, ids).cpu().view(-1)
+    torch.testing.assert_close(
+        result, torch.tensor([0.73046875, 5.28125, 4.28125], dtype=torch.bfloat16)
+    )
+    ids[0] = torch.tensor([-1, down.shape[0]], dtype=torch.int32, device=x.device)
+    invalid = moe_bf16(x, gate_up, down, weights, ids).cpu().view(-1)
+    result_with_invalid = result.clone()
+    result_with_invalid[0] = 0
+    torch.testing.assert_close(invalid, result_with_invalid)
+    return {"router_output": router_output, "output_column": result.tolist()}
 
 
 if __name__ == "__main__":
@@ -412,4 +451,4 @@ if __name__ == "__main__":
     except NotImplementedError as error:
         print(f"Practice not finished: {error}")
         raise SystemExit(1) from None
-    print(f"Exercise passed: output column = {checkpoint}")
+    print(f"Exercise passed: {checkpoint}")

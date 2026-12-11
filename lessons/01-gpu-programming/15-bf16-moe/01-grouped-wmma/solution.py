@@ -910,8 +910,13 @@ def moe_bf16(
     return out
 
 
-def reference(x, w_gate_up, w_down, topk_weights, topk_ids):
-    """Independent per-expert Torch reference using the actual BF16 inputs."""
+def reference(x, router_weight, w_gate_up, w_down, top_k):
+    """Run the routed MoE in Torch from hidden states and model weights."""
+    router_logits = torch.nn.functional.linear(x, router_weight)
+    router_probs = torch.softmax(router_logits, dim=-1, dtype=torch.float32)
+    topk_weights, topk_ids = torch.topk(router_probs, top_k, dim=-1)
+    topk_weights = topk_weights / topk_weights.sum(dim=-1, keepdim=True)
+
     tokens, hidden = x.shape
     experts = w_down.shape[0]
     routes = torch.zeros(
@@ -934,6 +939,16 @@ def reference(x, w_gate_up, w_down, topk_weights, topk_ids):
     return routes.sum(dim=1).bfloat16().view(tokens, hidden)
 
 
+def router_example():
+    x = torch.tensor([[1, 0], [0, 1]], dtype=torch.bfloat16)
+    router_weight = torch.tensor([[2, 0], [1, 1], [0, 2]], dtype=x.dtype)
+    gate_up = torch.tensor(
+        [[[1, 0], [2, 0]], [[1, 1], [1, 1]], [[0, 1], [0, 2]]], dtype=x.dtype
+    )
+    down = torch.tensor([[[1], [0]], [[1], [1]], [[0], [1]]], dtype=x.dtype)
+    return x, router_weight, gate_up, down, 2
+
+
 def trace_inputs():
     x = torch.tensor([[1], [2], [3]], dtype=torch.bfloat16)
     # Zero gate for experts 1–3 makes the trace depend only on expert 0.
@@ -946,76 +961,111 @@ def trace_inputs():
     return x, gate_up, down, weights, ids
 
 
-def make_inputs(
-    tokens, hidden, experts, intermediate, top_k, *, routing="balanced", seed=15
-):
+def make_inputs(tokens, hidden, experts, intermediate, top_k, *, seed=15):
     gen = torch.Generator().manual_seed(seed)
     x = torch.randn(tokens, hidden, generator=gen).bfloat16()
+    router_weight = (
+        torch.randn(experts, hidden, generator=gen) / hidden**0.5
+    ).bfloat16()
     gate_up = (
         torch.randn(experts, 2 * intermediate, hidden, generator=gen) / hidden**0.5
     ).bfloat16()
     down = (
         torch.randn(experts, hidden, intermediate, generator=gen) / intermediate**0.5
     ).bfloat16()
-    row = torch.arange(tokens)[:, None]
-    slot = torch.arange(top_k)[None, :]
-    if routing == "balanced":
-        ids = (row * top_k + slot) % experts
-    elif routing == "skewed":
-        ids = (row * (row % 5 == 0) + slot) % experts
-    else:
-        raise ValueError(f"Unknown routing distribution {routing}")
-    weights = torch.softmax(torch.randn(tokens, top_k, generator=gen), dim=1)
-    return x, gate_up, down, weights, ids.int()
+    return x, router_weight, gate_up, down, top_k
+
+
+def route_on_gpu(inputs):
+    x, router_weight, gate_up, down = (tensor.cuda() for tensor in inputs[:-1])
+    top_k = inputs[-1]
+    logits = torch.nn.functional.linear(x, router_weight)
+    probs = torch.softmax(logits, dim=-1, dtype=torch.float32)
+    topk_weights, topk_ids = torch.topk(probs, top_k, dim=-1)
+    topk_weights = topk_weights / topk_weights.sum(dim=-1, keepdim=True)
+    return (x, router_weight, gate_up, down, top_k), (
+        x,
+        gate_up,
+        down,
+        topk_weights,
+        topk_ids.to(torch.int32),
+    )
 
 
 def solve():
     cases = [
-        trace_inputs(),
+        router_example(),
         make_inputs(0, 19, 4, 23, 2),
         make_inputs(1, 19, 4, 23, 1),
         make_inputs(3, 48, 16, 32, 8),
-        make_inputs(17, 31, 5, 37, 3, routing="skewed"),
+        make_inputs(17, 31, 5, 37, 3),
         make_inputs(41, 28, 4, 34, 2),
         make_inputs(64, 64, 8, 96, 2),
-        make_inputs(79, 127, 7, 65, 4, routing="skewed"),
+        make_inputs(79, 127, 7, 65, 4),
     ]
-    invalid = list(make_inputs(9, 18, 5, 27, 2))
-    invalid[4][0] = torch.tensor([-1, 5], dtype=torch.int32)
-    cases.append(invalid)
-    for inputs in cases:
-        expected = reference(*inputs)
-        gpu = tuple(t.cuda() for t in inputs)
+    launches = (moe_bf16,)
+    for index, inputs in enumerate(cases):
+        gpu_inputs, expert_inputs = route_on_gpu(inputs)
+        expected = reference(*gpu_inputs)
+        x = expert_inputs[0]
         output_storage = torch.full(
-            (gpu[0].numel() + 16,), float("nan"), device="cuda", dtype=gpu[0].dtype
+            (x.numel() + 16,), float("nan"), device=x.device, dtype=x.dtype
         )
-        out = output_storage[: gpu[0].numel()].view_as(gpu[0])
-        assert moe_bf16(*gpu, out=out) is out
-        torch.testing.assert_close(out.cpu(), expected, atol=0.008, rtol=0.018)
-        assert torch.isnan(output_storage[-16:]).all()
-    checkpoint = moe_bf16(*(t.cuda() for t in cases[0])).cpu().view(-1)
+        out = output_storage[: x.numel()].view_as(x)
+        for launch in launches:
+            assert launch(*expert_inputs, out=out) is out
+            torch.testing.assert_close(out, expected, atol=0.008, rtol=0.018)
+            assert torch.isnan(output_storage[-16:]).all()
+        if index == 0:
+            router_output = out.clone()
+
+    trace = tuple(tensor.cuda() for tensor in trace_inputs())
+    invalid_ids = trace[-1].clone()
+    invalid_ids[0, 0] = -1
+    invalid_ids[0, 1] = trace[2].shape[0]
+    dtype = trace[0].dtype
+    trace_expected = torch.tensor([0.73046875, 5.28125, 4.28125], dtype=dtype)
+    invalid_expected = trace_expected.clone()
+    invalid_expected[0] = 0
+    routed = router_output.cpu()
+    torch.testing.assert_close(
+        routed,
+        torch.tensor([[1.265625, 0.1962890625], [0.1962890625, 1.265625]], dtype=dtype),
+    )
+    for launch in launches:
+        result = launch(*trace).cpu().view(-1)
+        torch.testing.assert_close(result, trace_expected)
+        result = launch(*trace[:-1], invalid_ids).cpu().view(-1)
+        torch.testing.assert_close(result, invalid_expected)
+
     config = Config(16, 32, 32, True, 4)
-    inputs = make_inputs(111, 48, 5, 40, 3, routing="skewed")
-    gpu = tuple(t.cuda() for t in inputs)
+    x, router_weight, gate_up, down, top_k = make_inputs(111, 48, 5, 40, 3)
+    # A shared input feature lets the router send many tokens to the same experts.
+    x[:, 0] = 1
+    router_weight[:, 0] = torch.arange(5) * 4
+    gpu_inputs, expert_inputs = route_on_gpu((x, router_weight, gate_up, down, top_k))
     spec = _workspace_spec((111, 48, 5, 40, 3), config.block_m)
     workspace = {
         name: torch.empty(dims, dtype=dtype, device="cuda")
         for name, dims, dtype in spec
     }
-    result = moe_bf16(*gpu, config=config, workspace=workspace)
-    torch.testing.assert_close(result.cpu(), reference(*inputs), atol=0.008, rtol=0.018)
-    counts = torch.bincount(inputs[4].view(-1).long(), minlength=5)
+    result = moe_bf16(*expert_inputs, config=config, workspace=workspace)
+    torch.testing.assert_close(result, reference(*gpu_inputs), atol=0.008, rtol=0.018)
+    ids = expert_inputs[-1].cpu().flatten()
+    counts = torch.bincount(ids.long(), minlength=5)
     torch.testing.assert_close(workspace["counts"].cpu(), counts.int())
+    tiles_per_expert = (counts + config.block_m - 1) // config.block_m
+    assert (
+        (tiles_per_expert > config.group_m) & (tiles_per_expert % config.group_m != 0)
+    ).any()
     tile_count, valid_routes = workspace["tile_count"].tolist()
     tiles = workspace["tiles"][:tile_count].tolist()
     sorted_ids = workspace["sorted_ids"][:valid_routes].cpu().long()
-    torch.testing.assert_close(
-        sorted_ids.sort().values, torch.arange(inputs[4].numel())
-    )
+    torch.testing.assert_close(sorted_ids.sort().values, torch.arange(ids.numel()))
     for expert, start, rows, _, _ in tiles:
         assert 0 < rows <= config.block_m
-        assert (inputs[4].flatten()[sorted_ids[start : start + rows]] == expert).all()
-    return checkpoint.tolist()
+        assert (ids[sorted_ids[start : start + rows]] == expert).all()
+    return {"router_output": routed.tolist(), "output_column": trace_expected.tolist()}
 
 
 if __name__ == "__main__":
@@ -1024,4 +1074,4 @@ if __name__ == "__main__":
     except NotImplementedError as error:
         print(f"Practice not finished: {error}")
         raise SystemExit(1) from None
-    print(f"Exercise passed: output column = {checkpoint}")
+    print(f"Exercise passed: {checkpoint}")

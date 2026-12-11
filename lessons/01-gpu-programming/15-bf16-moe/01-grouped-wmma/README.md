@@ -2,6 +2,8 @@
 
 Several tokens can select the same expert. Put those routes in neighboring rows so a WMMA tile uses one expert's weights for all its valid rows. This adds GPU worklist construction and lets each projection share its B tile across routes.
 
+The Torch reference starts with hidden states and learned router weights. The GPU check computes top‑k IDs and coefficients from those same inputs, then the grouped expert kernel uses them to build its worklist. This is the expert-kernel handoff used by vLLM's modular MoE path. [Router walkthrough and vLLM comparison](../00-naive/README.md#match-the-steps-to-vllm)
+
 ![Expert worklist for the six routes with three active experts and one empty expert](../../../../assets/01-gpu-programming/15-bf16-moe/01-grouped-wmma/expert-worklist.svg)
 
 ## Build the worklist on the GPU
@@ -22,14 +24,14 @@ Gate/up rounds its FP32 projection pairs to BF16 and stores them in compact row 
 
 ## Practice
 
-Fill in `route` in the grouped down epilogue. The checker validates the output column from the naive stage, the worklist's counts and route coverage, and a skewed case that exercises a short final M traversal group.
+Fill in `route` in the grouped down epilogue. The checker compares router-driven outputs with the full Torch reference and checks the fixed-route trace from the naive stage. It also checks the worklist's counts and route coverage when the router sends most tokens to the same experts, exercising a short final M traversal group.
 
 ```bash
 pixi run python lessons/01-gpu-programming/15-bf16-moe/01-grouped-wmma/practice.py
 pixi run python lessons/01-gpu-programming/15-bf16-moe/01-grouped-wmma/solution.py
 ```
 
-The starter reports `Practice not finished` until the route expression is filled. The [solution](solution.py) prints `Exercise passed` with the full checkpoint.
+The starter reports `Practice not finished` until the route expression is filled. The [solution](solution.py) prints the router-driven output and the fixed-route output column.
 
 ## Revision question
 

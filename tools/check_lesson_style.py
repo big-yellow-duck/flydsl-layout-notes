@@ -217,6 +217,7 @@ def public_api_checks():
             not kernel_nodes
             or "16-attention" in path.parts
             or "matmul_nvfp4_unfused" in module
+            or "router_example" in module
         ):
             module["solve"]()
             rows.append({"file": str(path.relative_to(ROOT)), "operation": "solve"})
