@@ -1,5 +1,7 @@
 # NVFP4 matmul results
 
+[Dense vLLM model shapes and measured roofline gaps on gfx1151](gfx1151-vllm-model-shapes.md)
+
 ## Checkpoint-native fused versus unfused
 
 Both paths start with the same complete layer 0 Qwen3.8-27B down and gate projections from the Unsloth checkpoint and BF16 activations. The unfused path runs the tuned NVFP4 decoder and PyTorch BF16 `mm` in sequence on every call. The fused path decodes B in the WMMA pipeline. Both apply the original checkpoint scale divisor inside decode. [Checkpoint revision](https://huggingface.co/unsloth/Qwen3.8-27B-NVFP4/blob/16b6615/model.safetensors)
