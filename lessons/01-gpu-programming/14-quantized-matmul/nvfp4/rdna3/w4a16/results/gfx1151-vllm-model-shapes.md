@@ -1,5 +1,19 @@
 # Dense NVFP4 model shapes and roofline on gfx1151
 
+[Post-cleanup performance by projection and token count](gfx1151-vllm-post-dot.md)
+
+[Earlier vLLM crossover and roofline measurements](gfx1151-vllm-prefill-crossover.md)
+
+[vLLM prefill tiling and decoded GEMM measurements](gfx1151-vllm-prefill-tiling.md)
+
+[vLLM crossover and K-stage scheduling measurements](gfx1151-vllm-k-stage-scheduling.md)
+
+[Earlier crossover and narrow prefill measurements](gfx1151-vllm-prefill-followup.md)
+
+[Retuned vLLM selector measurements for these shapes](gfx1151-vllm-selector-tuning.md)
+
+[vLLM BF16 dot and WMMA crossover measurements](gfx1151-vllm-dot-wmma.md)
+
 These are per-device GEMM dimensions for tensor parallel size 1. `N` is the output
 width, `K` is the input width, and `M` is the token count. For merged projections,
 `N` sums the Q, K and V widths or the gate and up widths. All timings use
