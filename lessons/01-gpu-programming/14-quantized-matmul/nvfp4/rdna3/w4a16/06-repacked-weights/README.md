@@ -1,6 +1,6 @@
 # 06 · Repack NVFP4 weights once for fused inference
 
-[Lesson 05](../05-lds-bank-conflicts/README.md) reads checkpoint rows. Here we bind the layer scale and prepare the same split-nibble panels as the [standalone decoder](../../../format/06-repacked-weights/README.md) and [packed-dot kernel](../07-packed-dot-gemv/README.md). The WMMA kernel decodes values inside the K loop. It never writes a dense weight matrix to global memory.
+[Lesson 05](../05-lds-bank-conflicts/README.md) reads checkpoint rows. Here we bind the layer scale and prepare the same split-nibble panels as the [standalone decoder](../../../format/07-dequant-lookup/README.md) and [packed-dot kernel](../07-packed-dot-gemv/README.md). The WMMA kernel decodes values inside the K loop. It never writes a dense weight matrix to global memory.
 
 ## Prepare once per layer
 
@@ -25,7 +25,20 @@ In the worked example, channel 0 at K=16 reads the low nibble of `weights.packed
 
 ## Follow the WMMA kernel
 
-Each workgroup selects an output tile. The kernel loads packed words and scale bytes, then fetches the 16-byte table row once per K16 group. `decode_palette_word` applies the sign bits and places K0–K3 before K4–K7. The resulting pairs already follow K order.
+The kernel builds `b_global_view` and `scale_global_view` directly over the packed buffers with `fx.make_view`. The first two axes map a channel and a group of K positions into a 64 × 64 panel. The last axis holds the bytes for one load.
+
+| Groups per load | Weight atom | Scale atom | Loads per channel in K64 |
+| ---: | ---: | ---: | ---: |
+| 1 | 64 bits | 8 bits | 4 |
+| 2 | 128 bits | 16 bits | 2 |
+
+The stored panel always covers 64 channels and 64 K positions. The WMMA schedule can vary the output tile and K stage independently. For a K64 stage with one group per load, four lanes each read eight packed bytes from one channel. The next four lanes start at the next channel, just 32 bytes later. A wave of 32 lanes can therefore read 256 consecutive weight bytes across eight channels.
+
+The launcher uses a one-dimensional grid of `blocks_m * blocks_n * SPLIT_K` blocks. `fx.idx2crd` maps the X index to a K split, a tile within a row group and the row group itself. Within the last group, the layout uses the actual number of remaining rows of tiles. For five tile rows, two tile columns and a group width of four, the final two tiles cover row four, columns zero and one.
+
+After `fx.flat_divide` selects the tile dimensions, `weight_plan` and `scale_plan` share the same `b_thread_layout`. Each plan uses its own value layout and copy atom. `get_slice` selects an owner, `partition_S` finds its source and `retile` describes its register destination. The register path maps the WMMA column and scale slot to that owner with `fx.crd2idx`. The staged path distributes successive loads over the wave group and uses `partition_D` to place each decoded K8 word in LDS.
+
+The kernel fetches the 16-byte table row once per K16 group. `decode_palette_word` applies the sign bits and places K0–K3 before K4–K7. The resulting pairs already follow K order.
 
 The selected schedule can keep weights in registers or stage decoded channel rows in LDS for reuse. Some schedules load adjacent K16 groups together or cache the table in LDS. Workgroups can reduce several K slices locally. When separate workgroups split K, the launcher allocates FP32 partials and arrival counters for that call.
 

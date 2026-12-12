@@ -1121,18 +1121,11 @@ def _rdna3_nvfp4_wmma(
     # 1. Bound the physical buffers. Whole rows past M or K land beyond them.
     a_buffer = fx.rocdl.make_buffer_tensor(a, max_size=False)
     SCALE_ROWS = k // NVFP4_GROUP_SIZE
-    b_packed_buffer = fx.rocdl.make_buffer_tensor(b_packed, max_size=False)
-    b_scale_buffer = fx.rocdl.make_buffer_tensor(b_scales, max_size=False)
-    # A 64-channel × K64 block keeps all 16-weight scale groups contiguous.
-    packed_groups = fx.flat_divide(b_packed_buffer, (1, 1, 1, 8))
-    scale_groups = fx.flat_divide(b_scale_buffer, (1, 1, 1, 1))
-    group_packed_copy = fx.make_copy_atom(
-        fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER),
-        fx.Uint8,
+    palette_buffer = fx.rocdl.make_buffer_tensor(scale_table, max_size=False)
+    palette_view = fx.make_view(
+        fx.get_iter(palette_buffer), fx.make_layout((256, 4), (4, 1))
     )
-    group_scale_copy = fx.make_copy_atom(
-        fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8
-    )
+    palettes = fx.flat_divide(palette_view, (1, 4))
     c_buffer = fx.rocdl.make_buffer_tensor(c, max_size=False)
     a_global_view = fx.make_view(
         fx.get_iter(a_buffer),
@@ -1157,14 +1150,37 @@ def _rdna3_nvfp4_wmma(
     ):
         # Two K16 groups share one vector weight load and one scale load.
         groups_per_load = 2
-        packed_pairs = fx.flat_divide(b_packed_buffer, (1, 1, 1, 16))
-        scale_pairs = fx.flat_divide(b_scale_buffer, (1, 1, 1, 2))
-        packed_pair_copy = fx.make_copy_atom(
-            fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8
-        )
-        scale_pair_copy = fx.make_copy_atom(
-            fx.rocdl.BufferCopy16b(RIGHT_CACHE_MODIFIER), fx.Uint8
-        )
+
+    # Each physical N64 x K64 panel contains four K16 groups per channel.
+    weight_buffer = fx.rocdl.make_buffer_tensor(b_packed, max_size=False)
+    scale_buffer = fx.rocdl.make_buffer_tensor(b_scales, max_size=False)
+    n_panels = fx.get_scalar(fx.ceil_div(n, 64))
+    k_tiles = fx.get_scalar(fx.ceil_div(k, 64))
+    packed_columns = (64, n_panels)
+    packed_k_groups = (4 // groups_per_load, k_tiles)
+    packed_width = 8 * groups_per_load
+    b_global_view = fx.make_view(
+        fx.get_iter(weight_buffer),
+        fx.make_layout(
+            (packed_columns, packed_k_groups, packed_width),
+            ((32, k_tiles * 2048), (packed_width, 2048), 1),
+        ),
+    )
+    scale_global_view = fx.make_view(
+        fx.get_iter(scale_buffer),
+        fx.make_layout(
+            (packed_columns, packed_k_groups, groups_per_load),
+            ((4, k_tiles * 256), (groups_per_load, 256), 1),
+        ),
+    )
+    REPACKED_K_GROUPS = STAGE_K // NVFP4_GROUP_SIZE
+    loads_k = REPACKED_K_GROUPS // groups_per_load
+    b_global_tiles = fx.flat_divide(
+        b_global_view, (GROUP_TILE_N, loads_k, 8 * groups_per_load)
+    )
+    scale_global_tiles = fx.flat_divide(
+        scale_global_view, (GROUP_TILE_N, loads_k, groups_per_load)
+    )
     if fx.const_expr(HAS_K_TAIL):
         a_coordinates = fx.make_view(
             fx.make_int_tuple((0, 0)), fx.make_identity_layout((m, k))
@@ -1184,19 +1200,25 @@ def _rdna3_nvfp4_wmma(
     c_block_tiles = fx.flat_divide(c_global_view, (BLOCK_M, BLOCK_N))
     blocks_m = fx.ceildiv(m, BLOCK_M)
     blocks_n = (n + BLOCK_N - 1) // BLOCK_N
-    tile_id = fx.block_idx.x // SPLIT_K
-    split_id = fx.block_idx.x % SPLIT_K
+    # Splits are consecutive. Within each row group M advances before N.
+    group_count = fx.ceildiv(blocks_m, GROUP_M)
+    block_layout = fx.make_ordered_layout(
+        (SPLIT_K, GROUP_M * blocks_n, group_count), (0, 1, 2)
+    )
+    block_coords = fx.idx2crd(fx.block_idx.x, block_layout)
+    split_id = fx.get_scalar(block_coords[0])
+    tile_in_group = fx.get_scalar(block_coords[1])
+    first_row = fx.get_scalar(block_coords[2]) * GROUP_M
     if fx.const_expr(GROUP_M == 1):
-        block_row = tile_id // blocks_n
-        block_col = tile_id % blocks_n
+        block_row = first_row
+        block_col = fx.Int32(tile_in_group)
     else:
-        group_size = GROUP_M * blocks_n
-        first_row = (tile_id // group_size) * GROUP_M
         rows_left = blocks_m - first_row
         row_count = (rows_left < GROUP_M).select(rows_left, fx.Int32(GROUP_M))
-        tile_in_group = tile_id % group_size
-        block_row = first_row + tile_in_group % row_count
-        block_col = tile_in_group // row_count
+        row_group_layout = fx.make_ordered_layout((row_count, blocks_n), (0, 1))
+        tile_coords = fx.idx2crd(tile_in_group, row_group_layout)
+        block_row = first_row + fx.get_scalar(tile_coords[0])
+        block_col = fx.Int32(fx.get_scalar(tile_coords[1]))
 
     # Select the complete block output, then this group's output tile.
     c_block_view = fx.slice(c_block_tiles, (None, None, block_row, block_col))
@@ -1283,10 +1305,32 @@ def _rdna3_nvfp4_wmma(
 
     a_global_destination = a_global_thread_copy.retile(a_staging_fragment)
 
+    # A copy slice owns one column and one K16 group (two for paired loads).
+    b_thread_layout = fx.make_ordered_layout((GROUP_TILE_N, loads_k, 1), (1, 0, 2))
+    if fx.const_expr(groups_per_load == 2):
+        weight_atom = fx.make_copy_atom(
+            fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8
+        )
+        scale_atom = fx.make_copy_atom(
+            fx.rocdl.BufferCopy16b(RIGHT_CACHE_MODIFIER), fx.Uint8
+        )
+    else:
+        weight_atom = fx.make_copy_atom(
+            fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER), fx.Uint8
+        )
+        scale_atom = fx.make_copy_atom(
+            fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8
+        )
+    weight_value_layout = fx.make_ordered_layout((1, 1, 8 * groups_per_load), (2, 1, 0))
+    weight_tile, weight_tv = fx.make_layout_tv(b_thread_layout, weight_value_layout)
+    weight_plan = fx.make_tiled_copy(weight_atom, weight_tv, weight_tile)
+    scale_value_layout = fx.make_ordered_layout((1, 1, groups_per_load), (2, 1, 0))
+    scale_tile, scale_tv = fx.make_layout_tv(b_thread_layout, scale_value_layout)
+    scale_plan = fx.make_tiled_copy(scale_atom, scale_tv, scale_tile)
+
     if fx.const_expr(not RIGHT_IN_REGISTERS):
         # Each lane stages whole scale blocks. Adjacent blocks of one column
         # are consecutive within a packed tile and in the stage's LDS layout.
-        REPACKED_K_GROUPS = STAGE_K // NVFP4_GROUP_SIZE
         REPACKED_GROUPS = GROUP_TILE_N * REPACKED_K_GROUPS
         GROUPS_PER_WAVE_GROUP_LOAD = THREADS_PER_GROUP * groups_per_load
         LOADS_PER_THREAD = fx.ceildiv(REPACKED_GROUPS, GROUPS_PER_WAVE_GROUP_LOAD).value
@@ -1339,11 +1383,23 @@ def _rdna3_nvfp4_wmma(
         )
         # gfx11 WMMA duplicates each lane's B column in the other half-wave.
         wave_n = thread_id_in_wave_group // 32 // WAVES_M
-        b_first_column = output_group_col * GROUP_TILE_N + wave_n * MMA_N
-        b_first_column = b_first_column + thread_id_in_wave_group % MMA_N
+        b_first_column = wave_n * MMA_N + thread_id_in_wave_group % MMA_N
     else:
         row_shape, row_strides, _ = b_lds_row_layout
-        b_row_offsets = fx.make_layout(row_shape, row_strides)
+        # Publish one decoded K8 word at a time into the existing LDS layout.
+        b_lds_view = fx.make_view(
+            fx.get_iter(b_group_staging_view),
+            fx.make_layout((row_shape, REPACKED_K_GROUPS, 16), (row_strides, 16, 1)),
+        )
+        b_lds_words = fx.flat_divide(b_lds_view, (GROUP_TILE_N, REPACKED_K_GROUPS, 8))
+        b_lds_thread_layout = fx.make_ordered_layout(
+            (GROUP_TILE_N, REPACKED_K_GROUPS, 1), (1, 0, 2)
+        )
+        b_lds_value_layout = fx.make_ordered_layout((1, 1, 8), (2, 1, 0))
+        b_lds_tile, b_lds_tv = fx.make_layout_tv(
+            b_lds_thread_layout, b_lds_value_layout
+        )
+        b_lds_plan = fx.make_tiled_copy(copy_128b, b_lds_tv, b_lds_tile)
         b_group_staging_tiled = fx.flat_divide(
             b_group_staging_view, (GROUP_TILE_N, MMA_K)
         )
@@ -1363,83 +1419,63 @@ def _rdna3_nvfp4_wmma(
 
         b_r_destination = b_lds2reg_thread_copy.retile(b_r_tile)
 
-    def copy_repacked_group(column, k_group, packed_bytes, scale_byte):
-        packed_source = fx.slice(
-            packed_groups,
-            (0, 0, 0, None, column // 64, k_group // 4, column % 64, k_group % 4),
-        )
-        scale_source = fx.slice(
-            scale_groups,
-            (0, 0, 0, None, column // 64, k_group // 4, column % 64, k_group % 4),
-        )
-        fx.copy(group_packed_copy, packed_source, packed_bytes)
-        fx.copy(group_scale_copy, scale_source, scale_byte)
+    def load_repacked(tile_k, copy_lane):
+        stage = (None, None, None, output_group_col, tile_k, 0)
+        weight_stage = fx.slice(b_global_tiles, stage)
+        scale_stage = fx.slice(scale_global_tiles, stage)
+        weight_copy = weight_plan.get_slice(copy_lane)
+        scale_copy = scale_plan.get_slice(copy_lane)
+        weight_source = weight_copy.partition_S(weight_stage)
+        scale_source = scale_copy.partition_S(scale_stage)
+        codes = fx.make_fragment_like(weight_source)
+        scales = fx.make_fragment_like(scale_source)
 
-    def load_repacked_group(column, k_group):
-        packed_bytes = fx.make_rmem_tensor(NVFP4_GROUP_SIZE // 2, fx.Uint8)
-        scale_byte = fx.make_rmem_tensor(1, fx.Uint8)
+        def load_group():
+            fx.copy(weight_atom, weight_source, weight_copy.retile(codes))
+            fx.copy(scale_atom, scale_source, scale_copy.retile(scales))
+
         if fx.const_expr(HAS_N_TAIL or HAS_K_TAIL):
-            packed_bytes.fill(0)
-            scale_byte.fill(0)
+            coords = fx.idx2crd(copy_lane, b_thread_layout)
+            column = output_group_col * GROUP_TILE_N + fx.get_scalar(coords[0])
+            k_group = (
+                tile_k * REPACKED_K_GROUPS + fx.get_scalar(coords[1]) * groups_per_load
+            )
+            codes.fill(0)
+            scales.fill(0)
             if (column < n) & (k_group < SCALE_ROWS):
-                copy_repacked_group(column, k_group, packed_bytes, scale_byte)
+                load_group()
         else:
-            copy_repacked_group(column, k_group, packed_bytes, scale_byte)
-        return packed_bytes.load().bitcast(fx.Uint32), fx.Uint8(scale_byte[0])
+            load_group()
+        return codes.load().bitcast(fx.Uint32), scales
 
     def load_repacked_registers(tile_k):
         for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):
             column = b_first_column + column_slot * MMA_N * WAVES_N
             for scale_slot in fx.range_constexpr(B_REGISTER_SCALE_SLOTS):
-                words, scale = load_repacked_group(
-                    column, tile_k * B_REGISTER_SCALE_SLOTS + scale_slot
+                copy_lane = fx.get_scalar(
+                    fx.crd2idx((column, scale_slot, 0), b_thread_layout)
                 )
+                words, scales = load_repacked(tile_k, copy_lane)
                 slot = column_slot * B_REGISTER_SCALE_SLOTS + scale_slot
                 b_register_codes[2 * slot] = words[0]
                 b_register_codes[2 * slot + 1] = words[1]
-                b_register_scale_bytes[slot] = scale
+                b_register_scale_bytes[slot] = scales[0]
 
     def load_tiled_stage(tile_k, repacked_words, repacked_scales):
         for load in fx.range_constexpr(LOADS_PER_THREAD):
-            group_id = (
-                thread_id_in_wave_group + load * THREADS_PER_GROUP
-            ) * groups_per_load
-            local_column = group_id // REPACKED_K_GROUPS
-            local_k_group = group_id % REPACKED_K_GROUPS
-            column = output_group_col * GROUP_TILE_N + local_column
-            k_group = tile_k * REPACKED_K_GROUPS + local_k_group
+            copy_lane = thread_id_in_wave_group + load * THREADS_PER_GROUP
             valid = (
                 True
                 if REPACKED_GROUPS % GROUPS_PER_WAVE_GROUP_LOAD == 0
-                else group_id < REPACKED_GROUPS
+                else copy_lane * groups_per_load < REPACKED_GROUPS
             )
             if valid:
                 slot = load * groups_per_load
-                if fx.const_expr(groups_per_load == 2):
-                    coord = (
-                        0,
-                        0,
-                        0,
-                        None,
-                        column // 64,
-                        k_group // 4,
-                        column % 64,
-                        k_group % 4 // 2,
-                    )
-                    packed = fx.make_rmem_tensor(16, fx.Uint8)
-                    scales = fx.make_rmem_tensor(2, fx.Uint8)
-                    fx.copy(packed_pair_copy, fx.slice(packed_pairs, coord), packed)
-                    fx.copy(scale_pair_copy, fx.slice(scale_pairs, coord), scales)
-                    words = packed.load().bitcast(fx.Uint32)
-                    for word in fx.range_constexpr(4):
-                        repacked_words[2 * slot + word] = words[word]
-                    repacked_scales[slot] = scales[0]
-                    repacked_scales[slot + 1] = scales[1]
-                else:
-                    words, scale = load_repacked_group(column, k_group)
-                    repacked_words[2 * slot] = words[0]
-                    repacked_words[2 * slot + 1] = words[1]
-                    repacked_scales[slot] = scale
+                words, scales = load_repacked(tile_k, copy_lane)
+                for word in fx.range_constexpr(2 * groups_per_load):
+                    repacked_words[2 * slot + word] = words[word]
+                for group in fx.range_constexpr(groups_per_load):
+                    repacked_scales[slot + group] = scales[group]
 
     def load_nonempty_stage(tile_k):
         a_block_view = fx.slice(a_block_tiles, (None, None, block_row, tile_k))
@@ -1499,8 +1535,6 @@ def _rdna3_nvfp4_wmma(
         else:
             load_nonempty_stage(tile_k)
 
-    palette_buffer = fx.rocdl.make_buffer_tensor(scale_table, max_size=False)
-    palettes = fx.flat_divide(palette_buffer, (1, 4))
     palette_copy = fx.make_copy_atom(fx.rocdl.BufferCopy128b(), fx.Int32)
 
     if fx.const_expr(PALETTE_IN_LDS):
@@ -1542,7 +1576,7 @@ def _rdna3_nvfp4_wmma(
         hi0, hi1 = fx.Uint32(palette[2]), fx.Uint32(palette[3])
         return lo0, lo1, hi0, hi1
 
-    def publish_tiled_stage(tile_k):
+    def publish_tiled_stage(tile_k, b_lds_plan):
         for load in fx.range_constexpr(LOADS_PER_THREAD):
             first_group = (
                 thread_id_in_wave_group + load * THREADS_PER_GROUP
@@ -1555,13 +1589,13 @@ def _rdna3_nvfp4_wmma(
             if valid:
                 for group in fx.range_constexpr(groups_per_load):
                     group_id = first_group + group
+                    b_lds_copy = b_lds_plan.get_slice(group_id)
                     slot = load * groups_per_load + group
                     lo0, lo1, hi0, hi1 = load_palette_row(repacked_scales[slot])
                     valid_k = None
                     if fx.const_expr(HAS_K_TAIL or HAS_EMPTY_K_STAGES):
-                        k_group = (
-                            tile_k * REPACKED_K_GROUPS + group_id % REPACKED_K_GROUPS
-                        )
+                        coords = fx.idx2crd(group_id, b_lds_thread_layout)
+                        k_group = tile_k * REPACKED_K_GROUPS + fx.get_scalar(coords[1])
                         valid_k = k_group < SCALE_ROWS
                     # The scale row supplies both eight-weight words of this group.
                     for word_slot in fx.range_constexpr(2):
@@ -1569,16 +1603,11 @@ def _rdna3_nvfp4_wmma(
                         decoded = decode_palette_word(
                             word, lo0, lo1, hi0, hi1, element_type, valid_k
                         )
-                        destination = fx.make_view(
-                            fx.get_iter(b_group_staging_view)
-                            + fx.get_scalar(
-                                fx.crd2idx(group_id // REPACKED_K_GROUPS, b_row_offsets)
-                            )
-                            + (group_id % REPACKED_K_GROUPS) * NVFP4_GROUP_SIZE
-                            + word_slot * 8,
-                            fx.make_layout(8, 1),
+                        word_view = fx.slice(
+                            b_lds_words, (None, None, None, 0, 0, word_slot)
                         )
-                        fx.copy(copy_128b, decoded, destination)
+                        b_lds_destination = b_lds_copy.partition_D(word_view)
+                        fx.copy(copy_128b, decoded, b_lds_destination)
 
     def publish_b_registers(tile_k):
         for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):
@@ -1616,7 +1645,7 @@ def _rdna3_nvfp4_wmma(
         if fx.const_expr(RIGHT_IN_REGISTERS):
             publish_b_registers(tile_k)
         else:
-            publish_tiled_stage(tile_k)
+            publish_tiled_stage(tile_k, b_lds_plan)
         lds_barrier()
 
     def compute_stage():
@@ -1829,6 +1858,8 @@ def _launch_nvfp4_wmma(
     BLOCK_N = GROUP_TILE_N * WAVE_GROUPS_N
     THREADS_PER_GROUP = 32 * WAVES_M * WAVES_N
     THREADS_PER_BLOCK = THREADS_PER_GROUP * WAVE_GROUPS * WORKGROUP_SPLIT_K
+    blocks_m = fx.ceildiv(m, BLOCK_M)
+    blocks_n = fx.ceildiv(n, BLOCK_N)
     _rdna3_nvfp4_wmma(
         a,
         b_packed,
@@ -1858,11 +1889,7 @@ def _launch_nvfp4_wmma(
         PALETTE_IN_LDS=PALETTE_IN_LDS,
         PAIRED_WEIGHT_LOADS=PAIRED_WEIGHT_LOADS,
     ).launch(
-        grid=(
-            fx.ceildiv(m, BLOCK_M) * fx.ceildiv(n, BLOCK_N) * SPLIT_K,
-            1,
-            1,
-        ),
+        grid=(blocks_m * blocks_n * SPLIT_K, 1, 1),
         block=(THREADS_PER_BLOCK, 1, 1),
         stream=stream,
     )

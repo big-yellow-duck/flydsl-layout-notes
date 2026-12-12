@@ -345,6 +345,30 @@ def fixed_scale_lookup():
     d.save(f"{BASE}/06-repacked-weights/fixed-scale-lookup")
 
 
+def split_nibbles():
+    d = Diagram(324, "Repack one K8 word without changing its codes")
+    describe(
+        d,
+        "The checkpoint pairs adjacent K positions. Repacking places K0 through K3 "
+        "in low nibbles and K4 through K7 in high nibbles.",
+    )
+    for x, title, step in ((32, "Checkpoint bytes", 1), (516, "Prepared bytes", 4)):
+        d.text(x, 78, title, 21)
+        for byte in range(4):
+            low = 2 * byte if step == 1 else byte
+            high = low + step
+            left = x + 106 + byte * 77
+            d.text(left + 9, 119, f"0x{high}{low}")
+            for row, code in enumerate((low, high)):
+                color = BLUE if code < 4 else GOLD
+                d.cell(left, 153 + row * 47, f"K{code}", color, 77)
+        d.text(x, 164, "Low bits")
+        d.text(x, 211, "High bits")
+    d.arrow(452, 196, 496, 196)
+    d.text(32, 271, "Repeat for K8–K15. Both words still use one block scale.", 20)
+    d.save(f"{FORMAT}/06-repacked-weights/split-nibbles")
+
+
 def tiled_dequant():
     d = Diagram(416, "Follow channel 64, K64–79 from the checkpoint to BF16")
     describe(
@@ -353,15 +377,26 @@ def tiled_dequant():
         "and one scale byte, reads palette row 0x3c, and writes W[64,64:80].",
     )
     d.text(32, 70, "One 64-channel × K64 tile per block. Follow block 3, lane 0.", 20)
-    d.card(32, 110, 418, "Checkpoint row 64", "packed[64,32:40], scales[64,4] = 0x3c", BLUE)
+    d.card(
+        32, 110, 418, "Checkpoint row 64", "packed[64,32:40], scales[64,4] = 0x3c", BLUE
+    )
     d.arrow(459, 151, 494, 151)
-    d.card(506, 110, 422, "Prepared tile (1,1), local row 0", "packed[1,1,0,0:8], scales[1,1,0,0]", GOLD)
+    d.card(
+        506,
+        110,
+        422,
+        "Panel (1,1), local row 0",
+        "packed[1,1,0,0:8], scales[1,1,0,0]",
+        GOLD,
+    )
     d.text(32, 212, "Byte 0x32 holds low code 2 at K64 and high code 3 at K65.", 19)
-    d.card(32, 248, 418, "Palette row 0x3c", "Scale 1.5 and divisor 2 are folded in.", GOLD)
+    d.card(
+        32, 248, 418, "Palette row 0x3c", "Scale 1.5 and divisor 2 are folded in.", GOLD
+    )
     d.arrow(459, 290, 494, 290)
     d.card(506, 248, 422, "Dense BF16 row 64", "W[64,64:66] = [0.75, 1.125]", TEAL)
-    d.text(32, 373, "Lane 0 stores K64–79. Its neighbors skip padded rows and K spans.", 19)
-    d.save(f"{FORMAT}/06-repacked-weights/tiled-dequant")
+    d.text(32, 373, "Lane 0 stores K64–79. Its neighbors skip out-of-bounds spans.", 19)
+    d.save(f"{FORMAT}/07-dequant-lookup/tiled-dequant")
 
 
 def scaled_bf16_word():
@@ -401,5 +436,6 @@ if __name__ == "__main__":
     b_lds_rows()
     channel_pairs()
     fixed_scale_lookup()
+    split_nibbles()
     tiled_dequant()
     scaled_bf16_word()

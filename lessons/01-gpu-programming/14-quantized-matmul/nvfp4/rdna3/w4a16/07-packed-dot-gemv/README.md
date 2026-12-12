@@ -4,7 +4,7 @@ A single activation row uses just one row of a 16-row WMMA tile. The gfx1151 pac
 
 ## Match the two operands
 
-[WMMA lesson 06](../06-repacked-weights/README.md) and [format lesson 06](../../../format/06-repacked-weights/README.md) use the same split-nibble layout. The repacker transforms checkpoint bytes `10 32 54 76` into `40 51 62 73` in hex. Low nibbles carry K0–K3 and high nibbles carry K4–K7. This rearrangement happens once when preparing a layer.
+[WMMA lesson 06](../06-repacked-weights/README.md) and [format lesson 06](../../../format/06-repacked-weights/README.md) use the same split-nibble layout. [Format lesson 07](../../../format/07-dequant-lookup/README.md) prepares the scaled lookup tables used here. The repacker transforms checkpoint bytes `10 32 54 76` into `40 51 62 73` in hex. Low nibbles carry K0–K3 and high nibbles carry K4–K7. This rearrangement happens once when preparing a layer.
 
 The fused kernel loads eight bytes and a scale for each K16 group. The scale indexes one 16-byte row in the BF16 table. For each K8 word, `_decode_word` selects the magnitude bytes, applies the signs and assembles four BF16 pairs.
 
@@ -25,11 +25,21 @@ partial sums through one FP32 LDS exchange, then writes BF16 output.
 
 ## Load register fragments with tiled copies
 
-The kernel defines global views for the activations, packed weights, scale
-bytes, palette and output. `flat_divide` creates the copy and output tiles
+The kernel defines the activation, weight, scale, palette and output views
+inline with `fx.make_view`. As in lesson 06, the packed and scale views share
+the channel and K16 axes. Each dot load takes one group, so the last axis
+holds eight weight bytes or one scale byte. `flat_divide` creates the copy and output tiles
 from those views. A's tiled copy uses the K lane as its thread slice. The
-packed weights and scale bytes use a thread slice indexed by both column
-and K lane. Each plan uses `make_layout_tv` and `make_tiled_copy` to partition
+weight and scale plans share the same slice. For example, with 16 K lanes,
+local column 2 and lane group 3 select slice 35.
+
+```python
+copy_lane = fx.get_scalar(fx.crd2idx((local_column, lane_group, 0), b_thread_layout))
+weight_thread_copy = weight_plan.get_slice(copy_lane)
+scale_thread_copy = scale_plan.get_slice(copy_lane)
+```
+
+Each plan uses `make_layout_tv` and `make_tiled_copy` to partition
 the source, then `retile` to write directly into register fragments.
 `compute_chunk` uses those fragments for the palette lookup, decode and dot.
 With at least five four-row M tiles, A's bounded descriptor supplies zeros for

@@ -30,7 +30,6 @@ def supported_on_device(path):
 
 # Production NVFP4 lessons preserve the backend kernel and launcher names.
 NVFP4_APIS = {
-    "_dequantize_nvfp4_tiles": ("dequantize_repacked_weights", "_launch_dequant"),
     "_rdna3_nvfp4_wmma": ("matmul_nvfp4_repacked", "_launch_nvfp4_wmma"),
     "_rdna3_nvfp4_dot": ("matmul_nvfp4_packed_dot", "_launch_nvfp4_dot"),
 }
@@ -361,16 +360,21 @@ def public_api_checks():
                 ],
                 dtype=torch.bfloat16,
             )[:, :k]
-        elif operation == "dequantize_repacked_weights":
+        elif operation in ("dequantize_repacked_weights", "dequantize_lookup"):
             packed, scales, divisor = module["_trace_inputs"]()
             k = packed.shape[1] * 2
             reference = module["_reference_weights"](
                 packed, scales, divisor, k, scale_is_divisor=True
             )
-            prepared = module["repack_nvfp4_weights"](
-                packed.cuda(), scales.cuda(), divisor.cuda(), scale_is_divisor=True
-            )
-            args = (prepared,)
+            repack = module["repack_nvfp4_weights"]
+            if operation == "dequantize_repacked_weights":
+                args = (repack(packed.cuda(), scales.cuda()), divisor.cuda())
+                kwargs["scale_is_divisor"] = True
+            else:
+                prepared = repack(
+                    packed.cuda(), scales.cuda(), divisor.cuda(), scale_is_divisor=True
+                )
+                args = (prepared,)
         elif operation == "matmul_nvfp4_padded_lds":
             a = torch.zeros((2, 32), dtype=torch.bfloat16, device="cuda")
             a[0, 16] = 1

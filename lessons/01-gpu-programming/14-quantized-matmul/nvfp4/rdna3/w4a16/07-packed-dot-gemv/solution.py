@@ -313,12 +313,6 @@ def _rdna3_nvfp4_dot(
     use_row_bounds = GROUP_TILE_M == 4 and m > 4 * GROUP_TILE_M
     mask_m = not use_row_bounds and m % GROUP_TILE_M != 0 and m > GROUP_TILE_M
 
-    lane = fx.thread_idx.x % 32
-    wave = fx.thread_idx.x // 32
-    wave_k = wave // waves_n
-    wave_n = wave % waves_n
-    lane_k = lane % LANES_PER_COLUMN
-    lane_n = lane // LANES_PER_COLUMN
     columns_per_slot = columns_per_wave * waves_n
     column_slots = GROUP_TILE_N // columns_per_slot
     accumulator_slots = rows_per_wave_m * column_slots
@@ -328,18 +322,6 @@ def _rdna3_nvfp4_dot(
     n_panels = fx.get_scalar(fx.ceil_div(n, 64))
     k_tiles = fx.get_scalar(fx.ceil_div(k, 64))
     k_groups = k // 16
-    blocks_m = fx.get_scalar(fx.ceil_div(m, GROUP_TILE_M))
-    blocks_n = fx.get_scalar(fx.ceil_div(n, GROUP_TILE_N))
-    block_layout = fx.make_ordered_layout((blocks_m, blocks_n), (1, 0))
-    block_coords = fx.idx2crd(fx.block_idx.x, block_layout)
-    output_group_row = fx.get_scalar(block_coords[0])
-    output_group_column = fx.get_scalar(block_coords[1])
-    first_row = output_group_row * GROUP_TILE_M
-    column_start = output_group_column * GROUP_TILE_N
-    local_column = wave_n * columns_per_wave + lane_n
-    first_column = column_start + local_column
-    lane_group = wave_k * LANES_PER_COLUMN + lane_k
-
     # Bind each operand to its full logical view before selecting block tiles.
     a_buffer = fx.rocdl.make_buffer_tensor(a, max_size=False)
     weight_buffer = fx.rocdl.make_buffer_tensor(weights, max_size=False)
@@ -376,6 +358,25 @@ def _rdna3_nvfp4_dot(
         fx.get_iter(a_global_view),
         fx.make_layout((m, k_groups, 16), (k, 16, 1)),
     )
+
+    blocks_m = fx.get_scalar(fx.ceil_div(m, GROUP_TILE_M))
+    blocks_n = fx.get_scalar(fx.ceil_div(n, GROUP_TILE_N))
+    block_layout = fx.make_ordered_layout((blocks_m, blocks_n), (1, 0))
+    block_coords = fx.idx2crd(fx.block_idx.x, block_layout)
+    output_group_row = fx.get_scalar(block_coords[0])
+    output_group_column = fx.get_scalar(block_coords[1])
+    first_row = output_group_row * GROUP_TILE_M
+    column_start = output_group_column * GROUP_TILE_N
+    lane = fx.thread_idx.x % 32
+    wave = fx.thread_idx.x // 32
+    wave_k = wave // waves_n
+    wave_n = wave % waves_n
+    lane_k = lane % LANES_PER_COLUMN
+    lane_n = lane // LANES_PER_COLUMN
+    local_column = wave_n * columns_per_wave + lane_n
+    first_column = column_start + local_column
+    lane_group = wave_k * LANES_PER_COLUMN + lane_k
+
     a_global_tiles = fx.flat_divide(a_k16_view, (1, k_lanes, 16))
     b_global_tiles = fx.flat_divide(b_global_view, (GROUP_TILE_N, k_lanes, 8))
     scale_global_tiles = fx.flat_divide(scale_global_view, (GROUP_TILE_N, k_lanes, 1))
@@ -401,24 +402,25 @@ def _rdna3_nvfp4_dot(
     a_thread_layout = fx.make_ordered_layout((k_lanes, 1), (0, 1))
     a_value_layout = fx.make_ordered_layout((1, 8), (1, 0))
     a_tile, a_tv = fx.make_layout_tv(a_thread_layout, a_value_layout)
-    a_thread_copy = fx.make_tiled_copy(load_a, a_tv, a_tile).get_slice(lane_group)
+    a_plan = fx.make_tiled_copy(load_a, a_tv, a_tile)
+    a_thread_copy = a_plan.get_slice(lane_group)
     a_model = fx.slice(a_global_tiles, (0, None, None, 0, 0, 0))
     a_registers = fx.make_fragment_like(a_thread_copy.partition_S(a_model))
     a_destination = a_thread_copy.retile(a_registers)
 
     # K16 groups come in fours inside each physical K64 tile of the repack.
     b_thread_layout = fx.make_ordered_layout((columns_per_slot, k_lanes, 1), (1, 0, 2))
-    b_value_layout = fx.make_ordered_layout((1, 1, 8), (2, 1, 0))
-    b_tile, b_tv = fx.make_layout_tv(b_thread_layout, b_value_layout)
-    copy_lane = local_column * k_lanes + lane_group
-    weight_thread_copy = fx.make_tiled_copy(load_weight, b_tv, b_tile).get_slice(
-        copy_lane
+    weight_value_layout = fx.make_ordered_layout((1, 1, 8), (2, 1, 0))
+    weight_tile, weight_tv = fx.make_layout_tv(b_thread_layout, weight_value_layout)
+    weight_plan = fx.make_tiled_copy(load_weight, weight_tv, weight_tile)
+    scale_value_layout = fx.make_ordered_layout((1, 1, 1), (2, 1, 0))
+    scale_tile, scale_tv = fx.make_layout_tv(b_thread_layout, scale_value_layout)
+    scale_plan = fx.make_tiled_copy(load_scale, scale_tv, scale_tile)
+    copy_lane = fx.get_scalar(
+        fx.crd2idx((local_column, lane_group, 0), b_thread_layout)
     )
-    s_value_layout = fx.make_ordered_layout((1, 1, 1), (2, 1, 0))
-    s_tile, s_tv = fx.make_layout_tv(b_thread_layout, s_value_layout)
-    scale_thread_copy = fx.make_tiled_copy(load_scale, s_tv, s_tile).get_slice(
-        copy_lane
-    )
+    weight_thread_copy = weight_plan.get_slice(copy_lane)
+    scale_thread_copy = scale_plan.get_slice(copy_lane)
     weight_model = fx.slice(b_global_tiles, (None, None, None, 0, 0, 0))
     scale_model = fx.slice(scale_global_tiles, (None, None, None, 0, 0, 0))
     weight_registers = fx.make_fragment_like(
@@ -467,26 +469,18 @@ def _rdna3_nvfp4_dot(
                 pack_a_pairs(row)
 
     def load_packed_b(k_chunk):
-        weight_source = fx.slice(
-            b_global_tiles, (None, None, None, output_group_column, k_chunk, 0)
-        )
-        scale_source = fx.slice(
-            scale_global_tiles, (None, None, None, output_group_column, k_chunk, 0)
-        )
-        fx.copy(
-            load_weight,
-            weight_thread_copy.partition_S(weight_source),
-            weight_destination,
-        )
-        fx.copy(
-            load_scale, scale_thread_copy.partition_S(scale_source), scale_destination
-        )
+        chunk = (None, None, None, output_group_column, k_chunk, 0)
+        weight_view = fx.slice(b_global_tiles, chunk)
+        scale_view = fx.slice(scale_global_tiles, chunk)
+        weight_source = weight_thread_copy.partition_S(weight_view)
+        scale_source = scale_thread_copy.partition_S(scale_view)
+        fx.copy(load_weight, weight_source, weight_destination)
+        fx.copy(load_scale, scale_source, scale_destination)
 
     def load_scale_palette(scale_byte):
         scale = fx.Int32(scale_byte) & 255
-        fx.copy(
-            load_palette, fx.slice(palette_rows, (0, None, scale, 0)), palette_registers
-        )
+        palette_source = fx.slice(palette_rows, (0, None, scale, 0))
+        fx.copy(load_palette, palette_source, palette_registers)
         return palette_registers.load().bitcast(fx.Uint32)
 
     def compute_chunk(first_k_group):
