@@ -28,6 +28,14 @@ def supported_on_device(path):
     return supports_lesson(path, arch)
 
 
+# Production NVFP4 lessons preserve the backend kernel and launcher names.
+NVFP4_APIS = {
+    "_dequantize_nvfp4_tiles": ("dequantize_repacked_weights", "_launch_dequant"),
+    "_rdna3_nvfp4_wmma": ("matmul_nvfp4_repacked", "_launch_nvfp4_wmma"),
+    "_rdna3_nvfp4_dot": ("matmul_nvfp4_packed_dot", "_launch_nvfp4_dot"),
+}
+
+
 def kernels(tree):
     return [
         node
@@ -167,9 +175,12 @@ def structure():
                     for fn in functions.values()
                 ), (path, kernel.name)
                 continue
-            assert operation in functions and "_launch_" + operation in functions, path
+            operation, launcher = NVFP4_APIS.get(
+                kernel.name, (operation, "_launch_" + operation)
+            )
+            assert operation in functions and launcher in functions, path
             assert not functions[operation].decorator_list, path
-            bridge = functions["_launch_" + operation]
+            bridge = functions[launcher]
             assert any(ast.unparse(d) == "flyc.jit" for d in bridge.decorator_list), (
                 path
             )
@@ -224,7 +235,7 @@ def public_api_checks():
             print("Check passed:", path.relative_to(LESSONS), flush=True)
             continue
         kernel = kernel_nodes[0]
-        operation = kernel.name[1:]
+        operation = NVFP4_APIS.get(kernel.name, (kernel.name[1:], None))[0]
         launch = module[operation]
         if "out" not in inspect.signature(launch).parameters:
             module["solve"]()
@@ -360,10 +371,7 @@ def public_api_checks():
                 packed.cuda(), scales.cuda(), divisor.cuda(), scale_is_divisor=True
             )
             args = (prepared,)
-        elif operation in {
-            "matmul_nvfp4_padded_lds",
-            "matmul_nvfp4_repacked",
-        }:
+        elif operation == "matmul_nvfp4_padded_lds":
             a = torch.zeros((2, 32), dtype=torch.bfloat16, device="cuda")
             a[0, 16] = 1
             a[1, 15:17] = 1
@@ -376,10 +384,7 @@ def public_api_checks():
                 device="cuda",
             )
             multiplier = torch.tensor(0.5, device="cuda")
-            if operation.endswith("_repacked"):
-                args = (a, module["repack_nvfp4_weights"](packed, scales), multiplier)
-            else:
-                args = (a, packed, scales, multiplier)
+            args = (a, packed, scales, multiplier)
             reference = torch.tensor([[0.75, 1.0], [1.25, 2.0]], dtype=a.dtype)
         elif operation in ("dequantize_nvfp4", "matmul_nvfp4_w4a16"):
             a, b_packed, b_scales, b_tensor_scale = module["_trace_inputs"]()

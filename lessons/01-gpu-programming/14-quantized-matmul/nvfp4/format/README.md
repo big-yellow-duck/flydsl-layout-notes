@@ -11,7 +11,7 @@ The format exercises write a dense BF16 matrix `W[N,K]`. Follow channel 0 across
 | [03 · Decode eight weights with a register LUT](03-register-lut/README.md) | Decode four packed bytes with two permutes and store eight BF16 values with one 128-bit copy. |
 | [04 · Decode the E4M3FN scale with bit operations](04-e4m3-scale/README.md) | Build FP32 bits directly and check the exceptional encodings. |
 | [05 · Reuse one scale across two words](05-scale-reuse/README.md) | Compare eight and 16 weights per lane, then tune block size and aligned copies. |
-| [06 · Decode repacked weights to BF16](06-repacked-weights/README.md) | Tile the fixed-scale checkpoint weights and select already-scaled BF16 values from a lookup table. |
+| [06 · Decode repacked weights to BF16 or FP16](06-repacked-weights/README.md) | Split K8 words into two K4 halves and reuse one lookup table row per K16 group. |
 
 [Standalone decoder timings and ISA](results/README.md)
 

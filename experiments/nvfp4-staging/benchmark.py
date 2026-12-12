@@ -1,6 +1,7 @@
 """Compare lesson 04 dispatch with load-time NVFP4 weight preparation on gfx1151."""
 
 import argparse
+import atexit
 import ctypes
 import json
 import runpy
@@ -43,6 +44,21 @@ def prep_time(fn):
         samples.append(start.elapsed_time(end))
         del result
     return statistics.median(samples)
+
+
+def historical_repacked():
+    """Load the channel-pair and fixed-scale APIs used by the original sweeps."""
+    revision = "3bdc680a9e220c2000a41819f5cd4b2a855d0d4e"
+    lesson = NV / "06-repacked-weights/solution.py"
+    source = subprocess.check_output(
+        ["git", "show", f"{revision}:{lesson.relative_to(ROOT)}"], cwd=ROOT
+    )
+    # FlyDSL may inspect the file when it compiles a new shape.
+    directory = tempfile.TemporaryDirectory()
+    atexit.register(directory.cleanup)
+    path = Path(directory.name) / "solution.py"
+    path.write_bytes(source)
+    return runpy.run_path(str(path))
 
 
 def historical_kernels(directory):

@@ -9,10 +9,19 @@ from functools import partial
 from pathlib import Path
 
 import torch
-from benchmark import NV, decoder, fmt, graph, prep_time, profiler_control, tuned
+from benchmark import (
+    NV,
+    decoder,
+    fmt,
+    graph,
+    historical_repacked,
+    prep_time,
+    profiler_control,
+    tuned,
+)
 
 lds = runpy.run_path(str(NV / "05-lds-bank-conflicts/solution.py"))
-repacked = runpy.run_path(str(NV / "06-repacked-weights/solution.py"))
+repacked = historical_repacked()
 MODES = ("baseline", "padding", "padding_swizzle")
 
 
