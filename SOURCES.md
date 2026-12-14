@@ -731,6 +731,12 @@ The gfx1151 follow-up evaluated 326 MXFP8 candidates over seven shapes and 409 N
 
 The early BF16 lesson READMEs use the synchronized host-clock `1024³` run on the same Radeon 8060S environment. Each median comes from five batches of 20 launches with warm inputs and preallocated output. The Torch control matches each stage's physical B layout. [Fixed-series measurements](lessons/01-gpu-programming/13-matmul/README.md#measured-1024-cubed-progression)
 
+## BF16 MoE course (2026-12-14)
+
+The [seven GPU lessons](lessons/01-gpu-programming/15-bf16-moe/README.md) use the [vLLM v0.32.0 modular expert handoff](https://github.com/vllm-project/vllm/blob/v0.32.0/vllm/model_executor/layers/fused_moe/runner/moe_runner.py#L571-L585). The [CPU reference](lessons/01-gpu-programming/15-bf16-moe/00-naive/reference.py) also includes routing and renormalization. The projection counts use [Qwen3.5-35B-A3B dimensions](https://huggingface.co/Qwen/Qwen3.5-35B-A3B/blob/main/config.json). The fixtures use synthetic weights.
+
+Validated all seven standalone exercises and their public launchers on AMD Radeon 860M Graphics (gfx1152) with FlyDSL 0.4.1 and PyTorch 2.13.0+rocm10.1.0. For a separate integration check, generated synthetic weights with `make_inputs(16, 2048, 256, 512, 8)` from the CPU reference. Computed top-8 routing on CPU for the first row and for all 16 rows. All seven default GPU paths agreed with the full PyTorch layer at `atol=0.008`, `rtol=0.018` for both batches. [Benchmark conditions and samples](lessons/01-gpu-programming/15-bf16-moe/results/README.md#seven-lesson-comparison)
+
 ## BF16 MoE validation (2026-11-27)
 
 [Lesson 15](lessons/01-gpu-programming/15-bf16-moe/README.md) implements routed SwiGLU inference with BF16 operands and FP32 dot and token accumulations. It uses the staging and tail patterns from the [BF16 mixed-width lesson](lessons/01-gpu-programming/13-matmul/15-edge-load-widths/README.md). The grouped kernel partitions coordinate tensors and LDS views with native tiled-copy plans. Expert grouping uses a GPU histogram, prefix calculation, and scatter. The fused stage applies activation and route scales while the FP32 accumulators are live. [FlyDSL layout system guide](https://rocm.docs.amd.com/projects/FlyDSL/en/latest/layout_system_guide.html) · [vLLM expert assignment reference](https://docs.vllm.ai/en/stable/api/vllm/model_executor/layers/fused_moe/fused_moe/)
@@ -739,7 +745,7 @@ Checked on the Radeon 8060S (`gfx1151`) with FlyDSL 0.4.1 and PyTorch 2.13.0+roc
 
 The vLLM contract update uses the v0.32.0 Triton argument order, weight layout, and BF16 rounding points. All three stages passed the Torch reference at Qwen3.5-35B-A3B expert dimensions with synthetic 1-token and 16-token inputs and top-8 routing, on a Radeon 860M (`gfx1152`) with FlyDSL 0.4.1 and PyTorch 2.13.0+rocm10.1.0. [vLLM Triton implementation](https://github.com/vllm-project/vllm/blob/v0.32.0/vllm/model_executor/layers/fused_moe/fused_moe.py) · [Lesson contract](lessons/01-gpu-programming/15-bf16-moe/README.md)
 
-The three standalone references start from router weights and hidden states. On the same Radeon 860M, the naive and grouped kernels and all fused dispatch and accumulation variants passed against the Torch reference at the Qwen3.5-35B-A3B expert dimensions for 1 and 16 tokens, with top‑8 routes computed from synthetic router weights. The vLLM comparison uses the published source for its modular handoff. [vLLM MoE runner](https://github.com/vllm-project/vllm/blob/v0.32.0/vllm/model_executor/layers/fused_moe/runner/moe_runner.py#L571-L585)
+In this earlier three-stage version, the standalone references started from router weights and hidden states. On the same Radeon 860M, the naive and grouped kernels and all fused dispatch and accumulation variants passed against the Torch reference at the Qwen3.5-35B-A3B expert dimensions for 1 and 16 tokens, with top‑8 routes computed from synthetic router weights. The vLLM comparison uses the published source for its modular handoff. [vLLM MoE runner](https://github.com/vllm-project/vllm/blob/v0.32.0/vllm/model_executor/layers/fused_moe/runner/moe_runner.py#L571-L585)
 
 ### Channel-packed MXFP4 B staging
 

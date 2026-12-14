@@ -1,10 +1,12 @@
 """Compare BF16 MoE with fixed inputs, preallocated FlyDSL scratch, and paired timings."""
 
 import argparse
+import contextlib
 import importlib.metadata
 import importlib.util
 import json
 import math
+import os
 import random
 import statistics
 import sys
@@ -18,6 +20,10 @@ STAGES = {
     "naive": "00-naive",
     "grouped": "01-grouped-wmma",
     "fused": "02-fused",
+    "decode": "03-decode",
+    "prefill": "04-prefill",
+    "schedule": "05-expert-scheduling",
+    "adaptive": "06-adaptive-dispatch",
 }
 DEFAULT_CASES = [
     (1, 512, 32, 384, 2, "balanced"),
@@ -161,7 +167,7 @@ def callbacks(lessons, shape, gpu, cpu_ids, out, tune, vllm):
         options = {} if options is None else options
         config = options.get("config")
         bm = config.block_m if config else 16
-        if module is fused:
+        if module is not naive and module is not grouped:
             spec = module._workspace_spec(
                 shape,
                 bm,
@@ -189,6 +195,10 @@ def callbacks(lessons, shape, gpu, cpu_ids, out, tune, vllm):
     add("fused-auto", fused)
     add("direct-wmma", fused, options={"dispatch": "direct-wmma"})
     add("gemv-4", fused, options={"dispatch": "gemv", "k_lanes": 4})
+    add("decode", lessons["decode"], options={"dispatch": "gemv"})
+    add("prefill", lessons["prefill"], options={"dispatch": "grouped"})
+    add("schedule", lessons["schedule"], options={"dispatch": "grouped"})
+    add("adaptive", lessons["adaptive"])
     if tune:
         for name in ("wide", "prefetch", "narrow", "m32", "k64", "mixed", "group-m"):
             gate, down = configs(fused, name)
@@ -227,6 +237,7 @@ def prepare_graphs(
     launches, output, expected, ids, changed_ids, changed_expected, nodes
 ):
     graphs = {}
+    errors = {}
     for name, (launch, dynamic) in launches.items():
         output.fill_(float("nan"))
         result = launch()
@@ -249,8 +260,19 @@ def prepare_graphs(
         result.fill_(float("nan"))
         graph.replay()
         check(result, expected, name)
+        if name in ("adaptive", "vllm-triton"):
+            # Both methods see the same reference. Record the stricter lesson
+            # tolerance separately from the existing per-backend pass checks.
+            delta = (result.float() - expected.float()).abs()
+            errors[name] = {
+                "max_abs": delta.max().item(),
+                "mean_abs": delta.mean().item(),
+                "outside_lesson_tolerance": int(
+                    (delta > 0.008 + 0.018 * expected.float().abs()).sum().item()
+                ),
+            }
         graphs[name] = (graph, result)
-    return graphs
+    return graphs, errors
 
 
 def timings(launches, iterations, work_per_call, rounds, seed):
@@ -310,9 +332,23 @@ def run_case(lessons, case, args):
     launches = callbacks(lessons, shape, gpu, inputs[4], output, args.tune, args.vllm)
     if args.only:
         launches = {name: launches[name] for name in args.only}
-    graphs = prepare_graphs(
+    graphs, errors = prepare_graphs(
         launches, output, expected, gpu[4], changed, changed_expected, args.nodes
     )
+    metadata = {}
+    if "adaptive" in launches:
+        metadata["adaptive_path"] = lessons["adaptive"]._dispatch(shape, "auto")
+    if "vllm-triton" in launches:
+        from vllm.model_executor.layers.fused_moe import fused_moe
+
+        # BF16 unquantized experts use a None configuration dtype.
+        if hasattr(fused_moe, "has_configured_moe_config"):
+            metadata["vllm_tuned_or_override"] = fused_moe.has_configured_moe_config(
+                gpu[2].shape, None, shape[0]
+            )
+            metadata["vllm_config"] = fused_moe.try_get_optimal_moe_config(
+                gpu[1].shape, gpu[2].shape, shape[-1], None, shape[0]
+            )
     methods = {}
     all_samples = {}
     for mode, launchers, work_per_call in (
@@ -356,6 +392,8 @@ def run_case(lessons, case, args):
         "shape": list(shape),
         "routing": routing,
         "route_stats": route_stats(inputs[4], shape[2], 16),
+        **metadata,
+        "graph_error": errors,
         "timing_method": methods,
         "median_us": medians,
         "samples_us": all_samples,
@@ -384,7 +422,9 @@ def main():
     torch.set_num_threads(4)
     torch.cuda.init()
     details = {
+        "device": torch.cuda.get_device_name(0),
         "gpu": torch.cuda.get_device_properties(0).gcnArchName,
+        "hsa_override_gfx_version": os.getenv("HSA_OVERRIDE_GFX_VERSION"),
         "torch": torch.__version__,
         "hip": torch.version.hip,
         "flydsl": importlib.metadata.version("flydsl"),
@@ -397,8 +437,16 @@ def main():
             run_case(lessons, case, args) for case in (args.cases or DEFAULT_CASES)
         ],
     }
-    print(json.dumps(details, indent=2))
+    if args.vllm:
+        import triton
+
+        details["triton"] = triton.__version__
+    return details
 
 
 if __name__ == "__main__":
-    main()
+    # Imported backends can emit messages during initialization. Preserve
+    # stdout for the machine-readable report.
+    with contextlib.redirect_stdout(sys.stderr):
+        report = main()
+    print(json.dumps(report, indent=2))

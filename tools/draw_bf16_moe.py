@@ -89,7 +89,81 @@ def epilogues():
     d.save(f"{ASSETS}/02-fused/epilogues")
 
 
+def course_figures():
+    d = Diagram(324, "One token, two selected experts")
+    d.card(33, 75, 250, "Router logits", "[2, 1, 0]", BLUE)
+    d.arrow(290, 118, 329, 118)
+    d.card(338, 75, 280, "Top two after softmax", "IDs 0, 1  /  0.7311, 0.2689", GOLD)
+    d.arrow(626, 118, 656, 118)
+    d.card(664, 75, 264, "Weighted sum", "[1.2656, 0.1963]", TEAL)
+    d.text(33, 192, "Expert 0", 20)
+    d.text(33, 246, "Expert 1", 20)
+    for y, row, weight, result in [
+        (180, "[1.4609, 0]", "0.7311", "[1.0703, 0]"),
+        (234, "[0.7305, 0.7305]", "0.2689", "[0.1963, 0.1963]"),
+    ]:
+        d.cell(155, y, row, BLUE, 225)
+        d.cell(398, y, "× " + weight, GOLD, 172)
+        d.arrow(583, y + 21, 642, y + 21)
+        d.cell(658, y, result, TEAL, 270)
+    d.save(f"{ASSETS}/00-naive/router")
+    d = Diagram(270, "Decode · four adjacent lanes per output channel")
+    for lane in range(8):
+        x = 33 + 112 * lane
+        color = BLUE if lane < 4 else TEAL
+        d.cell(x, 78, f"Lane {lane}", color, 105)
+        d.cell(x, 130, f"K {lane % 4}, {lane % 4 + 4}", color, 105)
+    d.text(33, 202, "Channel 0  /  lane 0 stores", 19)
+    d.text(481, 202, "Channel 1  /  lane 4 stores", 19)
+    d.save(f"{ASSETS}/03-decode/lanes")
+    d = Diagram(320, "Prefill · four K stages for a dot of length 97")
+    for i, label in enumerate(("0–31", "32–63", "64–95", "96 + padding")):
+        x = 33 + i * 225
+        d.cell(x, 76, label, BLUE, 210)
+        d.cell(x, 132, f"Publish stage {i}", TEAL, 210)
+        d.cell(x, 188, f"Compute {i}", GOLD, 210)
+    d.text(
+        33,
+        258,
+        "Before computing stage 0 from LDS, load stage 1 into registers. Publish it afterward.",
+        18,
+    )
+    d.save(f"{ASSETS}/04-prefill/stages")
+    d = Diagram(326, "Scheduling · 70 routes for expert 0 and 4 for expert 1")
+    for i, rows in enumerate([16, 16, 16, 16, 6, 4]):
+        x = 33 + 149 * i
+        color = BLUE if i < 4 else GOLD if i == 4 else TEAL
+        d.cell(x, 76, f"Tile {i}", color, 139)
+        d.cell(x, 128, f"{rows} rows", color, 139)
+    d.text(33, 196, "Expert 0, group of four", 19)
+    d.text(629, 196, "Tail", 19)
+    d.text(778, 196, "Expert 1", 19)
+    d.text(
+        33,
+        258,
+        "With two column tiles, the first eight blocks visit tiles 0–3 twice, once per column tile.",
+        18,
+    )
+    d.save(f"{ASSETS}/05-expert-scheduling/groups")
+    d = Diagram(300, "Dispatch · 32 experts and two routes per token")
+    for i, (t, h, path) in enumerate(
+        [(2, 1024, "GEMV"), (2, 1025, "Direct WMMA"), (3, 1024, "Grouped WMMA")]
+    ):
+        x = 33 + 300 * i
+        d.card(
+            x,
+            78,
+            280,
+            f"T = {t}, H = {h}, I = 64",
+            f"{t * 2} routes",
+            (BLUE, GOLD, TEAL)[i],
+        )
+        d.cell(x, 189, path, (BLUE, GOLD, TEAL)[i], 280)
+    d.save(f"{ASSETS}/06-adaptive-dispatch/paths")
+
+
 if __name__ == "__main__":
     routes()
     worklist()
     epilogues()
+    course_figures()

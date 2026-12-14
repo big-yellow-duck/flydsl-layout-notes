@@ -2,7 +2,7 @@
 
 Each gate/up workgroup already holds two FP32 accumulators for matching output positions. Round both to BF16 in registers, apply SwiGLU, and store the BF16 activation that down projection consumes. This removes the gate/up scratch, its write and read, and the standalone activation launch.
 
-Each dispatch path takes the same expert inputs that vLLM supplies after routing. The correctness check starts with hidden states and learned router weights, computes the routes once per case, and feeds them to every dispatch variant. The Torch reference covers the same forward pass from router logits to the weighted sum. [Router walkthrough and vLLM comparison](../00-naive/README.md#match-the-steps-to-vllm)
+The [full reference](../00-naive/reference.py) explains how the router chooses the experts. Here the PyTorch reference and FlyDSL launcher receive the same preselected IDs and weights. [vLLM handoff](../00-naive/README.md#match-the-steps-to-vllm)
 
 ![Gate/up accumulators flow through a SwiGLU epilogue and down accumulators are weighted before token reduction](../../../../assets/01-gpu-programming/15-bf16-moe/02-fused/epilogues.svg)
 
@@ -18,14 +18,14 @@ A workgroup in the direct GEMV path handles one route and a slice of output chan
 
 ## Practice
 
-Fill in `value` in the slot reduction. Use the current route ID and output channel to read the contribution that already includes the routing weight.
+In [practice.py](practice.py), complete TODO 1 for `value` in the slot reduction. Use the current route ID and output channel to read the contribution that already includes the routing weight.
 
 ```bash
 pixi run python lessons/01-gpu-programming/15-bf16-moe/02-fused/practice.py
 pixi run python lessons/01-gpu-programming/15-bf16-moe/02-fused/solution.py
 ```
 
-The starter reports `Practice not finished` until the read is filled. The [solution](solution.py) checks grouped, direct WMMA, GEMV, and atomic variants and prints the router-driven output and the fixed-route output column.
+The starter reports `Practice not finished` until the read is filled. The [solution](solution.py) checks grouped, direct WMMA, GEMV, and atomic variants and prints the two-token output and the fixed-route column `[0.73046875, 5.28125, 4.28125]`. See the [seven-lesson comparison](../results/README.md#seven-lesson-comparison) for the cost of grouping and fusion.
 
 ## Revision question
 
@@ -37,4 +37,4 @@ The down workgroups add their route contributions to the current accumulator. St
 
 </details>
 
-[Previous · Grouped WMMA](../01-grouped-wmma/README.md) · [Lesson index](../README.md)
+[Previous · Grouped WMMA](../01-grouped-wmma/README.md) · [Lesson index](../README.md) · [Next · Decode](../03-decode/README.md)

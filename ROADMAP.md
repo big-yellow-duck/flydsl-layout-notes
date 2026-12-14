@@ -100,7 +100,7 @@ The main skinny path is **09 → 10 → 10a → 10b → 10c → 11 → 12 → 13
 
 ## 15 · BF16 MoE
 
-[Lesson 15](lessons/01-gpu-programming/15-bf16-moe/README.md) follows a route from its expert assignment through SwiGLU and the token sum. It moves from scalar dot products to GPU worklist construction and grouped WMMA, then fuses activation and routing weights into the projections. The fused stage compares deterministic slot reduction, FP32 atomic accumulation, and direct GEMV for sparse decode. [gfx1151 measurements](lessons/01-gpu-programming/15-bf16-moe/results/README.md)
+[Lesson 15](lessons/01-gpu-programming/15-bf16-moe/README.md) follows a route from its expert assignment through SwiGLU and the token sum. It moves from scalar dot products to GPU worklist construction and grouped WMMA, then fuses activation and routing weights into the projections. The next four lessons teach adjacent-lane GEMV, prefetch for prefill, expert-local tile scheduling and shape-based dispatch. [Seven-stage comparison](lessons/01-gpu-programming/15-bf16-moe/results/README.md#seven-lesson-comparison) · [gfx1151 measurements](lessons/01-gpu-programming/15-bf16-moe/results/README.md)
 
 ## 16 · Attention
 

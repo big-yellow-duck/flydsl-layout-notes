@@ -154,7 +154,7 @@ In [BF16 matmul stage 16](lessons/01-gpu-programming/13-matmul/16-right-register
 
 ### Routed expert tiles
 
-[BF16 MoE](lessons/01-gpu-programming/15-bf16-moe/README.md) uses the same tiled-copy plan to partition the LDS destination and its identity coordinate view. The coordinate selects a worklist row and K position. Look up the original route ID to find the token row to gather, then use `flat_divide` and `slice` to select the K chunk. B's expert view keeps its physical row stride when split into gate and up views.
+[BF16 MoE](lessons/01-gpu-programming/15-bf16-moe/README.md) uses the same tiled-copy plan to partition the LDS destination and its identity coordinate view. The coordinate selects a worklist row and K position. Look up the original route ID to find the token row to gather, then use `flat_divide` and `slice` to select the K chunk. B's expert view keeps its physical row stride when split into gate and up views. In [decode](lessons/01-gpu-programming/15-bf16-moe/03-decode/README.md), adjacent lanes share a dot. For four K lanes, use `fx.shuffle_xor(value, distance, 32)` at distances 1 and 2 and let K lane zero store the sum.
 
 For direct GEMV, decode a thread with `idx2crd` on the `(wave, K lane, column)` layout. With four K lanes and eight columns per wave, `fx.shuffle_xor` with offsets 8 and 16 joins the four partial dots while preserving each lane's column.
 
