@@ -699,6 +699,12 @@ The earlier K-major scale-reuse kernel groups staging rows by their scale slot a
 
 ### RDNA 4 NVFP4 decode
 
+[NVFP4 K16 scaling](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/format/09-scaled-dequant/README.md) uses the shared E4M3FN scale decoder. [Deferred scaling](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/format/10-fp8-wmma/README.md) follows the [AMD RDNA 4 WMMA layout](https://gpuopen.com/learn/using_matrix_core_amd_rdna4/). Verified on Radeon AI PRO R9700 (gfx1201) with FlyDSL 0.4.1. The emitted instruction was `v_wmma_f32_16x16x16_fp8_fp8`.
+
+[RDNA 4 NVFP4 W4A8](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/01-fused-matmul/README.md) adapts [RDNA 3 repacked WMMA lesson 06](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/06-repacked-weights/solution.py) and keeps its Apache-2.0 attribution. The [AMD R9700 specifications](https://www.amd.com/en/products/graphics/workstations/radeon-ai-pro/ai-9000-series/amd-radeon-ai-pro-r9700.html) supply the dense FP8 and bandwidth ceilings. The [measurements](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/01-fused-matmul/results/README.md) use FlyDSL 0.4.1 on gfx1201.
+
+[Packed FP8 dot GEMV](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/02-packed-dot-gemv/README.md) adapts [RDNA 3 lesson 07](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/07-packed-dot-gemv/README.md) to the [LLVM GFX12 FP8 dot4 instruction](https://releases.llvm.org/23.1.0/docs/AMDGPU/AMDGPUAsmGFX12.html). [R9700 measurements](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/02-packed-dot-gemv/results/README.md) use FlyDSL 0.4.1 on gfx1201.
+
 [RDNA 4 NVFP4 decode](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/format/README.md) uses the [NVIDIA NVFP4 format](https://docs.nvidia.com/deeplearning/transformer-engine/user-guide/examples/fp8_primer.html) and the [MXFP4 register lookup](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna4/w4a8/03-fused-dequant-matmul/README.md). Verified with FlyDSL 0.4.1 on Radeon AI PRO R9700 (gfx1201).
 
 ### Standalone NVFP4 checkpoint decode (2026-12-02)

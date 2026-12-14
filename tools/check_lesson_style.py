@@ -30,7 +30,9 @@ def supported_on_device(path):
 
 # Production NVFP4 lessons preserve the backend kernel and launcher names.
 NVFP4_APIS = {
+    "_rdna4_nvfp4_wmma": ("matmul_nvfp4_repacked", "_launch_nvfp4_wmma"),
     "_rdna3_nvfp4_wmma": ("matmul_nvfp4_repacked", "_launch_nvfp4_wmma"),
+    "_rdna4_nvfp4_dot": ("matmul_nvfp4_packed_dot", "_launch_nvfp4_dot"),
     "_rdna3_nvfp4_dot": ("matmul_nvfp4_packed_dot", "_launch_nvfp4_dot"),
 }
 
@@ -273,6 +275,24 @@ def public_api_checks():
             inputs = module["trace_inputs"]()
             args = tuple(tensor.cuda() for tensor in inputs)
             reference = module["reference"](*inputs)
+        elif operation in (
+            "dequantize_scaled",
+            "matmul_nvfp4_fp8",
+            "matmul_nvfp4_repacked",
+            "matmul_nvfp4_packed_dot",
+        ):
+            packed = torch.full((16, 16), 0x22, dtype=torch.uint8, device="cuda")
+            scales = torch.tensor([[0x38, 0x3C]] * 16, dtype=torch.uint8, device="cuda")
+            args = (packed, scales, torch.tensor([0.5], device="cuda"))
+            if operation == "dequantize_scaled":
+                reference = torch.tensor([[0.5] * 16 + [0.75] * 16] * 16).bfloat16()
+            else:
+                a = torch.ones(16, 32, device="cuda").to(torch.float8_e4m3fn)
+                args = (a, *args)
+                reference = torch.full((16, 16), 20.0)
+                if operation in ("matmul_nvfp4_repacked", "matmul_nvfp4_packed_dot"):
+                    args = (a, module["repack_nvfp4_weights"](*args[1:]))
+                    reference = reference.bfloat16()
         elif operation == "decode_fp8":
             packed = torch.full((2, 16), 0x91, dtype=torch.uint8, device="cuda")
             scales = torch.full((2, 2), 0x38, dtype=torch.uint8, device="cuda")

@@ -1,7 +1,11 @@
 # NVFP4
 
-Start with [the shared format lessons](format/README.md) for packed FP4 weights and the two levels of scaling. After lesson 05, choose [RDNA 3 scaled BF16 and FP16](rdna3/format/README.md) or [RDNA 4 unscaled FP8](rdna4/format/README.md).
+Start with [the shared format lessons](format/README.md) for packed FP4 weights and the two levels of scaling. After lesson 05, choose [RDNA 3 scaled BF16 and FP16](rdna3/format/README.md) or [RDNA 4 FP8 decode, scaled BF16 and FP8 WMMA](rdna4/format/README.md).
 
 The [RDNA 3 and RDNA 3.5 W4A16 lessons](rdna3/w4a16/README.md) compare checkpoint-native decoding and fused BF16 WMMA. The published matmul measurements use gfx1151.
+
+The [RDNA 4 W4A8 lesson](rdna4/w4a8/README.md) carries the repacked WMMA schedule into FP8 and applies the tensor multiplier at the BF16 store. [R9700 tuning and roofline](rdna4/w4a8/01-fused-matmul/results/README.md)
+
+[Packed FP8 dot GEMV](rdna4/w4a8/02-packed-dot-gemv/README.md) splits K across lanes for small batches. [Compare dot4 and WMMA](rdna4/w4a8/02-packed-dot-gemv/results/README.md) on both projection shapes.
 
 [Quantized matmul](../README.md)

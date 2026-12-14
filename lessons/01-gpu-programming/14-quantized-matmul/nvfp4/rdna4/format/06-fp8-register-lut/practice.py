@@ -12,6 +12,7 @@ def _lookup(word):
     low, high = fx.Uint32(0x3C383000), fx.Uint32(0x4C484440)
     # TODO 1. Fill in selectors. See the lesson README.
     selectors = None
+    selectors = word & 0x07070707
     if selectors is None:
         raise NotImplementedError("Fill in selectors.")
     even = fx.Uint32(fx.rocdl.perm_b32(high, low, selectors)) | (

@@ -420,6 +420,31 @@ def scaled_bf16_word():
     )
 
 
+def fp8_panels():
+    d = Diagram(343, "Reorder the padded rows into four contiguous panels")
+    describe(
+        d, "Each cell holds 32 bytes. Follow the first two rows of the first N panel."
+    )
+    for y, label, entries in (
+        (94, "Before transpose", [(0, 0), (0, 1), (1, 0), (1, 1)]),
+        (198, "After copying", [(0, 0), (1, 0), (2, 0), (3, 0)]),
+    ):
+        d.text(32, y + 12, label, 19)
+        for i, (row, tile) in enumerate(entries):
+            x = 225 + i * 177
+            d.cell(x, y, f"Row {row}, K{tile * 64}", GOLD if tile else TEAL, 171)
+            d.text(x + 15, y + 52, f"Byte {32 * i}", 17)
+    d.text(
+        32,
+        298,
+        "Row 0, K64 moves from byte 32 to byte 2048, after all 64 rows of K0–63.",
+        20,
+    )
+    d.save(
+        "01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/format/07-repacked-weights/panels"
+    )
+
+
 def fp8_words():
     base = "01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/format"
     for lesson, title, left, right in [
@@ -435,12 +460,6 @@ def fp8_words():
             "Split bytes are 41 d9 62 fb",
             "Low nibbles give 30 b0 38 bc",
         ),
-        (
-            "08-dequant-lookup",
-            "One lane owns a complete K16 group",
-            "Word 0 fills registers 0 and 1",
-            "Word 1 fills registers 2 and 3",
-        ),
     ]:
         d = Diagram(308, title)
         describe(
@@ -453,8 +472,55 @@ def fp8_words():
         d.card(493, 192, 435, "Output bytes 0–7", "30 b0 38 bc 40 c4 48 cc", BLUE)
         d.save(f"{base}/{lesson}/fp8")
 
+    d = Diagram(332, "One lane reads two K8 words from the same panel")
+    describe(
+        d, "Block (0, 0), lane 0. Read each row from left to right, in hexadecimal."
+    )
+    for x, title, word, regs in (
+        (32, "Panel bytes 0–3", "41 d9 62 fb", ("30 b0 38 bc", "40 c4 48 cc")),
+        (493, "Panel bytes 4–7", "50 c8 73 ea", ("00 80 3c b8", "44 c0 4c c8")),
+    ):
+        d.card(x, 78, 435, title, word, BLUE)
+        for i, data in enumerate(regs):
+            reg = (0 if x == 32 else 2) + i
+            d.card(
+                x + 222 * i, 181, 213, f"Register {reg}", data, TEAL if i == 0 else GOLD
+            )
+    d.text(32, 287, "One 128-bit store writes registers 0–3 to row 0, K0–15.", 20)
+    d.save(f"{base}/08-dequant-lookup/fp8")
+
+
+def nvfp4_scaling():
+    base = "01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/format"
+    for lesson, title, left, right, result in (
+        (
+            "09-scaled-dequant",
+            "Scale each weight before the BF16 store",
+            "16 copies of 1 × 0.5 = 0.5",
+            "16 copies of 1 × 0.75 = 0.75",
+            "Row 0 holds sixteen 0.5 values followed by sixteen 0.75 values.",
+        ),
+        (
+            "10-fp8-wmma",
+            "Scale each FP32 partial before adding it",
+            "Dot product 16 × 0.5 = 8",
+            "Dot product 16 × 0.75 = 12",
+            "For an activation row of ones, C[0,0] = 8 + 12 = 20.",
+        ),
+    ):
+        d = Diagram(343, title)
+        describe(d, "Channel 0 has code 2 throughout. The tensor multiplier is 0.5.")
+        d.card(32, 78, 435, "K0–15    •    scale byte 0x38", "1 × 0.5 = 0.5", BLUE)
+        d.card(493, 78, 435, "K16–31    •    scale byte 0x3c", "1.5 × 0.5 = 0.75", GOLD)
+        d.card(32, 183, 435, "Group 0", left, TEAL)
+        d.card(493, 183, 435, "Group 1", right, TEAL)
+        d.text(32, 294, result, 20)
+        d.save(f"{base}/{lesson}/scaling")
+
 
 if __name__ == "__main__":
+    nvfp4_scaling()
+    fp8_panels()
     fp8_words()
     vector_groups()
     checkpoint_rows()

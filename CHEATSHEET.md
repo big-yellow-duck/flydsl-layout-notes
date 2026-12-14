@@ -78,15 +78,19 @@ Each lane supplies eight E4M3FN values per operand for a 16×16×16 WMMA. Lanes 
 
 For exact checkpoint weights, scale each K32 WMMA partial in FP32 (lessons 03–09), or fold group exponents into E5M2 and restore a common factor per output channel (lessons 10–12). [Lossless folded weights](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna4/w4a8/10-folded-scales/README.md)
 
-### NVFP4 W4A16 weights
+### NVFP4 weights and K16 scaling
 
-[RDNA 4 NVFP4 decode](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/format/README.md) uses E4M3FN magnitude bytes `00 30 38 3c 40 44 48 4c`. Move the nibble sign to bit 7. Keep each K16 scale and the tensor multiplier separate.
+[RDNA 4 NVFP4 decode](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/format/README.md) uses E4M3FN magnitude bytes `00 30 38 3c 40 44 48 4c`. Move the nibble sign to bit 7. For [scaled BF16](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/format/09-scaled-dequant/README.md), multiply each decoded value by the group scale and tensor multiplier before rounding. For [FP8 WMMA](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/format/10-fp8-wmma/README.md), start each K16 partial at zero and accumulate `partial * scale[n,g] * multiplier` in FP32.
+
+For [W4A8](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/01-fused-matmul/README.md), prepare weight and scale panels together with `weights = repack_nvfp4_weights(packed, scales, tensor_scale)`, then call `matmul_nvfp4_repacked(a, weights)`. Each lane supplies two 32-bit registers per FP8 operand and holds eight FP32 outputs per WMMA atom.
 
 For checkpoint rows `W[N,K]`, read the nibble of `packed[n, k // 2]` and the E4M3FN byte at `scales[n, k // 16]`. Apply the block scale before the FP32 tensor multiplier. A full group reads nine bytes of weights and scales and writes 32 bytes of BF16 output. [Standalone NVFP4 format](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/format/README.md)
 
 The unfused matmul contracts K through the transposed view of dense BF16 `W`. The fused matmul reuses one decoded scale across two LUT words and feeds the tile directly to WMMA. [NVFP4 W4A16 matmul](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/README.md)
 
 For fused NVFP4 inference, checkpoint rows can use an eight-BF16 LDS pad or a padded row swizzle. Both RDNA 3 standalone panel decoders use split-nibble 4D panels covering 64 × 64 weights by default. Lesson 06 takes a runtime multiplier with `dequantize_repacked_weights(prepared, tensor_scale)`. Lesson 07 binds it during preparation and calls `dequantize_lookup(prepared)` with a 4 KiB table per dtype. [NVFP4 LDS staging](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/05-lds-bank-conflicts/README.md) · [NVFP4 repacked weights](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/06-repacked-weights/README.md) · [Repacked weights](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/format/06-repacked-weights/README.md) · [Dequant lookup](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/format/07-dequant-lookup/README.md)
+
+On gfx1201, [packed FP8 dot GEMV](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/02-packed-dot-gemv/README.md) decodes eight packed bytes into four FP8 words. Chain four `llvm.amdgcn.dot4.f32.fp8.fp8` calls starting at FP32 zero. Multiply the partial by its K16 scale before adding to the running sum. Reduce across K lanes, then apply the tensor multiplier once.
 
 ### MXFP8 block scales
 
