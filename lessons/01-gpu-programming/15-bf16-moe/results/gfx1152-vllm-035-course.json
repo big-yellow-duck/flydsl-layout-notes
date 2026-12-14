@@ -1,0 +1,540 @@
+{
+  "device": "AMD Radeon 860M Graphics",
+  "gpu": "gfx1151",
+  "torch": "2.13.0+rocm10.1.0",
+  "hip": "7.16.26385",
+  "flydsl": "0.4.1",
+  "vllm": "0.35.0+rocm101",
+  "triton": "3.8.0",
+  "seed": 15,
+  "graph_invocations_per_capture": 3,
+  "iterations": 8,
+  "rounds": 5,
+  "cases": [
+    {
+      "shape": [
+        1,
+        512,
+        32,
+        384,
+        2
+      ],
+      "routing": "balanced",
+      "route_stats": {
+        "active_experts": 2,
+        "mean_rows_per_active_expert": 1.0,
+        "max_rows_per_expert": 1,
+        "padding_fraction": 0.9375
+      },
+      "adaptive_path": "gemv",
+      "vllm_tuned_or_override": false,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 16,
+        "BLOCK_SIZE_N": 64,
+        "BLOCK_SIZE_K": 128,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 4,
+        "num_stages": 2
+      },
+      "graph_error": {
+        "adaptive": {
+          "max_abs": 0.0,
+          "mean_abs": 0.0,
+          "outside_lesson_tolerance": 0
+        },
+        "vllm-triton": {
+          "max_abs": 0.0,
+          "mean_abs": 0.0,
+          "outside_lesson_tolerance": 0
+        }
+      },
+      "timing_method": {
+        "graph": "gpu-event",
+        "direct": "gpu-event"
+      },
+      "median_us": {
+        "graph": {
+          "adaptive": 64.768,
+          "vllm-triton": 78.26
+        },
+        "direct": {
+          "adaptive": 204.914,
+          "vllm-triton": 164.058
+        }
+      },
+      "samples_us": {
+        "graph": {
+          "adaptive": [
+            66.51329000790913,
+            63.58616550763448,
+            64.76833422978719,
+            64.66645995775859,
+            69.77275013923645
+          ],
+          "vllm-triton": [
+            102.06091403961182,
+            77.6374985774358,
+            77.35366622606914,
+            78.26033234596252,
+            79.63962356249492
+          ]
+        },
+        "direct": {
+          "adaptive": [
+            221.96950018405914,
+            196.3914930820465,
+            204.91375029087067,
+            205.78287541866302,
+            203.96199822425842
+          ],
+          "vllm-triton": [
+            168.37124526500702,
+            147.65487611293793,
+            164.05825316905975,
+            166.124626994133,
+            159.90050137043
+          ]
+        }
+      }
+    },
+    {
+      "shape": [
+        8,
+        512,
+        32,
+        384,
+        2
+      ],
+      "routing": "balanced",
+      "route_stats": {
+        "active_experts": 16,
+        "mean_rows_per_active_expert": 1.0,
+        "max_rows_per_expert": 1,
+        "padding_fraction": 0.9375
+      },
+      "adaptive_path": "grouped",
+      "vllm_tuned_or_override": false,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 16,
+        "BLOCK_SIZE_N": 64,
+        "BLOCK_SIZE_K": 128,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 4,
+        "num_stages": 2
+      },
+      "graph_error": {
+        "adaptive": {
+          "max_abs": 0.000244140625,
+          "mean_abs": 8.940696716308594e-08,
+          "outside_lesson_tolerance": 0
+        },
+        "vllm-triton": {
+          "max_abs": 0.000244140625,
+          "mean_abs": 8.940696716308594e-08,
+          "outside_lesson_tolerance": 0
+        }
+      },
+      "timing_method": {
+        "graph": "gpu-event",
+        "direct": "gpu-event"
+      },
+      "median_us": {
+        "graph": {
+          "adaptive": 581.954,
+          "vllm-triton": 294.469
+        },
+        "direct": {
+          "adaptive": 662.711,
+          "vllm-triton": 317.394
+        }
+      },
+      "samples_us": {
+        "graph": {
+          "adaptive": [
+            610.8025312423706,
+            577.4114529291788,
+            588.1875356038412,
+            581.953763961792,
+            581.8915367126465
+          ],
+          "vllm-triton": [
+            289.86624876658124,
+            294.636865456899,
+            294.46903864542645,
+            292.60637362798053,
+            304.6056230862935
+          ]
+        },
+        "direct": {
+          "adaptive": [
+            662.7112627029419,
+            671.307384967804,
+            655.8670997619629,
+            662.3431444168091,
+            689.7459030151367
+          ],
+          "vllm-triton": [
+            380.930632352829,
+            315.88223576545715,
+            361.6895079612732,
+            310.79012155532837,
+            317.39386916160583
+          ]
+        }
+      }
+    },
+    {
+      "shape": [
+        64,
+        512,
+        32,
+        384,
+        2
+      ],
+      "routing": "balanced",
+      "route_stats": {
+        "active_experts": 32,
+        "mean_rows_per_active_expert": 4.0,
+        "max_rows_per_expert": 4,
+        "padding_fraction": 0.75
+      },
+      "adaptive_path": "grouped",
+      "vllm_tuned_or_override": false,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 32,
+        "BLOCK_SIZE_N": 64,
+        "BLOCK_SIZE_K": 128,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 4,
+        "num_stages": 2
+      },
+      "graph_error": {
+        "adaptive": {
+          "max_abs": 0.00390625,
+          "mean_abs": 2.5080516934394836e-06,
+          "outside_lesson_tolerance": 0
+        },
+        "vllm-triton": {
+          "max_abs": 0.00390625,
+          "mean_abs": 2.5080516934394836e-06,
+          "outside_lesson_tolerance": 0
+        }
+      },
+      "timing_method": {
+        "graph": "gpu-event",
+        "direct": "gpu-event"
+      },
+      "median_us": {
+        "graph": {
+          "adaptive": 1028.546,
+          "vllm-triton": 626.308
+        },
+        "direct": {
+          "adaptive": 1060.43,
+          "vllm-triton": 752.518
+        }
+      },
+      "samples_us": {
+        "graph": {
+          "adaptive": [
+            996.7876275380453,
+            1046.5929508209229,
+            1030.8349927266438,
+            1028.5456975301106,
+            1022.6027965545654
+          ],
+          "vllm-triton": [
+            562.0042085647583,
+            611.8528445561727,
+            626.3079245885214,
+            647.189180056254,
+            644.6548700332642
+          ]
+        },
+        "direct": {
+          "adaptive": [
+            1137.643575668335,
+            1102.4912595748901,
+            1060.4299306869507,
+            1015.449047088623,
+            1049.0158796310425
+          ],
+          "vllm-triton": [
+            840.2461409568787,
+            752.5176405906677,
+            794.7606444358826,
+            601.0555028915405,
+            587.169349193573
+          ]
+        }
+      }
+    },
+    {
+      "shape": [
+        256,
+        512,
+        32,
+        384,
+        2
+      ],
+      "routing": "balanced",
+      "route_stats": {
+        "active_experts": 32,
+        "mean_rows_per_active_expert": 16.0,
+        "max_rows_per_expert": 16,
+        "padding_fraction": 0.0
+      },
+      "adaptive_path": "grouped",
+      "vllm_tuned_or_override": false,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "graph_error": {
+        "adaptive": {
+          "max_abs": 0.0078125,
+          "mean_abs": 1.903623342514038e-06,
+          "outside_lesson_tolerance": 0
+        },
+        "vllm-triton": {
+          "max_abs": 0.0078125,
+          "mean_abs": 1.903623342514038e-06,
+          "outside_lesson_tolerance": 0
+        }
+      },
+      "timing_method": {
+        "graph": "gpu-event",
+        "direct": "gpu-event"
+      },
+      "median_us": {
+        "graph": {
+          "adaptive": 1138.915,
+          "vllm-triton": 821.925
+        },
+        "direct": {
+          "adaptive": 1071.428,
+          "vllm-triton": 748.168
+        }
+      },
+      "samples_us": {
+        "graph": {
+          "adaptive": [
+            1112.256368001302,
+            1138.914664586385,
+            1136.0158920288086,
+            1143.38485399882,
+            1167.2178109486897
+          ],
+          "vllm-triton": [
+            734.7420851389567,
+            821.9254016876221,
+            822.972853978475,
+            824.1020043691,
+            813.7638568878174
+          ]
+        },
+        "direct": {
+          "adaptive": [
+            1179.6287298202515,
+            1017.0745849609375,
+            1104.2659282684326,
+            962.344229221344,
+            1071.427822113037
+          ],
+          "vllm-triton": [
+            933.0328702926636,
+            748.7867474555969,
+            748.1681108474731,
+            743.1461215019226,
+            697.669506072998
+          ]
+        }
+      }
+    },
+    {
+      "shape": [
+        256,
+        512,
+        32,
+        384,
+        2
+      ],
+      "routing": "skewed",
+      "route_stats": {
+        "active_experts": 32,
+        "mean_rows_per_active_expert": 16.0,
+        "max_rows_per_expert": 208,
+        "padding_fraction": 0.42857142857142855
+      },
+      "adaptive_path": "grouped",
+      "vllm_tuned_or_override": false,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "graph_error": {
+        "adaptive": {
+          "max_abs": 0.0078125,
+          "mean_abs": 2.2680615074932575e-06,
+          "outside_lesson_tolerance": 0
+        },
+        "vllm-triton": {
+          "max_abs": 0.0078125,
+          "mean_abs": 2.2680615074932575e-06,
+          "outside_lesson_tolerance": 0
+        }
+      },
+      "timing_method": {
+        "graph": "gpu-event",
+        "direct": "gpu-event"
+      },
+      "median_us": {
+        "graph": {
+          "adaptive": 1208.183,
+          "vllm-triton": 890.908
+        },
+        "direct": {
+          "adaptive": 1198.79,
+          "vllm-triton": 860.944
+        }
+      },
+      "samples_us": {
+        "graph": {
+          "adaptive": [
+            1159.8791281382244,
+            1208.1831296284993,
+            1128.58780225118,
+            1260.382890701294,
+            1330.5485248565674
+          ],
+          "vllm-triton": [
+            862.4269167582194,
+            890.9080028533936,
+            907.6317946116129,
+            861.5520000457764,
+            914.5181973775228
+          ]
+        },
+        "direct": {
+          "adaptive": [
+            1506.252408027649,
+            1249.105453491211,
+            1168.3963537216187,
+            1191.5773153305054,
+            1198.7895965576172
+          ],
+          "vllm-triton": [
+            1046.401023864746,
+            1044.3910360336304,
+            860.9437346458435,
+            828.9061188697815,
+            828.7257552146912
+          ]
+        }
+      }
+    },
+    {
+      "shape": [
+        1,
+        1024,
+        64,
+        768,
+        4
+      ],
+      "routing": "balanced",
+      "route_stats": {
+        "active_experts": 4,
+        "mean_rows_per_active_expert": 1.0,
+        "max_rows_per_expert": 1,
+        "padding_fraction": 0.9375
+      },
+      "adaptive_path": "gemv",
+      "vllm_tuned_or_override": false,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 16,
+        "BLOCK_SIZE_N": 64,
+        "BLOCK_SIZE_K": 128,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 4,
+        "num_stages": 2
+      },
+      "graph_error": {
+        "adaptive": {
+          "max_abs": 0.0,
+          "mean_abs": 0.0,
+          "outside_lesson_tolerance": 0
+        },
+        "vllm-triton": {
+          "max_abs": 0.00390625,
+          "mean_abs": 8.386373519897461e-05,
+          "outside_lesson_tolerance": 0
+        }
+      },
+      "timing_method": {
+        "graph": "gpu-event",
+        "direct": "gpu-event"
+      },
+      "median_us": {
+        "graph": {
+          "adaptive": 317.981,
+          "vllm-triton": 334.283
+        },
+        "direct": {
+          "adaptive": 339.106,
+          "vllm-triton": 346.526
+        }
+      },
+      "samples_us": {
+        "graph": {
+          "adaptive": [
+            314.78307644526166,
+            311.8492166201274,
+            2677.4470011393228,
+            968.6318238576254,
+            317.9807464281718
+          ],
+          "vllm-triton": [
+            342.33983357747394,
+            326.7405430475871,
+            5277.2111892700195,
+            334.2830340067546,
+            322.3339120546977
+          ]
+        },
+        "direct": {
+          "adaptive": [
+            375.39151310920715,
+            343.0457413196564,
+            339.10587430000305,
+            330.36574721336365,
+            326.64623856544495
+          ],
+          "vllm-triton": [
+            445.68613171577454,
+            349.0457534790039,
+            341.6593670845032,
+            346.52599692344666,
+            346.3318645954132
+          ]
+        }
+      }
+    }
+  ],
+  "physical_arch": "gfx1152",
+  "hsa_override_gfx_version": "11.5.1",
+  "image": "vllm/vllm-openai-rocm@sha256:6735b43d690efc66934ccd55485913b68350de626b832b07cd27f53763256ea7"
+}

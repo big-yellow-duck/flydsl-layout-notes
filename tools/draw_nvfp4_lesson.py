@@ -1,4 +1,6 @@
-"""Reproduce the NVFP4 lesson figures."""
+"""Reproduce the NVFP4 lesson and experiment figures."""
+
+from pathlib import Path
 
 from draw_lesson_visuals import BLUE, GOLD, TEAL, Diagram
 from draw_wave_tiles import describe
@@ -122,7 +124,7 @@ def decoder_traffic():
     d.card(304, 92, 265, "Read 1 byte", "One E4M3FN scale.", GOLD)
     d.card(593, 92, 335, "Write 32 bytes", "16 BF16 values.", TEAL)
     d.text(32, 208, "Count the shared FP32 tensor scale once per matrix.", 19)
-    d.save(f"{FORMAT}/06-tune-dequant/decoder-traffic")
+    d.save(f"{FORMAT}/05-scale-reuse/decoder-traffic")
 
 
 def scale_boundary():
@@ -343,6 +345,80 @@ def fixed_scale_lookup():
     d.save(f"{BASE}/06-repacked-weights/fixed-scale-lookup")
 
 
+def split_nibbles():
+    d = Diagram(324, "Repack one K8 word without changing its codes")
+    describe(
+        d,
+        "The checkpoint pairs adjacent K positions. Repacking places K0 through K3 "
+        "in low nibbles and K4 through K7 in high nibbles.",
+    )
+    for x, title, step in ((32, "Checkpoint bytes", 1), (516, "Prepared bytes", 4)):
+        d.text(x, 78, title, 21)
+        for byte in range(4):
+            low = 2 * byte if step == 1 else byte
+            high = low + step
+            left = x + 106 + byte * 77
+            d.text(left + 9, 119, f"0x{high}{low}")
+            for row, code in enumerate((low, high)):
+                color = BLUE if code < 4 else GOLD
+                d.cell(left, 153 + row * 47, f"K{code}", color, 77)
+        d.text(x, 164, "Low bits")
+        d.text(x, 211, "High bits")
+    d.arrow(452, 196, 496, 196)
+    d.text(32, 271, "Repeat for K8–K15. Both words still use one block scale.", 20)
+    d.save(f"{FORMAT}/06-repacked-weights/split-nibbles")
+
+
+def tiled_dequant():
+    d = Diagram(416, "Follow channel 64, K64–79 from the checkpoint to BF16")
+    describe(
+        d,
+        "At N65 and K80, block 3 selects tile (1,1). Lane 0 copies eight weight bytes "
+        "and one scale byte, reads palette row 0x3c, and writes W[64,64:80].",
+    )
+    d.text(32, 70, "One 64-channel × K64 tile per block. Follow block 3, lane 0.", 20)
+    d.card(
+        32, 110, 418, "Checkpoint row 64", "packed[64,32:40], scales[64,4] = 0x3c", BLUE
+    )
+    d.arrow(459, 151, 494, 151)
+    d.card(
+        506,
+        110,
+        422,
+        "Panel (1,1), local row 0",
+        "packed[1,1,0,0:8], scales[1,1,0,0]",
+        GOLD,
+    )
+    d.text(32, 212, "Byte 0x32 holds low code 2 at K64 and high code 3 at K65.", 19)
+    d.card(
+        32, 248, 418, "Palette row 0x3c", "Scale 1.5 and divisor 2 are folded in.", GOLD
+    )
+    d.arrow(459, 290, 494, 290)
+    d.card(506, 248, 422, "Dense BF16 row 64", "W[64,64:66] = [0.75, 1.125]", TEAL)
+    d.text(32, 373, "Lane 0 stores K64–79. Its neighbors skip out-of-bounds spans.", 19)
+    d.save(f"{FORMAT}/07-dequant-lookup/tiled-dequant")
+
+
+def scaled_bf16_word():
+    d = Diagram(368, "Split nibbles keep each run of four weights in K order")
+    describe(d, "Block 0, lane 1 reads channel 0, K16–31. Follow the first word.")
+    for y, label, values, color in (
+        (83, "Checkpoint bytes", ("0x10", "0x32", "0x54", "0x76"), BLUE),
+        (137, "Prepared bytes", ("0x40", "0x51", "0x62", "0x73"), GOLD),
+        (191, "Low-nibble K", ("16", "17", "18", "19"), TEAL),
+        (245, "High-nibble K", ("20", "21", "22", "23"), TEAL),
+    ):
+        d.text(32, y + 9, label, 20)
+        for slot, value in enumerate(values):
+            d.cell(274 + 165 * slot, y, value, color, 155)
+    d.text(32, 310, "At K19, code 3 selects magnitude 1.5 in palette row 0x3c.", 19)
+    d.text(32, 337, "1.5 × 1.5 ÷ 2 = 1.125. The BF16 bytes are 0x90 and 0x3f.", 19)
+    d.save(
+        Path(__file__).resolve().parents[1]
+        / "experiments/nvfp4-staging/standalone-scaled-bf16-lut/word-decode"
+    )
+
+
 if __name__ == "__main__":
     vector_groups()
     checkpoint_rows()
@@ -360,3 +436,6 @@ if __name__ == "__main__":
     b_lds_rows()
     channel_pairs()
     fixed_scale_lookup()
+    split_nibbles()
+    tiled_dequant()
+    scaled_bf16_word()

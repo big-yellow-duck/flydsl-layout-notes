@@ -131,6 +131,7 @@ def _launch_dequantize_words(
     k: fx.Constexpr,
     stream: fx.Stream,
 ):
+    assert k > 0 and k % GROUP_SCALE_WIDTH == 0, "NVFP4 requires complete K16 groups"
     blocks_k = fx.ceildiv(k, BLOCK_K).value
     _dequantize_words(packed, scales, tensor_scale, out, n, k).launch(
         grid=(n * blocks_k, 1, 1),

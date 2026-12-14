@@ -1,7 +1,5 @@
 """Decode two MXFP4 weights per lane from one packed byte."""
 
-import math
-
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
@@ -24,8 +22,8 @@ def _dequantize_layout(
     k: fx.Constexpr,
 ):
     # Packed bytes and scale groups both advance along K within one channel.
-    packed_width = fx.ceildiv(k, WEIGHTS_PER_BYTE).value
-    scale_groups = fx.ceildiv(k, WEIGHTS_PER_SCALE).value
+    packed_width = k // WEIGHTS_PER_BYTE
+    scale_groups = k // WEIGHTS_PER_SCALE
     b_packed_global_view = fx.make_view(
         fx.get_iter(b_packed), fx.make_layout((n, packed_width), (packed_width, 1))
     )
@@ -89,13 +87,12 @@ def _dequantize_layout(
     scale_source = thread_scale_copy.partition_S(scale_block)
     output_destination = thread_output_copy.partition_D(output_block)
 
-    # A valid low-nibble weight implies that both source bytes exist.
+    # An active lane owns both weights because K contains complete K32 groups.
     first_weight = block_col * BLOCK_WEIGHTS + lane * WEIGHTS_PER_BYTE
     if first_weight < k:
         packed_register = fx.make_fragment_like(packed_source)
         scale_register = fx.make_fragment_like(scale_source)
         output_register = fx.make_fragment_like(output_destination)
-        store_valid = fx.make_fragment_like(output_destination, dtype=fx.Boolean)
         fx.copy(byte_atom, packed_source, packed_register)
         fx.copy(byte_atom, scale_source, scale_register)
 
@@ -116,10 +113,8 @@ def _dequantize_layout(
             )
             scaled = (scale_byte == 255).select(fx.Float32(float("nan")), scaled)
             output_register[nibble] = scaled.to(fx.BFloat16)
-            # For an odd K, only the low nibble of the last byte is valid.
-            store_valid[nibble] = first_weight + nibble < k
 
-        fx.copy(weight_atom, output_register, output_destination, pred=store_valid)
+        fx.copy(weight_atom, output_register, output_destination)
 
 
 @flyc.jit
@@ -131,6 +126,7 @@ def _launch_dequantize_layout(
     k: fx.Constexpr,
     stream: fx.Stream,
 ):
+    assert k > 0 and k % WEIGHTS_PER_SCALE == 0, "MXFP4 requires complete K32 groups"
     _dequantize_layout(b_packed, b_scales, out, n, k).launch(
         grid=(n * fx.ceildiv(k, BLOCK_WEIGHTS), 1, 1),
         block=(BLOCK_THREADS, 1, 1),
@@ -140,8 +136,8 @@ def _launch_dequantize_layout(
 
 def dequantize_layout(b_packed, b_scales, k):
     """Decode each channel to BF16 with one packed byte per lane."""
-    if type(k) is not int or k <= 0:
-        raise ValueError("k must be a positive integer")
+    if type(k) is not int or k <= 0 or k % WEIGHTS_PER_SCALE:
+        raise ValueError("k must be a positive multiple of 32")
     if torch.version.hip is None:
         raise RuntimeError("This lesson requires ROCm")
     for tensor in (b_packed, b_scales):
@@ -154,9 +150,9 @@ def dequantize_layout(b_packed, b_scales, k):
     if b_packed.ndim != 2 or b_packed.shape[0] == 0:
         raise ValueError("b_packed must be 2D with at least one output channel")
     n = b_packed.shape[0]
-    if b_packed.shape != (n, math.ceil(k / 2)) or b_scales.shape != (
+    if b_packed.shape != (n, k // WEIGHTS_PER_BYTE) or b_scales.shape != (
         n,
-        math.ceil(k / 32),
+        k // WEIGHTS_PER_SCALE,
     ):
         raise ValueError("Packed weights and scales must match the logical shape")
 
@@ -169,23 +165,23 @@ def dequantize_layout(b_packed, b_scales, k):
 
 
 def solve():
-    """Check the scale transition and an odd tail in a second K tile."""
+    """Check scale transitions and a complete group in a partial second GPU tile."""
     for k, scale_bytes, expected in (
         (
-            33,
+            64,
             [[126, 128], [127, 125]],
-            [[0.5, 0.75] * 16 + [2.0], [2.0, 3.0] * 16 + [0.5]],
+            [[0.5, 0.75] * 16 + [2.0, 3.0] * 16, [2.0, 3.0] * 16 + [0.5, 0.75] * 16],
         ),
         (
-            65,
+            96,
             [[126, 128, 127], [127, 125, 129]],
             [
-                [0.5, 0.75] * 16 + [2.0, 3.0] * 16 + [1.0],
-                [2.0, 3.0] * 16 + [0.5, 0.75] * 16 + [8.0],
+                [0.5, 0.75] * 16 + [2.0, 3.0] * 16 + [1.0, 1.5] * 16,
+                [2.0, 3.0] * 16 + [0.5, 0.75] * 16 + [8.0, 12.0] * 16,
             ],
         ),
     ):
-        packed_width = math.ceil(k / 2)
+        packed_width = k // WEIGHTS_PER_BYTE
         b_packed = torch.tensor(
             [[0x32] * packed_width, [0x54] * packed_width],
             dtype=torch.uint8,
@@ -197,7 +193,7 @@ def solve():
             actual.cpu(), torch.tensor(expected, dtype=torch.bfloat16), rtol=0, atol=0
         )
 
-    return "Decoded (2, 33) and (2, 65). Their final columns are [2.0, 0.5] and [1.0, 8.0]."
+    return "Decoded (2, 64) and (2, 96). The last scale groups start with [2.0, 0.5] and [1.0, 8.0]."
 
 
 if __name__ == "__main__":

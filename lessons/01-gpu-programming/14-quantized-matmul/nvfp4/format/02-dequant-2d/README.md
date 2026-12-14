@@ -24,7 +24,7 @@ Slice each tiled view at the same `(block_row, block_col)`. Then divide the sele
 
 Follow lane 8 of flat block 1, which maps to channel 1 and K tile 0. It owns weights 16 and 17 and reads packed byte `[1,8] = 0x54`. The low nibble decodes to 2.0. Scale slot `[1,1] = 0x01` is the smallest positive E4M3FN subnormal, `2⁻⁹`. With tensor multiplier 0.5, the lane writes `W[1,16] = 2⁻⁹ = 0.001953125`. The high nibble is 3.0 and the lane writes `W[1,17] = 0.0029296875`. In the scalar path, lanes 16 and 17 write those weights separately.
 
-At `(N,K)=(256,3072)`, the capstone benchmark measured 14.78 µs with one scalar weight per lane and 10.47 µs with one byte per lane. Both paths use 64-thread blocks and the same arithmetic decoder. [Standalone timings](../06-tune-dequant/timings.md)
+At `(N,K)=(256,3072)`, the earlier arithmetic sweep measured 14.78 µs with one scalar weight per lane and 10.47 µs with one byte per lane. Both paths use 64-thread blocks and the same arithmetic decoder. [Archived full-block samples](../results/gfx1151-dequant-full-blocks.json)
 
 ## Practice
 

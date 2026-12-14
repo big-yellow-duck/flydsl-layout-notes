@@ -17,7 +17,7 @@ STAGES = {
     "lut": HERE / "results/baselines/fused-lut/solution.py",
     "scale-reuse": HERE / "03-fused-dequant-matmul/solution.py",
 }
-SHAPES = ((2, 9, 17), (16, 1024, 8192), (31, 1025, 8193), (512, 512, 512))
+SHAPES = ((2, 9, 32), (16, 1024, 8192), (31, 1025, 8208), (512, 512, 512))
 TUNING = runpy.run_path(str(HERE.parents[2] / "tuning.py"))
 
 
@@ -83,14 +83,23 @@ def main():
     args = parser.parse_args()
     if args.beam < 1:
         parser.error("--beam must be positive")
+    names = args.stage or ("scale-reuse", "lut", "arithmetic")
+    needs_full_blocks = "scale-reuse" in names
+    # Use the archived geometries to seed the corresponding whole-block shapes.
+    small_n_seeds = {
+        (m, n, ((k + 15) // 16) * 16 if needs_full_blocks else k): (m, n, k)
+        for m, n, k in TUNING["SMALL_N_SHAPES"]
+    }
     shapes = list(map(tuple, args.shape)) if args.shape else list(SHAPES)
     if args.small_n:
-        shapes = list(dict.fromkeys([*shapes, *TUNING["SMALL_N_SHAPES"]]))
+        shapes = list(dict.fromkeys([*shapes, *small_n_seeds]))
     if any(min(shape) < 1 for shape in shapes):
         parser.error("M, N and K must be positive")
 
+    if needs_full_blocks and any(k % 16 for _, _, k in shapes):
+        parser.error("The scale-reuse stage requires K divisible by 16")
+
     torch.set_num_threads(1)
-    names = args.stage or ("scale-reuse", "lut", "arithmetic")
     stages = {name: runpy.run_path(str(STAGES[name])) for name in names}
     report = {
         "device": torch.cuda.get_device_name(0),
@@ -117,11 +126,11 @@ def main():
             if not args.independent:
                 if primary is not None:
                     seeds = transferred_configs(lesson, primary)
-                elif shape in TUNING["SMALL_N_SHAPES"] and len(stages) > 1:
+                elif shape in small_n_seeds and len(stages) > 1:
                     stage_name = "reuse" if name == "scale-reuse" else name
                     seeds = TUNING["small_n_configs"](
                         lesson["Config"],
-                        shape,
+                        small_n_seeds[shape],
                         f"nvfp4-{stage_name}",
                         allow_direct_a=True,
                     )

@@ -7,7 +7,7 @@ import os
 import re
 import runpy
 from collections import Counter
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from functools import partial
 from importlib.metadata import version
 from pathlib import Path
@@ -17,7 +17,7 @@ import triton
 import triton.language as tl
 
 HERE = Path(__file__).resolve().parent
-TUNED = HERE / "06-tune-dequant/solution.py"
+TUNED = HERE / "05-scale-reuse/solution.py"
 GROUP_K = 16
 SHAPES = ((2, 32), (256, 3072), (1025, 8208))
 
@@ -34,61 +34,38 @@ def _stream_groups(
 ):
     # Read weight bytes and scales and write the same number of output bytes.
     # Make the writes depend on each input so those loads stay live.
-    groups: tl.constexpr = triton.cdiv(K, 16)
+    groups: tl.constexpr = K // 16
     group = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
     row = group // groups
     start = (group % groups) * 16
     slot = tl.arange(0, 8)[None, :]
     k = start[:, None] + slot * 2
     byte = tl.load(
-        packed + row[:, None] * triton.cdiv(K, 2) + k // 2,
-        (row[:, None] < N) & (k < K),
+        packed + row[:, None] * (K // 2) + k // 2,
+        row[:, None] < N,
         0,
     )
     scale = tl.load(scales + group, row < N, 0)
     multiplier = tl.load(tensor_scale)
     value = (byte.to(tl.float32) + scale[:, None].to(tl.float32)) * multiplier
     dst = out + row[:, None] * K + k
-    tl.store(dst, value, (row[:, None] < N) & (k < K))
-    tl.store(dst + 1, value, (row[:, None] < N) & (k + 1 < K))
+    tl.store(dst, value, row[:, None] < N)
+    tl.store(dst + 1, value, row[:, None] < N)
 
 
 def byte_traffic_control(packed, scales, tensor_scale, out, n, k):
     block = 64
-    _stream_groups[(triton.cdiv(n * triton.cdiv(k, 16), block),)](
+    _stream_groups[(triton.cdiv(n * (k // 16), block),)](
         packed, scales, tensor_scale, out, n, k, block, num_warps=4
     )
 
 
 def configurations(config):
-    word = config(block_threads=64, use_bit_scale=False, wide_store=False)
-    bit_scale = replace(word, use_bit_scale=True, wide_store=True)
-    reuse = replace(bit_scale, weights_per_lane=16)
-    routes = {
-        "scalar": replace(word, weights_per_lane=1, use_lut=False),
-        "one_byte": replace(word, weights_per_lane=2, use_lut=False),
-        "word_arithmetic": replace(word, use_lut=False),
-        "word_lut": word,
-        "word_wide_store": replace(word, wide_store=True),
-        "bit_scale": bit_scale,
-        "scale_reuse": reuse,
-        "packed_multiply": replace(reuse, packed_multiply=True),
+    return {
+        f"w{width}_t{threads}": config(weights_per_lane=width, block_threads=threads)
+        for width in (8, 16)
+        for threads in (32, 64, 128, 256)
     }
-    for width in (8, 16):
-        for threads in (32, 128, 256):
-            routes[f"w{width}_t{threads}"] = replace(
-                bit_scale, weights_per_lane=width, block_threads=threads
-            )
-    for width, name in ((2, "byte"), (8, "arithmetic")):
-        for threads in (32, 128, 256):
-            routes[f"{name}_t{threads}"] = replace(
-                word, weights_per_lane=width, block_threads=threads, use_lut=False
-            )
-    for width in (8, 16):
-        routes[f"packed_w{width}_t128"] = replace(
-            bit_scale, weights_per_lane=width, block_threads=128, packed_multiply=True
-        )
-    return routes
 
 
 def synthetic(n, k, seed):
@@ -97,7 +74,12 @@ def synthetic(n, k, seed):
         256, (n, k // 2), device="cuda", generator=rng, dtype=torch.uint8
     )
     scales = torch.randint(
-        0, 0x7F, (n, k // GROUP_K), device="cuda", generator=rng, dtype=torch.uint8
+        0,
+        0x7F,
+        (n, k // GROUP_K),
+        device="cuda",
+        generator=rng,
+        dtype=torch.uint8,
     )
     return packed, scales, torch.tensor([0.625], dtype=torch.float32, device="cuda")
 
@@ -150,17 +132,19 @@ def _assembly_summary(files):
     }
 
 
-def capture(launch, launches):
+def capture(launch, launches, events):
     launch()
     torch.cuda.synchronize()
     graph = torch.cuda.CUDAGraph()
     with torch.cuda.graph(graph):
+        events[0].record()
         for _ in range(launches):
             launch()
+        events[1].record()
     return graph
 
 
-def benchmark(decoder, measure, args, label, inputs, k, divisor):
+def benchmark(decoder, timer, args, label, inputs, k, divisor):
     packed, scales, tensor_scale = inputs
     n = packed.shape[0]
     expected = reference(decoder, *inputs, k, divisor)
@@ -170,10 +154,10 @@ def benchmark(decoder, measure, args, label, inputs, k, divisor):
     out = storage[:-16].view(n, k)
     block_launches = 8 if n * k < 2**20 else 1
     routes = configurations(decoder["Config"])
-    graphs, isa = {}, {}
-    for name, config in routes.items():
+    graphs, events, isa = {}, {}, {}
+    for name, config in {**routes, "default": None}.items():
         launch = partial(
-            decoder["dequantize_tuned"],
+            decoder["dequantize_scale_group"],
             *inputs,
             k,
             config=config,
@@ -183,7 +167,8 @@ def benchmark(decoder, measure, args, label, inputs, k, divisor):
         if args.isa_dir:
             case_dir = args.isa_dir / f"{n}x{k}-{label.split('.')[-1]}" / name
             os.environ["FLYDSL_DUMP_DIR"] = str(case_dir.resolve())
-        graph = capture(launch, block_launches)
+        events[name] = timer["graph_timing_events"]()
+        graph = capture(launch, block_launches, events[name])
         if args.isa_dir:
             summary = _assembly_summary(list(case_dir.rglob("22_final_isa.s")))
             if summary:
@@ -203,19 +188,23 @@ def benchmark(decoder, measure, args, label, inputs, k, divisor):
             raise AssertionError(f"{label}: {name} wrote outside the output")
         graphs[name] = graph
 
+    events["traffic_control"] = timer["graph_timing_events"]()
     graphs["traffic_control"] = capture(
-        partial(byte_traffic_control, *inputs, out, n, k), block_launches
+        partial(byte_traffic_control, *inputs, out, n, k),
+        block_launches,
+        events["traffic_control"],
     )
     for graph in graphs.values():
         graph.replay()
     torch.cuda.synchronize()
-    medians, samples, orders = measure(
-        graphs, block_launches, args.batches, args.replays, seed=args.seed
+    medians, samples, orders = timer["measure"](
+        graphs,
+        block_launches,
+        args.batches,
+        args.replays,
+        seed=args.seed,
+        events=events,
     )
-    out.fill_(float("nan"))
-    decoder["dequantize_tuned"](*inputs, k, out=out, scale_is_divisor=divisor)
-    if not torch.equal(out.view(torch.int16), expected_bits):
-        raise AssertionError(f"{label}: the public default changed the BF16 output")
     bytes_per_decode = sum(
         tensor.numel() * tensor.element_size()
         for tensor in (packed, scales, tensor_scale, out)
@@ -272,7 +261,7 @@ def main():
         os.environ["FLYDSL_DUMP_IR"] = "1"
         os.environ["FLYDSL_DUMP_DIR"] = str(args.isa_dir.resolve())
     decoder = runpy.run_path(str(TUNED))
-    measure = runpy.run_path(str(HERE.parents[1] / "benchmark.py"))["measure"]
+    timer = runpy.run_path(str(HERE.parents[1] / "benchmark.py"))
 
     def inputs():
         for n, k in shapes:
@@ -306,7 +295,7 @@ def main():
         "shapes": [],
     }
     for label, tensors, k, divisor in inputs():
-        result = benchmark(decoder, measure, args, label, tensors, k, divisor)
+        result = benchmark(decoder, timer, args, label, tensors, k, divisor)
         report["shapes"].append(result)
         name = result["fastest"]
         print(

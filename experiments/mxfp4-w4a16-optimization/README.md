@@ -20,6 +20,14 @@ The three-mode lesson 05 tuner compares the checkpoint-to-output graph with AITE
 
 Lesson 06 selects the tile and LDS mode using prepared weights. The three-way inference benchmark runs the selected lesson 05 and 06 schedules alongside AITER PR #8835 on the same GPU and measures load-time repacks separately. [Lesson 06 tuning](results/lesson06-tuned-gfx1151.md) · [Three-way forward timings](results/tuned-inference-gfx1151.md)
 
+Lesson 07 compares one and two LDS slots with the same prepared weights and launch settings. It also retunes the K stage and checks the full checkpoint-to-output cost. [Buffer count timings](results/lds-buffers-gfx1151.md)
+
+The K16-major B experiment reorders each wave group's LDS tile while keeping its allocation size and lesson 07's single-slot launch settings. [Layout timings and LDS counters](results/k16-major-b-lds-gfx1151.md)
+
+The split-nibble experiment compares the RDNA 4 nibble order and a direct scaled BF16 byte lookup at the same lesson 07 launch settings. [Decoder timings and instruction counts](results/split-nibble-lut-gfx1151.md)
+
+The B placement experiment compares direct WMMA fragments with LDS staging across lessons 03–07. [Matched lessons and timing samples](results/right-in-registers-gfx1151.md)
+
 ## Archived interleaved decode
 
 The [interleave-dequant archive](interleave-dequant/README.md) contains the former lesson 05 walkthrough, practice, solution, and diagram.

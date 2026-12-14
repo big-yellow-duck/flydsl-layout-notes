@@ -1,6 +1,8 @@
 # Standalone NVFP4 decoder results
 
-The [current full-block sweep](../06-tune-dequant/timings.md) uses the flat launch and K divisible by 16. The measurements below are from the earlier two-dimensional launch. Its `K=17` and `K=8193` cases use compact partial groups as tail stress tests. The medium and Qwen rows use complete NVFP4 scale blocks.
+The current LUT-only sweep uses complete K16 groups and shape-specific presets. The archival rows below include synthetic K=17 and K=8193 stress tests from the earlier decoder. The format launchers now require complete groups. [Current full-block sweep](../05-scale-reuse/timings.md)
+
+The split-nibble follow-up compares decoding from prepared weights with a graph that includes preparation on every replay. [Archived split-nibble BF16 timing report](../../../../../../experiments/nvfp4-staging/standalone-scaled-bf16-lut/timings.md)
 
 Radeon 8060S (`gfx1151`) ran FlyDSL 0.4.1, PyTorch 2.13.0+rocm10.1.0, and HIP 7.16.26385. Each decoder starts with the same GPU-resident packed weight rows, E4M3FN scale rows, and FP32 tensor scale, and writes every BF16 weight. For the Qwen projections, the tensor scale is the original compressed-tensors divisor and the decoder takes its reciprocal during each replay. [Qwen3.8-27B NVFP4 checkpoint](https://huggingface.co/unsloth/Qwen3.8-27B-NVFP4/tree/main) · [Compressed-tensors scale convention](https://github.com/vllm-project/vllm/blob/main/vllm/model_executor/layers/quantization/compressed_tensors/schemes/compressed_tensors_w4a4_nvfp4.py)
 
@@ -55,4 +57,4 @@ pixi run python "$format/benchmark.py" \
   --output /tmp/nvfp4-dequant.json --isa-dir /tmp/nvfp4-dequant-isa
 ```
 
-[Back · Tune the decoder](../06-tune-dequant/README.md) · [NVFP4 format](../README.md)
+[Back · Tune the decoder](../05-scale-reuse/README.md) · [NVFP4 format](../README.md)

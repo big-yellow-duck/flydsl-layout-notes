@@ -1,14 +1,16 @@
 # 02 · Fuse expert projection epilogues
 
-Each gate/up workgroup already holds two FP32 accumulators for matching output positions. Apply SwiGLU there and store the BF16 activation that down projection consumes. This removes the FP32 gate/up scratch, its write and read, and the standalone activation launch.
+Each gate/up workgroup already holds two FP32 accumulators for matching output positions. Round both to BF16 in registers, apply SwiGLU, and store the BF16 activation that down projection consumes. This removes the gate/up scratch, its write and read, and the standalone activation launch.
+
+The [full reference](../00-naive/reference.py) explains how the router chooses the experts. Here the PyTorch reference and FlyDSL launcher receive the same preselected IDs and weights. [vLLM handoff](../00-naive/README.md#match-the-steps-to-vllm)
 
 ![Gate/up accumulators flow through a SwiGLU epilogue and down accumulators are weighted before token reduction](../../../../assets/01-gpu-programming/15-bf16-moe/02-fused/epilogues.svg)
 
 ## Follow the weighted down contribution
 
-For route 0 in the [trace example](../00-naive/README.md), the down accumulator is `1.4609375`. Its routing weight is `0.5`. The epilogue multiplies in FP32 and stores `0.73046875` in route slot 0. The final kernel sums the preweighted FP32 slots and rounds to BF16.
+For route 0 in the [trace example](../00-naive/README.md), the down accumulator is `1.4609375`. Its routing weight is `0.5`. The epilogue multiplies in FP32, rounds to BF16, and stores `0.73046875` in route slot 0. The final kernel sums the preweighted slots in FP32 and returns BF16.
 
-The `atomic=True` path scatters weighted FP32 contributions directly into a cleared `[T,H]` accumulator. A final kernel converts that accumulator to BF16. This reduces scratch from `[T * top_k,H]` to `[T,H]`. Atomics introduce contention between routes for the same token, and their arrival order can vary across launches. The default path preserves the explicit top-k sum order.
+The `atomic=True` path adds the BF16-rounded contributions directly into a cleared FP32 `[T,H]` accumulator. A final kernel converts that accumulator to BF16. This reduces scratch from `[T * top_k,H]` to `[T,H]`. Atomics introduce contention between routes for the same token, and their arrival order can vary across launches. The default path preserves the explicit top-k sum order.
 
 ## Choose a path for sparse decode
 
@@ -16,14 +18,14 @@ A workgroup in the direct GEMV path handles one route and a slice of output chan
 
 ## Practice
 
-Fill in `value` in the slot reduction. Use the current route ID and output channel to read the contribution that already includes the routing weight.
+In [practice.py](practice.py), complete TODO 1 for `value` in the slot reduction. Use the current route ID and output channel to read the contribution that already includes the routing weight.
 
 ```bash
 pixi run python lessons/01-gpu-programming/15-bf16-moe/02-fused/practice.py
 pixi run python lessons/01-gpu-programming/15-bf16-moe/02-fused/solution.py
 ```
 
-The starter reports `Practice not finished` until the read is filled. The [solution](solution.py) checks grouped, direct WMMA, GEMV, and atomic variants and prints the same output column as the naive stage.
+The starter reports `Practice not finished` until the read is filled. The [solution](solution.py) checks grouped, direct WMMA, GEMV, and atomic variants and prints the two-token output and the fixed-route column `[0.73046875, 5.28125, 4.28125]`. See the [seven-lesson comparison](../results/README.md#seven-lesson-comparison) for the cost of grouping and fusion.
 
 ## Revision question
 
@@ -35,4 +37,4 @@ The down workgroups add their route contributions to the current accumulator. St
 
 </details>
 
-[Previous · Grouped WMMA](../01-grouped-wmma/README.md) · [Lesson index](../README.md)
+[Previous · Grouped WMMA](../01-grouped-wmma/README.md) · [Lesson index](../README.md) · [Next · Decode](../03-decode/README.md)

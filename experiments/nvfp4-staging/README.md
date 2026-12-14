@@ -4,6 +4,10 @@ The tuned fused kernel has measurable LDS bank conflicts. Compact weight repacki
 
 The follow-up measures the standalone fused lessons, all three B staging modes, and the checkpoint-to-output cost of repeating the repack. [Original fused lesson comparison](fused-lessons.md) · [Retuned lesson 05 against fused lesson 04](lesson05-retune.md) · [Retuned fixed-scale lesson 06 against lesson 05](lesson06-retune.md)
 
+The [split-nibble BF16 lookup experiment](split-nibble-bf16-gfx1151.md) measures the MXFP4-style nibble reorder in the fixed-scale NVFP4 lesson 06 kernel.
+
+The standalone dequantization experiment also tried split-nibble weights and a 4 KiB BF16 palette. The checkpoint-native decoder led on full Qwen projections even when preparation was outside the timed graph. [Standalone decode experiment](standalone-scaled-bf16-lut/README.md)
+
 ## Timed forward paths
 
 Each cell gives full GPU graph time in milliseconds for two independent runs. The rows use the full layer 0 down (N=5120, K=17408) and gate (N=17408, K=5120) weights. Fused variants use the exact tile, waves, K unroll and split-K settings selected by lesson 04. The comparison holds those settings fixed. [Lesson 04 dispatch](../../lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/04-tune-matmul/solution.py) · [Checkpoint revision](https://huggingface.co/unsloth/Qwen3.8-27B-NVFP4/blob/16b6615/model.safetensors)
@@ -50,6 +54,8 @@ The table reports `100 × SQC_LDS_BANK_CONFLICT_sum / SQC_LDS_IDX_ACTIVE_sum` fo
 With the original layout, adjacent output channels start 64 or 128 bytes apart in LDS for stage K=32 or 64. Padding changes which banks those channels hit. M=1 and M=16 show why measuring forward time matters even after fixing a conflict. Both alternatives registered zero conflicts at those shapes, yet padding consistently ran faster than compact repacking. For the three unfused rows the decoder recorded no indexed LDS activity, and the BF16 GEMM recorded positive indexed activity and zero conflicts.
 
 ## Reproduce
+
+The compact and padded variants load the fused source from the pinned revision in `benchmark.py`. The benchmark applies `padding.patch` to a temporary copy.
 
 Run from the repository root with `safetensors` available and a checkpoint containing the six layer 0 projection tensors. The benchmark uses the checkpoint's original FP32 divisor. Each timing run uses seven shuffled batches of three graph replays with GPU events inside the graph. Eager and replay outputs are checked against a BF16 GEMM on independently decoded weights, including a sign-flipped replay and an output guard. Preparation has a separate median over nine warmed eager GPU-event measurements. Data transfer, compilation and weight preparation are outside the forward timings. [First timing samples](timings.json) · [Repeat samples](repeat.json)
 

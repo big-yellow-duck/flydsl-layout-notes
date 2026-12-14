@@ -1,10 +1,12 @@
 """Compare BF16 MoE with fixed inputs, preallocated FlyDSL scratch, and paired timings."""
 
 import argparse
+import contextlib
 import importlib.metadata
 import importlib.util
 import json
 import math
+import os
 import random
 import statistics
 import sys
@@ -18,6 +20,10 @@ STAGES = {
     "naive": "00-naive",
     "grouped": "01-grouped-wmma",
     "fused": "02-fused",
+    "decode": "03-decode",
+    "prefill": "04-prefill",
+    "schedule": "05-expert-scheduling",
+    "adaptive": "06-adaptive-dispatch",
 }
 DEFAULT_CASES = [
     (1, 512, 32, 384, 2, "balanced"),
@@ -35,15 +41,11 @@ def load_solution(name, stage):
         raise ImportError(f"Cannot import the MoE solution at {path}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
-    # Match a direct launch while the solution imports its sibling modules.
-    sys.path.insert(0, str(path.parent))
     try:
         spec.loader.exec_module(module)
     except BaseException:
         del sys.modules[spec.name]
         raise
-    finally:
-        sys.path.pop(0)
     return module
 
 
@@ -60,9 +62,56 @@ def parse_case(spec):
     return (*shape, fields[-1])
 
 
+def make_fixed_route_inputs(
+    tokens, hidden, experts, intermediate, top_k, *, routing="balanced", seed=15
+):
+    gen = torch.Generator().manual_seed(seed)
+    x = torch.randn(tokens, hidden, generator=gen).bfloat16()
+    gate_up = (
+        torch.randn(experts, 2 * intermediate, hidden, generator=gen) / hidden**0.5
+    ).bfloat16()
+    down = (
+        torch.randn(experts, hidden, intermediate, generator=gen) / intermediate**0.5
+    ).bfloat16()
+    row = torch.arange(tokens)[:, None]
+    slot = torch.arange(top_k)[None, :]
+    if routing == "balanced":
+        ids = (row * top_k + slot) % experts
+    elif routing == "skewed":
+        ids = (row * (row % 5 == 0) + slot) % experts
+    else:
+        raise ValueError(f"Unknown routing distribution {routing}")
+    weights = torch.softmax(torch.randn(tokens, top_k, generator=gen), dim=1)
+    return x, gate_up, down, weights, ids.int()
+
+
+def fixed_route_reference(x, w_gate_up, w_down, topk_weights, topk_ids):
+    """Independent per-expert Torch reference using the actual BF16 inputs."""
+    tokens, hidden = x.shape
+    experts = w_down.shape[0]
+    routes = torch.zeros(
+        (*topk_ids.shape, hidden), dtype=torch.float32, device=x.device
+    )
+    for expert in range(experts):
+        token, slot = torch.where(topk_ids == expert)
+        gate, up = (
+            torch.nn.functional.linear(x[token].float(), w_gate_up[expert].float())
+            .bfloat16()
+            .float()
+            .chunk(2, dim=-1)
+        )
+        silu = torch.nn.functional.silu(gate).bfloat16().float()
+        activated = (silu * up).bfloat16()
+        down = torch.nn.functional.linear(activated.float(), w_down[expert].float())
+        routes[token, slot] = (
+            (down * topk_weights[token, slot, None]).bfloat16().float()
+        )
+    return routes.sum(dim=1).bfloat16().view(tokens, hidden)
+
+
 def torch_control(cpu_ids, gpu, out):
     """Use BF16 GEMMs with FP32 output and fixed expert assignments."""
-    x, gate_up, down, _, weights = gpu
+    x, gate_up, down, weights, _ = gpu
     route_count = cpu_ids.numel()
     top_k = cpu_ids.shape[1]
     h = x.shape[1]
@@ -76,15 +125,20 @@ def torch_control(cpu_ids, gpu, out):
     def launch():
         for expert, slots, tokens in plan:
             pair = torch.mm(
-                x.index_select(0, tokens), gate_up[expert], out_dtype=torch.float32
+                x.index_select(0, tokens), gate_up[expert].T, out_dtype=torch.float32
             )
-            gate, up = pair.chunk(2, dim=1)
-            activated = (torch.nn.functional.silu(gate) * up).bfloat16()
-            value = torch.mm(activated, down[expert], out_dtype=torch.float32)
+            gate, up = pair.bfloat16().float().chunk(2, dim=1)
+            silu = torch.nn.functional.silu(gate).bfloat16().float()
+            activated = (silu * up).bfloat16()
+            value = torch.mm(activated, down[expert].T, out_dtype=torch.float32)
             contributions.index_copy_(0, slots, value)
         out.copy_(
-            (contributions.view(*weights.shape, h) * weights[..., None]).sum(dim=1)
+            (contributions.view(*weights.shape, h) * weights[..., None])
+            .bfloat16()
+            .float()
+            .sum(dim=1)
         )
+        return out
 
     return launch
 
@@ -113,7 +167,7 @@ def callbacks(lessons, shape, gpu, cpu_ids, out, tune, vllm):
         options = {} if options is None else options
         config = options.get("config")
         bm = config.block_m if config else 16
-        if module is fused:
+        if module is not naive and module is not grouped:
             spec = module._workspace_spec(
                 shape,
                 bm,
@@ -130,7 +184,7 @@ def callbacks(lessons, shape, gpu, cpu_ids, out, tune, vllm):
         }
 
         def launch():
-            module.moe_bf16(*gpu, out=out, workspace=workspace, **options)
+            return module.moe_bf16(*gpu, out=out, workspace=workspace, **options)
 
         result[name] = (launch, True)
 
@@ -141,6 +195,10 @@ def callbacks(lessons, shape, gpu, cpu_ids, out, tune, vllm):
     add("fused-auto", fused)
     add("direct-wmma", fused, options={"dispatch": "direct-wmma"})
     add("gemv-4", fused, options={"dispatch": "gemv", "k_lanes": 4})
+    add("decode", lessons["decode"], options={"dispatch": "gemv"})
+    add("prefill", lessons["prefill"], options={"dispatch": "grouped"})
+    add("schedule", lessons["schedule"], options={"dispatch": "grouped"})
+    add("adaptive", lessons["adaptive"])
     if tune:
         for name in ("wide", "prefetch", "narrow", "m32", "k64", "mixed", "group-m"):
             gate, down = configs(fused, name)
@@ -162,19 +220,15 @@ def callbacks(lessons, shape, gpu, cpu_ids, out, tune, vllm):
     if vllm:
         from vllm.model_executor.layers.fused_moe.fused_moe import fused_experts
 
-        x, gate_up, down, ids, weights = gpu
-        gate_up = gate_up.transpose(1, 2).contiguous()
-        down = down.transpose(1, 2).contiguous()
-
         def launch_vllm():
-            out.copy_(fused_experts(x, gate_up, down, weights, ids))
+            return fused_experts(*gpu)
 
         result["vllm-triton"] = (launch_vllm, False)
     return result
 
 
 def check(output, expected, name):
-    # vLLM rounds the stage-1 projection before its separate activation.
+    # Allow different accumulation orders and activation approximations.
     rtol, atol = (0.025, 0.025) if name == "vllm-triton" else (0.018, 0.008)
     torch.testing.assert_close(output, expected, rtol=rtol, atol=atol)
 
@@ -183,30 +237,42 @@ def prepare_graphs(
     launches, output, expected, ids, changed_ids, changed_expected, nodes
 ):
     graphs = {}
+    errors = {}
     for name, (launch, dynamic) in launches.items():
         output.fill_(float("nan"))
-        launch()
+        result = launch()
         torch.cuda.synchronize()
-        check(output, expected, name)
+        check(result, expected, name)
 
         graph = torch.cuda.CUDAGraph()
         with torch.cuda.graph(graph):
             for _ in range(nodes):
-                launch()
+                result = launch()
         if dynamic:
             backup = ids.clone()
             try:
                 ids.copy_(changed_ids)
-                output.fill_(float("nan"))
+                result.fill_(float("nan"))
                 graph.replay()
-                check(output, changed_expected, name)
+                check(result, changed_expected, name)
             finally:
                 ids.copy_(backup)
-        output.fill_(float("nan"))
+        result.fill_(float("nan"))
         graph.replay()
-        check(output, expected, name)
-        graphs[name] = graph
-    return graphs
+        check(result, expected, name)
+        if name in ("adaptive", "vllm-triton"):
+            # Both methods see the same reference. Record the stricter lesson
+            # tolerance separately from the existing per-backend pass checks.
+            delta = (result.float() - expected.float()).abs()
+            errors[name] = {
+                "max_abs": delta.max().item(),
+                "mean_abs": delta.mean().item(),
+                "outside_lesson_tolerance": int(
+                    (delta > 0.008 + 0.018 * expected.float().abs()).sum().item()
+                ),
+            }
+        graphs[name] = (graph, result)
+    return graphs, errors
 
 
 def timings(launches, iterations, work_per_call, rounds, seed):
@@ -250,30 +316,47 @@ def route_stats(ids, experts, block_m):
 
 def run_case(lessons, case, args):
     shape, routing = case[:-1], case[-1]
-    naive = lessons["naive"]
-    inputs = naive.make_inputs(*shape, routing=routing, seed=args.seed)
+    inputs = make_fixed_route_inputs(*shape, routing=routing, seed=args.seed)
     experts = torch.randperm(
         shape[2], generator=torch.Generator().manual_seed(args.seed)
     )
-    inputs[3].copy_(experts[inputs[3].long()])
+    inputs[4].copy_(experts[inputs[4].long()])
     gpu = tuple(value.cuda() for value in inputs)
     # Exercise both worklist and clear/reset logic with substantially different loads.
-    changed = gpu[3].clone()
+    changed = gpu[4].clone()
     changed[::2] = -1
     changed[1::2] = torch.arange(shape[-1], dtype=changed.dtype, device=changed.device)
-    changed_expected = naive.reference(*inputs[:3], changed.cpu(), inputs[4]).cuda()
-    expected = naive.reference(*inputs).cuda()
+    changed_expected = fixed_route_reference(*inputs[:4], changed.cpu()).cuda()
+    expected = fixed_route_reference(*inputs).cuda()
     output = torch.empty_like(gpu[0])
-    launches = callbacks(lessons, shape, gpu, inputs[3], output, args.tune, args.vllm)
+    launches = callbacks(lessons, shape, gpu, inputs[4], output, args.tune, args.vllm)
     if args.only:
         launches = {name: launches[name] for name in args.only}
-    graphs = prepare_graphs(
-        launches, output, expected, gpu[3], changed, changed_expected, args.nodes
+    graphs, errors = prepare_graphs(
+        launches, output, expected, gpu[4], changed, changed_expected, args.nodes
     )
+    metadata = {}
+    if "adaptive" in launches:
+        metadata["adaptive_path"] = lessons["adaptive"]._dispatch(shape, "auto")
+    if "vllm-triton" in launches:
+        from vllm.model_executor.layers.fused_moe import fused_moe
+
+        # BF16 unquantized experts use a None configuration dtype.
+        if hasattr(fused_moe, "has_configured_moe_config"):
+            metadata["vllm_tuned_or_override"] = fused_moe.has_configured_moe_config(
+                gpu[2].shape, None, shape[0]
+            )
+            metadata["vllm_config"] = fused_moe.try_get_optimal_moe_config(
+                gpu[1].shape, gpu[2].shape, shape[-1], None, shape[0]
+            )
     methods = {}
     all_samples = {}
     for mode, launchers, work_per_call in (
-        ("graph", {name: graph.replay for name, graph in graphs.items()}, args.nodes),
+        (
+            "graph",
+            {name: graph.replay for name, (graph, _) in graphs.items()},
+            args.nodes,
+        ),
         ("direct", {name: pair[0] for name, pair in launches.items()}, 1),
     ):
         method, samples = timings(
@@ -308,7 +391,9 @@ def run_case(lessons, case, args):
     return {
         "shape": list(shape),
         "routing": routing,
-        "route_stats": route_stats(inputs[3], shape[2], 16),
+        "route_stats": route_stats(inputs[4], shape[2], 16),
+        **metadata,
+        "graph_error": errors,
         "timing_method": methods,
         "median_us": medians,
         "samples_us": all_samples,
@@ -337,7 +422,9 @@ def main():
     torch.set_num_threads(4)
     torch.cuda.init()
     details = {
+        "device": torch.cuda.get_device_name(0),
         "gpu": torch.cuda.get_device_properties(0).gcnArchName,
+        "hsa_override_gfx_version": os.getenv("HSA_OVERRIDE_GFX_VERSION"),
         "torch": torch.__version__,
         "hip": torch.version.hip,
         "flydsl": importlib.metadata.version("flydsl"),
@@ -346,10 +433,20 @@ def main():
         "graph_invocations_per_capture": args.nodes,
         "iterations": args.iterations,
         "rounds": args.rounds,
-        "cases": [run_case(lessons, case, args) for case in (args.cases or DEFAULT_CASES)],
+        "cases": [
+            run_case(lessons, case, args) for case in (args.cases or DEFAULT_CASES)
+        ],
     }
-    print(json.dumps(details, indent=2))
+    if args.vllm:
+        import triton
+
+        details["triton"] = triton.__version__
+    return details
 
 
 if __name__ == "__main__":
-    main()
+    # Imported backends can emit messages during initialization. Preserve
+    # stdout for the machine-readable report.
+    with contextlib.redirect_stdout(sys.stderr):
+        report = main()
+    print(json.dumps(report, indent=2))

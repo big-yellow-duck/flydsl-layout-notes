@@ -310,10 +310,12 @@ def tune_shape(
         )
 
     evaluate(base)
+    evaluate(replace(base, right_in_registers=not base.right_in_registers))
     if not lut_only:
         evaluate(lesson.Config(**asdict(_dense_baseline()["default_config"](shape))))
     for cfg in _geometries(shape, base):
         evaluate(cfg)
+        evaluate(replace(cfg, right_in_registers=not cfg.right_in_registers))
     for cfg in ranked()[:2]:
         for depth in (16, 32, 64):
             for splits in (1, 2, 4):
@@ -465,6 +467,8 @@ def tune_lessons(shape, *, tuning_batches=3, tuning_replays=5):
             ("left_in_registers", (False, True)),
         ):
             geometry.extend(replace(original, **{field: value}) for value in values)
+        if path != "separate":
+            geometry.append(replace(original, right_in_registers=True))
         if original.compute_threads == 32 and original.wave_groups_m == 1:
             geometry.append(replace(original, wave_groups_n=2))
         _, best_cfg = min(((path, cfg) for cfg in geometry), key=evaluate)

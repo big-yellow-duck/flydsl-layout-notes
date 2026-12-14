@@ -3,14 +3,179 @@
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
-from moe_naive_runtime import output_coordinates as _output_coordinates
-from moe_naive_runtime import prepare, scratch
 
 THREADS = 128
 
 
+def reference(x, w_gate_up, w_down, topk_weights, topk_ids):
+    """Run the selected experts on the same five tensors as moe_bf16."""
+    top_k = topk_ids.shape[1]
+    tokens, hidden = x.shape
+    experts = w_down.shape[0]
+    routes = torch.zeros((tokens, top_k, hidden), device=x.device, dtype=torch.float32)
+
+    for expert in range(experts):
+        # Gather the tokens that chose this expert.
+        token, slot = torch.where(topk_ids == expert)
+        if token.numel() == 0:
+            continue
+
+        rows = x[token].float()
+
+        # Project to gate and up, then apply SwiGLU.
+        gate_up = torch.mm(rows, w_gate_up[expert].float().T)
+        gate, up = gate_up.bfloat16().chunk(2, dim=1)
+        activated = torch.nn.functional.silu(gate) * up
+
+        # Project back to hidden width and restore each route to its slot.
+        routes[token, slot] = torch.mm(activated.float(), w_down[expert].float().T)
+
+    # Weight each route, then sum the slots for each token.
+    weighted = (routes * topk_weights.unsqueeze(-1)).bfloat16()
+    return weighted.float().sum(dim=1).bfloat16()
+
+
+def expert_example():
+    x = torch.tensor([[1, 0], [0, 1]], dtype=torch.bfloat16)
+    # The two routes per token from the full PyTorch example.
+    ids = torch.tensor([[0, 1], [2, 1]], dtype=torch.int32)
+    weights = torch.tensor([[0.7310586, 0.2689414], [0.7310586, 0.2689414]])
+    gate_up = torch.tensor(
+        [[[1, 0], [2, 0]], [[1, 1], [1, 1]], [[0, 1], [0, 2]]], dtype=x.dtype
+    )
+    down = torch.tensor([[[1], [0]], [[1], [1]], [[0], [1]]], dtype=x.dtype)
+    return x, gate_up, down, weights, ids
+
+
+def trace_inputs():
+    x = torch.tensor([[1], [2], [3]], dtype=torch.bfloat16)
+    # Zero gate for experts 1–3 makes the trace depend only on expert 0.
+    gate_up = torch.tensor(
+        [[[1], [2]], [[0], [3]], [[0], [4]], [[0], [5]]], dtype=x.dtype
+    )
+    down = torch.tensor([[[1]], [[2]], [[3]], [[4]]], dtype=x.dtype)
+    ids = torch.tensor([[0, 1], [1, 0], [0, 2]], dtype=torch.int32)
+    weights = torch.tensor([[0.5, 0.5], [0.25, 0.75], [0.25, 0.75]])
+    return x, gate_up, down, weights, ids
+
+
+def make_inputs(tokens, hidden, experts, intermediate, top_k):
+    gen = torch.Generator().manual_seed(15)
+    x = torch.randn(tokens, hidden, generator=gen).bfloat16()
+    gate_up = (
+        torch.randn(experts, 2 * intermediate, hidden, generator=gen) / hidden**0.5
+    ).bfloat16()
+    down = (
+        torch.randn(experts, hidden, intermediate, generator=gen) / intermediate**0.5
+    ).bfloat16()
+    # Synthetic assignments with distinct experts in each token's slots.
+    scores = torch.rand(tokens, experts, generator=gen)
+    selected, ids = scores.topk(top_k, dim=1)
+    weights = selected.softmax(dim=1)
+    return x, gate_up, down, weights, ids.int()
+
+
+def _output_coordinates(rows, columns, threads):
+    coordinates = fx.make_view(
+        fx.make_int_tuple((0, 0)), fx.make_identity_layout((rows, columns))
+    )
+    coordinate_tiles = fx.flat_divide(coordinates, (1, threads))
+    block_coordinates = fx.slice(
+        coordinate_tiles, (0, None, fx.block_idx.y, fx.block_idx.x)
+    )
+    coordinate = block_coordinates[fx.thread_idx.x]
+    return fx.get_scalar(coordinate[0]), fx.get_scalar(coordinate[1])
+
+
+def prepare(x, w_gate_up, w_down, topk_ids, topk_weights, out, workspace):
+    operands = (
+        ("x", x, torch.bfloat16, 2),
+        ("w_gate_up", w_gate_up, torch.bfloat16, 3),
+        ("w_down", w_down, torch.bfloat16, 3),
+        ("topk_ids", topk_ids, torch.int32, 2),
+        ("topk_weights", topk_weights, torch.float32, 2),
+    )
+    buffers = {}
+    for name, tensor, dtype, ndim in operands:
+        if not isinstance(tensor, torch.Tensor) or tensor.dtype != dtype:
+            raise TypeError(f"{name} must be a {dtype} tensor")
+        if tensor.ndim != ndim:
+            raise ValueError(f"{name} must have {ndim} dimensions")
+        check_storage(name, tensor, x.device)
+        buffers[name] = tensor
+
+    tokens, hidden = x.shape
+    experts, down_hidden, intermediate = w_down.shape
+    top_k = topk_ids.shape[1]
+    if min(hidden, experts, intermediate, top_k) <= 0 or top_k > experts:
+        raise ValueError("Widths and top-k must be positive, with top-k <= experts")
+    if down_hidden != hidden or w_gate_up.shape != (experts, 2 * intermediate, hidden):
+        raise ValueError("Expert weights must have shapes [E,2I,H] and [E,H,I]")
+    if topk_ids.shape != (tokens, top_k) or topk_weights.shape != topk_ids.shape:
+        raise ValueError("Routing tensors must share shape [T,top_k]")
+    if not torch.version.hip or torch.is_autocast_enabled("cuda"):
+        raise RuntimeError("BF16 MoE requires ROCm with autocast disabled")
+
+    if out is None:
+        out = torch.empty_like(x)
+    if workspace is None:
+        workspace = {}
+    if not isinstance(workspace, dict):
+        raise TypeError("workspace must be a dictionary of preallocated tensors")
+    check_buffer("out", out, x.shape, x.dtype, x.device, buffers)
+    buffers["out"] = out
+    return out, (tokens, hidden, experts, intermediate, top_k), workspace, buffers
+
+
+def check_storage(name, tensor, device):
+    if (
+        not tensor.is_cuda
+        or tensor.device != device
+        or tensor.layout != torch.strided
+        or not tensor.is_contiguous()
+        or tensor.is_neg()
+    ):
+        raise ValueError(f"{name} must be contiguous on the same ROCm device as x")
+    if torch.is_grad_enabled() and tensor.requires_grad:
+        raise RuntimeError(f"{name} requires gradients, but MoE is inference-only")
+
+
+def check_buffer(name, tensor, shape, dtype, device, buffers):
+    if not isinstance(tensor, torch.Tensor) or tensor.dtype != dtype:
+        raise TypeError(f"{name} must be a {dtype} tensor")
+    if tensor.shape != shape:
+        raise ValueError(f"{name} must have shape {tuple(shape)}")
+    check_storage(name, tensor, device)
+    start, size = tensor.data_ptr(), tensor.numel() * tensor.element_size()
+    for other_name, other in buffers.items():
+        other_start = other.data_ptr()
+        other_size = other.numel() * other.element_size()
+        if (
+            size
+            and other_size
+            and start < other_start + other_size
+            and other_start < start + size
+        ):
+            raise ValueError(f"{name} must not overlap {other_name}")
+
+
+def scratch(spec, device, workspace, buffers):
+    result = []
+    for name, shape, dtype in spec:
+        if name in workspace:
+            tensor = workspace[name]
+            check_buffer(name, tensor, shape, dtype, device, buffers)
+        else:
+            tensor = torch.empty(shape, dtype=dtype, device=device)
+        result.append(tensor)
+        buffers[name] = tensor
+    return tuple(result)
+
+
 def _silu(gate):
-    return gate / (1.0 + fx.exp2(gate * -1.4426950408889634))
+    # vLLM's pointwise activation rounds SiLU before multiplying by up.
+    value = gate / (1.0 + fx.exp2(gate * -1.4426950408889634))
+    return value.to(fx.BFloat16).to(fx.Float32)
 
 
 @flyc.kernel
@@ -39,8 +204,10 @@ def _moe_bf16(
             up = fx.Float32(0)
             for k in range(H):
                 value = x_row[k].to(fx.Float32)
-                gate = gate + value * expert_weights[k, channel].to(fx.Float32)
-                up = up + value * expert_weights[k, I + channel].to(fx.Float32)
+                gate = gate + value * expert_weights[channel, k].to(fx.Float32)
+                up = up + value * expert_weights[I + channel, k].to(fx.Float32)
+            gate = gate.to(fx.BFloat16).to(fx.Float32)
+            up = up.to(fx.BFloat16).to(fx.Float32)
             activated[route, channel] = (_silu(gate) * up).to(fx.BFloat16)
 
 
@@ -60,10 +227,10 @@ def _down_impl(
         expert = ids[route]
         if (expert >= 0) & (expert < E):
             a_row = fx.slice(activated, (route, None))
-            b_column = fx.slice(w_down, (expert, None, channel))
+            b_row = fx.slice(w_down, (expert, channel, None))
             total = fx.Float32(0)
             for k in range(I):
-                total = total + a_row[k].to(fx.Float32) * b_column[k].to(fx.Float32)
+                total = total + a_row[k].to(fx.Float32) * b_row[k].to(fx.Float32)
             contributions[route, channel] = total
 
 
@@ -90,7 +257,8 @@ def _combine_impl(
                 if fx.const_expr(WEIGHTED):
                     total = total + value
                 else:
-                    total = total + value * weights[route]
+                    weighted = (value * weights[route]).to(fx.BFloat16)
+                    total = total + weighted.to(fx.Float32)
         out[token, channel] = total.to(fx.BFloat16)
 
 
@@ -162,27 +330,29 @@ def _workspace_spec(shape):
     ]
 
 
-def moe_bf16(x, w_gate_up, w_down, topk_ids, topk_weights, *, out=None, workspace=None):
+def moe_bf16(
+    hidden_states, w1, w2, topk_weights, topk_ids, *, out=None, workspace=None
+):
     """Run three kernels on the current stream; route IDs outside [0,E) are skipped."""
-    if not isinstance(x, torch.Tensor):
-        raise TypeError("x must be a tensor")
+    if not isinstance(hidden_states, torch.Tensor):
+        raise TypeError("hidden_states must be a tensor")
     supplied_out = out is not None
     out, shape, workspace, buffers = prepare(
-        x, w_gate_up, w_down, topk_ids, topk_weights, out, workspace
+        hidden_states, w1, w2, topk_ids, topk_weights, out, workspace
     )
     tokens, hidden, experts, intermediate, top_k = shape
     if not tokens:
         return out
     routes = tokens * top_k
     activated, contributions = scratch(
-        _workspace_spec(shape), x.device, workspace, buffers
+        _workspace_spec(shape), hidden_states.device, workspace, buffers
     )
     ids, weights = topk_ids.view(-1), topk_weights.view(-1)
-    with torch.cuda.device(x.device):
-        stream = fx.Stream(torch.cuda.current_stream(x.device))
+    with torch.cuda.device(hidden_states.device):
+        stream = fx.Stream(torch.cuda.current_stream(hidden_states.device))
         _launch_moe_bf16(
-            x,
-            w_gate_up,
+            hidden_states,
+            w1,
             ids,
             activated,
             routes,
@@ -194,7 +364,7 @@ def moe_bf16(x, w_gate_up, w_down, topk_ids, topk_weights, *, out=None, workspac
         )
         _launch_down_impl(
             activated,
-            w_down,
+            w2,
             ids,
             contributions,
             routes,
@@ -220,81 +390,53 @@ def moe_bf16(x, w_gate_up, w_down, topk_ids, topk_weights, *, out=None, workspac
     return out
 
 
-def reference(x, w_gate_up, w_down, topk_ids, topk_weights):
-    """Independent per-expert Torch reference using the actual BF16 inputs."""
-    tokens, hidden = x.shape
-    experts = w_down.shape[0]
-    routes = torch.zeros(
-        (*topk_ids.shape, hidden), dtype=torch.float32, device=x.device
-    )
-    for expert in range(experts):
-        token, slot = torch.where(topk_ids == expert)
-        gate, up = (x[token].float() @ w_gate_up[expert].float()).chunk(2, dim=-1)
-        activated = (torch.nn.functional.silu(gate) * up).bfloat16()
-        routes[token, slot] = (
-            activated.float() @ w_down[expert].float()
-        ) * topk_weights[token, slot, None]
-    return routes.sum(dim=1).bfloat16().view(tokens, hidden)
-
-
-def trace_inputs():
-    x = torch.tensor([[1], [2], [3]], dtype=torch.bfloat16)
-    # Zero gate for experts 1–3 makes the trace depend only on expert 0.
-    gate_up = torch.tensor([[[1, 2]], [[0, 3]], [[0, 4]], [[0, 5]]], dtype=x.dtype)
-    down = torch.tensor([[[1]], [[2]], [[3]], [[4]]], dtype=x.dtype)
-    ids = torch.tensor([[0, 1], [1, 0], [0, 2]], dtype=torch.int32)
-    weights = torch.tensor([[0.5, 0.5], [0.25, 0.75], [0.25, 0.75]])
-    return x, gate_up, down, ids, weights
-
-
-def make_inputs(
-    tokens, hidden, experts, intermediate, top_k, *, routing="balanced", seed=15
-):
-    gen = torch.Generator().manual_seed(seed)
-    x = torch.randn(tokens, hidden, generator=gen).bfloat16()
-    gate_up = (
-        torch.randn(experts, hidden, 2 * intermediate, generator=gen) / hidden**0.5
-    ).bfloat16()
-    down = (
-        torch.randn(experts, intermediate, hidden, generator=gen) / intermediate**0.5
-    ).bfloat16()
-    row = torch.arange(tokens)[:, None]
-    slot = torch.arange(top_k)[None, :]
-    if routing == "balanced":
-        ids = (row * top_k + slot) % experts
-    elif routing == "skewed":
-        ids = (row * (row % 5 == 0) + slot) % experts
-    else:
-        raise ValueError(f"Unknown routing distribution {routing}")
-    weights = torch.softmax(torch.randn(tokens, top_k, generator=gen), dim=1)
-    return x, gate_up, down, ids.int(), weights
-
-
 def solve():
     cases = [
-        trace_inputs(),
+        expert_example(),
         make_inputs(0, 19, 4, 23, 2),
         make_inputs(1, 19, 4, 23, 1),
-        make_inputs(17, 31, 5, 37, 3, routing="skewed"),
+        make_inputs(3, 48, 16, 32, 8),
+        make_inputs(17, 31, 5, 37, 3),
         make_inputs(41, 28, 4, 34, 2),
         make_inputs(64, 64, 8, 96, 2),
-        make_inputs(79, 127, 7, 65, 4, routing="skewed"),
+        make_inputs(79, 127, 7, 65, 4),
     ]
-    invalid = list(make_inputs(9, 18, 5, 27, 2))
-    invalid[3][0] = torch.tensor([-1, 5], dtype=torch.int32)
-    cases.append(invalid)
-    for inputs in cases:
-        expected = reference(*inputs)
-        gpu = tuple(t.cuda() for t in inputs)
+    launches = (moe_bf16,)
+    for index, inputs in enumerate(cases):
+        expert_inputs = tuple(tensor.cuda() for tensor in inputs)
+        expected = reference(*expert_inputs)
+        x = expert_inputs[0]
         output_storage = torch.full(
-            (gpu[0].numel() + 16,), float("nan"), device="cuda", dtype=gpu[0].dtype
+            (x.numel() + 16,), float("nan"), device=x.device, dtype=x.dtype
         )
-        out = output_storage[: gpu[0].numel()].view_as(gpu[0])
-        assert moe_bf16(*gpu, out=out) is out
-        torch.testing.assert_close(out.cpu(), expected, atol=0.008, rtol=0.018)
-        assert torch.isnan(output_storage[-16:]).all()
-    result = moe_bf16(*(t.cuda() for t in cases[0])).cpu().view(-1)
-    return result.tolist()
+        out = output_storage[: x.numel()].view_as(x)
+        for launch in launches:
+            assert launch(*expert_inputs, out=out) is out
+            torch.testing.assert_close(out, expected, atol=0.008, rtol=0.018)
+            assert torch.isnan(output_storage[-16:]).all()
+        if index == 0:
+            example_output = out.clone()
+
+    trace = tuple(tensor.cuda() for tensor in trace_inputs())
+    invalid_ids = trace[-1].clone()
+    invalid_ids[0, 0] = -1
+    invalid_ids[0, 1] = trace[2].shape[0]
+    dtype = trace[0].dtype
+    trace_expected = torch.tensor([0.73046875, 5.28125, 4.28125], dtype=dtype)
+    invalid_expected = trace_expected.clone()
+    invalid_expected[0] = 0
+    routed = example_output.cpu()
+    torch.testing.assert_close(
+        routed,
+        torch.tensor([[1.265625, 0.1962890625], [0.1962890625, 1.265625]], dtype=dtype),
+    )
+    for launch in launches:
+        result = launch(*trace).cpu().view(-1)
+        torch.testing.assert_close(result, trace_expected)
+        result = launch(*trace[:-1], invalid_ids).cpu().view(-1)
+        torch.testing.assert_close(result, invalid_expected)
+
+    return {"example_output": routed.tolist(), "output_column": trace_expected.tolist()}
 
 
 if __name__ == "__main__":
@@ -303,4 +445,4 @@ if __name__ == "__main__":
     except NotImplementedError as error:
         print(f"Practice not finished: {error}")
         raise SystemExit(1) from None
-    print(f"Exercise passed: output column = {checkpoint}")
+    print(f"Exercise passed: {checkpoint}")

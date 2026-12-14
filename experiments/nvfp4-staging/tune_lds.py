@@ -267,7 +267,7 @@ def run(args):
         )
         n, half = w.shape
         k = 2 * half
-        dense = fmt["reference"](vars(decoder), w, s, divisor, k, True)
+        dense = fmt["reference"](decoder, w, s, divisor, k, True)
         batch_rows = (
             (1, 2, 4, 8, 16, 32, 64, 128, 256, 512)
             if args.phase == "verify"
@@ -319,7 +319,7 @@ def run(args):
                     geometry = asdict(installed)
                     geometry.pop("b_lds_mode")
                     fused = tuned["_fused"]
-                    matched = fused.Config(**geometry, right_in_registers=False)
+                    matched = fused.Config(**geometry)
                     launches = {
                         "04_matched": partial(
                             fused.matmul_nvfp4_w4a16,

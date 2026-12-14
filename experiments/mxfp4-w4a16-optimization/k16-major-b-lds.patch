@@ -1,0 +1,36 @@
+--- row-major.py
++++ k16-major.py
+@@ -424 +424,17 @@
+-    b_group_staging_view = operand_view(lds.b, GROUP_TILE_N, B_ROW_LAYOUT)
++    # Keep the original allocation and row permutation. Store the K16 tiles
++    # consecutively, leaving the original padding at the end of each group.
++    row_shape = B_ROW_LAYOUT[0]
++    row_strides = (64, 32, 16, 128) if isinstance(row_shape, tuple) else 16
++    group_size = GROUP_TILE_N * B_LDS_STRIDE
++    b_tiles = lds.b.view(
++        fx.make_layout(
++            (WAVE_GROUPS_M, WAVE_GROUPS_N, row_shape, (16, STAGE_K // 16)),
++            (
++                WAVE_GROUPS_N * group_size,
++                group_size,
++                row_strides,
++                (1, GROUP_TILE_N * 16),
++            ),
++        )
++    )
++    b_group_staging_view = fx.slice(b_tiles, (group_row, group_col, None, None))
+@@ -502,2 +517,0 @@
+-    B_ROW_PADDING = B_ROW_LAYOUT[2] - STAGE_K
+-    B_ROWS_ARE_FACTORED = isinstance(B_ROW_LAYOUT[0], tuple)
+@@ -693,2 +707 @@
+-    if fx.const_expr(B_ROWS_ARE_FACTORED):
+-        b_lds_words = fx.flat_divide(b_group_staging_view, (GROUP_TILE_N, 8))
++    b_lds_words = fx.flat_divide(b_group_staging_view, (GROUP_TILE_N, 8))
+@@ -832,6 +845 @@
+-        if fx.const_expr(B_ROWS_ARE_FACTORED):
+-            return fx.slice(b_lds_words, (row, None, 0, word_in_row))
+-        offset = row * (STAGE_K + B_ROW_PADDING) + word_in_row * 8
+-        return fx.make_view(
+-            fx.get_iter(b_group_staging_view) + offset, fx.make_layout(8, 1)
+-        )
++        return fx.slice(b_lds_words, (row, None, 0, word_in_row))

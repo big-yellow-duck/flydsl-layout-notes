@@ -6,6 +6,8 @@ Start with the same checkpoint rows as [the unfused lesson](../02-dequant-matmul
 
 Both Qwen3.8-27B NVFP4 exports store packed weights as `uint8[N,K/2]` and scales as `E4M3FN[N,K/16]`. The layer 0 down projection has packed shape `(5120,8704)` and scale shape `(5120,1088)`. The gate projection has packed shape `(17408,2560)` and scale shape `(17408,320)`. [Unsloth Safetensors](https://huggingface.co/unsloth/Qwen3.8-27B-NVFP4/blob/main/model.safetensors) · [NVIDIA Safetensors](https://huggingface.co/nvidia/Qwen3.8-27B-NVFP4/blob/main/model-00001-of-00003.safetensors)
 
+The launcher requires K to be divisible by 16 and checks both checkpoint shapes. Each K16 group uses one 64-bit packed-weight load and one byte load for its E4M3FN scale. A short final matmul stage can contain fewer complete groups than the stage has room for.
+
 ## Follow a lane from its packed group to LDS
 
 Use `(M,N,K) = (2,2,32)` and the solution's 32-row K stage. Each output channel has two K groups per stage. Lane 1 owns channel 0, group 1, so it reads packed bytes 8–15 and scale `b_scales[0,1]`.

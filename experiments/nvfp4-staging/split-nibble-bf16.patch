@@ -1,0 +1,90 @@
+diff --git a/solution.py b/solution.py
+index 6ee5493..953bc0f 100644
+--- a/solution.py
++++ b/solution.py
+@@ -84,8 +84,11 @@ def repack_nvfp4_weights(packed, scales, tensor_scale=None, *, scale_is_divisor=
+             raise ValueError("expected a colocated FP32 scalar or length-one tensor")
+         if torch.is_grad_enabled() and tensor_scale.requires_grad:
+             raise RuntimeError("weight preparation does not support autograd")
++        words = packed.reshape(n, half_k // 4, 4)
++        codes = torch.stack((words & 15, words >> 4), dim=-1).flatten(-2)
++        split = codes[..., :4] | (codes[..., 4:] << 4)
+         return RepackedWeights(
+-            _tile_groups(packed, 32),
++            _tile_groups(split.reshape(n, half_k), 32),
+             _tile_groups(scales, 4),
+             n,
+             2 * half_k,
+@@ -580,6 +583,17 @@ def _lookup_weight(word, even_magnitudes, odd_magnitudes, value_id):
+     return _decode_e2m1_lookup(code, magnitude_byte)
+
+
++def _lookup_bf16_pairs(codes, lo0, lo1, hi0, hi1):
++    selectors = codes & 0x07070707
++    low = fx.Uint32(fx.rocdl.perm_b32(lo1, lo0, selectors))
++    high = fx.Uint32(fx.rocdl.perm_b32(hi1, hi0, selectors))
++    signed_high = high ^ ((codes & 0x08080808) << 4)
++    return (
++        fx.Uint32(fx.rocdl.perm_b32(signed_high, low, fx.Uint32(0x05010400))),
++        fx.Uint32(fx.rocdl.perm_b32(signed_high, low, fx.Uint32(0x07030602))),
++    )
++
++
+ @flyc.kernel
+ def _matmul_nvfp4_repacked(
+     a: fx.Tensor,
+@@ -1041,35 +1055,15 @@ def _matmul_nvfp4_repacked(
+                 # Each linear group covers 16 adjacent LDS values in (N,K) order.
+                 for word_slot in fx.range_constexpr(2):
+                     word = fx.Uint32(checkpoint_words[2 * slot + word_slot])
+-                    ev = word & 0x07070707
+-                    od = (word >> 4) & 0x07070707
+-                    even_lo = fx.Uint32(fx.rocdl.perm_b32(lo1, lo0, ev))
+-                    even_hi = fx.Uint32(fx.rocdl.perm_b32(hi1, hi0, ev)) ^ (
+-                        (word << 4) & 0x80808080
+-                    )
+-                    odd_lo = fx.Uint32(fx.rocdl.perm_b32(lo1, lo0, od))
+-                    odd_hi = fx.Uint32(fx.rocdl.perm_b32(hi1, hi0, od)) ^ (
+-                        word & 0x80808080
+-                    )
++                    first = _lookup_bf16_pairs(word, lo0, lo1, hi0, hi1)
++                    last = _lookup_bf16_pairs(word >> 4, lo0, lo1, hi0, hi1)
+                     decoded = fx.make_rmem_tensor(8, fx.BFloat16)
+-                    # Interleave low/high bytes into BF16 pairs, then restore K order.
+                     halves = fx.make_rmem_tensor(4, fx.Uint32)
+-                    for half in fx.range_constexpr(2):
+-                        interleave = fx.Uint32(0x05010400 + 0x02020202 * half)
+-                        ev_pair = fx.Uint32(
+-                            fx.rocdl.perm_b32(fx.Uint32(even_hi), even_lo, interleave)
+-                        )
+-                        od_pair = fx.Uint32(
+-                            fx.rocdl.perm_b32(fx.Uint32(odd_hi), odd_lo, interleave)
+-                        )
+-                        for pair in fx.range_constexpr(2):
+-                            indices = fx.Uint32(0x05040100 + 0x02020202 * pair)
+-                            value = fx.Uint32(
+-                                fx.rocdl.perm_b32(od_pair, ev_pair, indices)
+-                            )
+-                            if fx.const_expr(HAS_K_TAIL or HAS_EMPTY_K_STAGES):
+-                                value = valid_k.select(value, fx.Uint32(0))
+-                            halves[2 * half + pair] = value
++                    for pair in fx.range_constexpr(4):
++                        value = first[pair] if pair < 2 else last[pair - 2]
++                        if fx.const_expr(HAS_K_TAIL or HAS_EMPTY_K_STAGES):
++                            value = valid_k.select(value, fx.Uint32(0))
++                        halves[pair] = value
+                     decoded.store(halves.load().bitcast(fx.BFloat16))
+                     destination = fx.make_view(
+                         fx.get_iter(b_group_staging_view)
+@@ -1695,5 +1689,10 @@ def _check_repack():
+     )
+     for blocks, original in ((tiled.packed, packed), (tiled.scales, scales)):
+         rows = blocks.transpose(1, 2).reshape(128, -1)
+-        assert torch.equal(rows[:n, : original.shape[1]], original)
++        actual = rows[:n, : original.shape[1]]
++        if blocks is tiled.packed:
++            words = actual.reshape(n, -1, 4)
++            codes = torch.cat((words & 15, words >> 4), dim=-1)
++            actual = (codes[..., ::2] | (codes[..., 1::2] << 4)).reshape_as(original)
++        assert torch.equal(actual, original)
+         assert not rows[n:].any() and not rows[:, original.shape[1] :].any()

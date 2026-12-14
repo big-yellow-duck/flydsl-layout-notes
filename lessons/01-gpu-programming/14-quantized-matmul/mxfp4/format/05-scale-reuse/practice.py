@@ -34,7 +34,7 @@ def _dequantize_scale_reuse(
     )
     out_global_view = fx.make_view(fx.get_iter(out), fx.make_layout((n, k), (k, 1)))
 
-    blocks_k = k // BLOCK_WEIGHTS
+    blocks_k = fx.ceildiv(k, BLOCK_WEIGHTS).value
     block_layout = fx.make_layout((n, blocks_k), (blocks_k, 1))
     block_coords = fx.idx2crd(fx.block_idx.x, block_layout)
     block_row = fx.get_scalar(block_coords[0])
@@ -98,42 +98,47 @@ def _dequantize_scale_reuse(
     output_destination = thread_output_copy.partition_D(output_block_view)
     output_register = fx.make_fragment_like(output_destination)
 
-    # One scale byte and exponent feed all four LUT decodes in this lane.
-    fx.copy(scale_copy_atom, scale_source, scale_register)
-    fx.copy(packed_copy_atom, packed_source, packed_register)
-    scale_byte = fx.Uint8(scale_register[0]).to(fx.Int32)
-    power = scale_byte - 128
-    nan_scale = scale_byte == 255
-    low, high = fx.Uint32(0x03020100), fx.Uint32(0x0C080604)
+    # A final GPU tile may contain fewer complete scale groups.
+    first_weight = block_col * BLOCK_WEIGHTS + lane * WEIGHTS_PER_SCALE
+    if first_weight < k:
+        # One scale byte and exponent feed all four LUT decodes in this lane.
+        fx.copy(scale_copy_atom, scale_source, scale_register)
+        fx.copy(packed_copy_atom, packed_source, packed_register)
+        scale_byte = fx.Uint8(scale_register[0]).to(fx.Int32)
+        power = scale_byte - 128
+        nan_scale = scale_byte == 255
+        low, high = fx.Uint32(0x03020100), fx.Uint32(0x0C080604)
 
-    for word_slot in fx.range_constexpr(WORDS_PER_SCALE):
-        # TODO 2. Find the first packed byte of this word in the lane's fragment.
-        first_byte = None
-        if first_byte is None:
-            raise NotImplementedError("Fill in first_byte.")
-        packed_word = fx.Uint32(0)
-        for byte_slot in fx.range_constexpr(BYTES_PER_WORD):
-            byte = fx.Uint8(packed_register[first_byte + byte_slot]).to(fx.Uint32)
-            packed_word = packed_word | (byte << (8 * byte_slot))
+        for word_slot in fx.range_constexpr(WORDS_PER_SCALE):
+            # TODO 2. Find the first packed byte of this word in the lane's fragment.
+            first_byte = None
+            if first_byte is None:
+                raise NotImplementedError("Fill in first_byte.")
+            packed_word = fx.Uint32(0)
+            for byte_slot in fx.range_constexpr(BYTES_PER_WORD):
+                byte = fx.Uint8(packed_register[first_byte + byte_slot]).to(fx.Uint32)
+                packed_word = packed_word | (byte << (8 * byte_slot))
 
-        even_codes = packed_word & 0x07070707
-        odd_codes = (packed_word >> 4) & 0x07070707
-        even_magnitudes = fx.Uint32(fx.rocdl.perm_b32(high, low, even_codes))
-        odd_magnitudes = fx.Uint32(fx.rocdl.perm_b32(high, low, odd_codes))
+            even_codes = packed_word & 0x07070707
+            odd_codes = (packed_word >> 4) & 0x07070707
+            even_magnitudes = fx.Uint32(fx.rocdl.perm_b32(high, low, even_codes))
+            odd_magnitudes = fx.Uint32(fx.rocdl.perm_b32(high, low, odd_codes))
 
-        first_weight = word_slot * WEIGHTS_PER_WORD
-        for slot in fx.range_constexpr(WEIGHTS_PER_WORD):
-            code = (packed_word >> (4 * slot)) & 15
-            magnitudes = even_magnitudes if slot % 2 == 0 else odd_magnitudes
-            doubled = ((magnitudes >> (8 * (slot // 2))) & 255).to(fx.Float32)
-            value = ((code & 8) != 0).select(-doubled, doubled)
-            scaled = fx.Float32(
-                llvm.intr_ldexp(fx.Float32.ir_type, value.ir_value(), power.ir_value())
-            )
-            scaled = nan_scale.select(fx.Float32(float("nan")), scaled)
-            output_register[first_weight + slot] = scaled.to(fx.BFloat16)
+            first_weight = word_slot * WEIGHTS_PER_WORD
+            for slot in fx.range_constexpr(WEIGHTS_PER_WORD):
+                code = (packed_word >> (4 * slot)) & 15
+                magnitudes = even_magnitudes if slot % 2 == 0 else odd_magnitudes
+                doubled = ((magnitudes >> (8 * (slot // 2))) & 255).to(fx.Float32)
+                value = ((code & 8) != 0).select(-doubled, doubled)
+                scaled = fx.Float32(
+                    llvm.intr_ldexp(
+                        fx.Float32.ir_type, value.ir_value(), power.ir_value()
+                    )
+                )
+                scaled = nan_scale.select(fx.Float32(float("nan")), scaled)
+                output_register[first_weight + slot] = scaled.to(fx.BFloat16)
 
-    fx.copy(output_copy_atom, output_register, output_destination)
+        fx.copy(output_copy_atom, output_register, output_destination)
 
 
 @flyc.jit
@@ -146,15 +151,16 @@ def _launch_dequantize_scale_reuse(
     output_copy_bits: fx.Constexpr,
     stream: fx.Stream,
 ):
+    assert k > 0 and k % WEIGHTS_PER_SCALE == 0, "MXFP4 requires complete K32 groups"
     _dequantize_scale_reuse(b_packed, b_scales, out, n, k, output_copy_bits).launch(
-        grid=(n * (k // BLOCK_WEIGHTS), 1, 1),
+        grid=(n * fx.ceildiv(k, BLOCK_WEIGHTS), 1, 1),
         block=(BLOCK_THREADS, 1, 1),
         stream=stream,
     )
 
 
 def dequantize_scale_reuse(packed_weights, scales, *, out=None):
-    """Decode row-packed MXFP4 with complete 1024-weight tiles along K."""
+    """Decode row-packed MXFP4 with complete 32-weight groups along K."""
     for name, tensor, dtype in (
         ("packed_weights", packed_weights, torch.uint8),
         ("scales", scales, torch.uint8),
@@ -182,10 +188,8 @@ def dequantize_scale_reuse(packed_weights, scales, *, out=None):
 
     n, packed_k = packed_weights.shape
     k = packed_k * WEIGHTS_PER_BYTE
-    if n <= 0 or k <= 0 or k % BLOCK_WEIGHTS:
-        raise ValueError(
-            f"N must be positive and K must be a positive multiple of {BLOCK_WEIGHTS}"
-        )
+    if n <= 0 or k <= 0 or k % WEIGHTS_PER_SCALE:
+        raise ValueError("N must be positive and K must be a positive multiple of 32")
     if scales.shape != (n, k // WEIGHTS_PER_SCALE):
         raise ValueError("scales must have shape (N, K/32)")
 
@@ -239,7 +243,7 @@ def _reference_weights(b_packed, b_scales):
 def solve():
     """Check complete tiles, offset buffers, and all code/scale pairs."""
     n = 3
-    for k in (BLOCK_WEIGHTS, BLOCK_WEIGHTS * 2):
+    for k in (BLOCK_WEIGHTS, BLOCK_WEIGHTS + WEIGHTS_PER_SCALE, BLOCK_WEIGHTS * 2):
         positions = torch.arange(k)
         rows = torch.arange(n)[:, None]
         codes = ((rows * 7 + positions + positions // 7) % 16).byte()
@@ -271,7 +275,7 @@ def solve():
     assert torch.equal(
         result.view(torch.int16)[numeric], expected.view(torch.int16)[numeric]
     )
-    return "Scale reuse matches the reference for K = 1024 and 2048 and all 4096 code/scale pairs."
+    return "Scale reuse matches the reference for K = 1024, 1056 and 2048 and all 4096 code/scale pairs."
 
 
 if __name__ == "__main__":

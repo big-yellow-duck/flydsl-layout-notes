@@ -294,8 +294,8 @@ def lds_bank_groups():
 
 def repacked_words():
     d = Diagram(380, "One eight-weight word per channel at K = 32")
-    describe(d, "The same four bytes for channel 1 move from byte offset 64 in the "
-             "checkpoint to 1076 in the prepared weights. Lane 1 reads them in one word.")
+    describe(d, "Channel 1 uses four bytes at offset 64 in the checkpoint and 1076 "
+             "after transposing and splitting the nibbles. Lane 1 reads one prepared word.")
     d.text(32, 68, "N = 67 channels, K = 96 weights per channel. Cells show byte offsets.", 20)
     for lane in range(4):
         x = 300 + 151 * lane
@@ -304,8 +304,31 @@ def repacked_words():
         d.cell(x, 237, 1072 + 4 * lane, GOLD if lane == 1 else TEAL, 140)
     d.text(32, 174, "Checkpoint word start", 20)
     d.text(32, 245, "Repacked word start", 20)
-    d.text(32, 312, "Lane 1 reads [64, 65, 66, 67]. Its E8M0 scale is at byte 68 in the scale buffer.", 19)
+    d.text(32, 312, "Lane 1 reads [32, 68, 49, 68]. Its E8M0 scale is at byte 68 in the scale buffer.", 19)
     d.save(f"{BASE}/06-repacked-weights/word-major")
+
+
+def double_buffered_lds():
+    d = Diagram(378, "Three K tiles alternate between two LDS slots")
+    describe(
+        d,
+        "Follow the first workgroup of the 33 by 67 by 96 matmul. "
+        "Each slot carries one 32 by 32 activation tile and one 64 by 32 weight tile.",
+    )
+    d.text(32, 72, "Prime slot 0 with K positions 0–31 before entering the loop.", 20)
+    rows = (
+        ("Compute", ("K = 0–31", "K = 32–63", "K = 64–95"), BLUE),
+        ("Read LDS slot", ("0", "1", "0"), GOLD),
+        ("Publish next to", ("slot 1", "slot 0", "drain"), TEAL),
+    )
+    for index, (label, values, color) in enumerate(rows):
+        y = 125 + index * 55
+        d.text(32, y + 9, label, 20)
+        for column, value in enumerate(values):
+            d.cell(274 + column * 210, y, value, color, 196)
+    d.text(32, 300, "Wait after each publication before consuming the new slot.", 19)
+    d.text(32, 333, "Each padded slot uses 2,560 bytes for A and 5,120 bytes for B.", 19)
+    d.save(f"{BASE}/07-double-buffered-lds/layout")
 
 
 def paired_k_staging():
@@ -401,6 +424,25 @@ def rdna4_feed_stages():
         d.save(f"{base}/{folder}/layout")
 
 
+def scaled_bf16_lut():
+    d = Diagram(352, "From one checkpoint word to eight BF16 weights")
+    describe(d, "Block 0, lane 1 reads scale byte 126 for W[0, 32:64].")
+    d.text(32, 70, "Block 0, lane 1 · W[0, 32:40] · E8M0 byte 126 gives 0.5", 21)
+    rows = (
+        ("Checkpoint bytes", ("0x10", "0x32", "0x54", "0x76"), BLUE),
+        ("Split-nibble bytes", ("0x40", "0x51", "0x62", "0x73"), GOLD),
+        ("BF16 values", ("0", "0.25", "0.5", "0.75", "1", "1.5", "2", "3"), TEAL),
+    )
+    for index, (label, values, color) in enumerate(rows):
+        y = (113, 180, 281)[index]
+        d.text(32, y + 9, label, 20)
+        width = 640 // len(values)
+        for column, value in enumerate(values):
+            d.cell(258 + column * width, y, value, color, width - 6)
+    d.text(258, 230, "Low nibbles give K32–35. High nibbles give K36–39.", 18)
+    d.save(f"{FORMAT}/06-scaled-bf16-lut/word-decode")
+
+
 if __name__ == "__main__":
     rdna4_feed_stages()
     rdna4_lane_word()
@@ -412,7 +454,9 @@ if __name__ == "__main__":
     register_lookup()
     lut_word_ownership()
     lut_scale_reuse()
+    scaled_bf16_lut()
     reuse_across_m_tiles()
     decode_between_wmma()
     lds_bank_groups()
     repacked_words()
+    double_buffered_lds()

@@ -9,10 +9,19 @@ from functools import partial
 from pathlib import Path
 
 import torch
-from benchmark import NV, decoder, fmt, graph, prep_time, profiler_control, tuned
+from benchmark import (
+    NV,
+    decoder,
+    fmt,
+    graph,
+    historical_repacked,
+    prep_time,
+    profiler_control,
+    tuned,
+)
 
 lds = runpy.run_path(str(NV / "05-lds-bank-conflicts/solution.py"))
-repacked = runpy.run_path(str(NV / "06-repacked-weights/solution.py"))
+repacked = historical_repacked()
 MODES = ("baseline", "padding", "padding_swizzle")
 
 
@@ -39,7 +48,7 @@ def run(args):
         k = 2 * half_k
         weights = repack(w, s)
         prepare_ms = prep_time(partial(repack, w, s))
-        ref = fmt["reference"](vars(decoder), w, s, divisor, k, True)
+        ref = fmt["reference"](decoder, w, s, divisor, k, True)
         for m in (1, 16, 32, 64, 128, 256, 512):
             cfg = tuned["select_config"]((m, n, k))
             if cfg is None:

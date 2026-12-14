@@ -32,6 +32,7 @@ NVFP4_STAGE_PATHS = dict(
         strict=True,
     )
 )
+NVFP4_FLAT_REVISION = "e5adf0c091e880ca0498d5f4bb7d933fc378d07a"
 SHAPES = (
     (2, 9, 17),
     (17, 77, 46),
@@ -60,18 +61,17 @@ def load_stages(format_name, revision, work_dir):
             source = (
                 HERE / FORMATS[format_name] / NVFP4_STAGE_PATHS[stage] / "solution.py"
             )
-            if subprocess.check_output(
-                [
-                    "git",
-                    "ls-tree",
-                    "--name-only",
-                    revision,
-                    "--",
-                    str(source.relative_to(ROOT)),
-                ],
+            candidates = (source, before_path, HERE / "03-nvfp4-w4a16" / stage / "solution.py")
+            paths = [str(path.relative_to(ROOT)) for path in candidates]
+            available = subprocess.check_output(
+                ["git", "ls-tree", "--name-only", revision, "--", *paths],
                 cwd=ROOT,
-            ):
-                before_path = source
+                text=True,
+            ).splitlines()
+            before_path = next(
+                (path for path, relative in zip(candidates, paths) if relative in available),
+                before_path,
+            )
         elif stage == STAGES[0]:
             source = source.parent.parent / "benchmark_flat_decode.py"
             # Revisions before the teaching split keep the control in the lesson.
@@ -94,9 +94,19 @@ def load_stages(format_name, revision, work_dir):
                 ["git", "show", f"{revision}:{before_path.relative_to(ROOT)}"], cwd=ROOT
             )
         )
+        after = source
+        if format_name == "nvfp4" and stage == STAGES[-1]:
+            # This benchmark uses flat weights, including shapes with incomplete K blocks.
+            after = previous.with_name("flat_scale_reuse.py")
+            after.write_bytes(
+                subprocess.check_output(
+                    ["git", "show", f"{NVFP4_FLAT_REVISION}:{source.relative_to(ROOT)}"],
+                    cwd=ROOT,
+                )
+            )
         stages[stage] = {
             name: runpy.run_path(str(path))
-            for name, path in (("before", previous), ("after", source))
+            for name, path in (("before", previous), ("after", after))
         }
     return stages
 

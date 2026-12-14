@@ -1,13 +1,12 @@
 """Check the packed byte count, scale count, and output shape of 1D MXFP4."""
 
-import math
-
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
 from flydsl._mlir.dialects import llvm
 
 BLOCK_THREADS = 64
+WEIGHTS_PER_SCALE = 32
 
 
 @flyc.kernel
@@ -30,7 +29,7 @@ def _dequantize_vector(
         magnitude = (exponent == 0).select(half, normal)
         value = ((nibble & 8) != 0).select(-magnitude, magnitude)
 
-        b_scale_byte = fx.Uint8(b_scales[weight // 32]).to(fx.Int32)
+        b_scale_byte = fx.Uint8(b_scales[weight // WEIGHTS_PER_SCALE]).to(fx.Int32)
         power = b_scale_byte - 127
         # ldexp computes value * 2**power as one operation.
         scaled = fx.Float32(
@@ -48,6 +47,9 @@ def _launch_dequantize_vector(
     weight_count: fx.Constexpr,
     stream: fx.Stream,
 ):
+    assert weight_count > 0 and weight_count % WEIGHTS_PER_SCALE == 0, (
+        "MXFP4 requires complete K32 groups"
+    )
     _dequantize_vector(b_packed, b_scales, out, weight_count).launch(
         grid=(fx.ceildiv(weight_count, BLOCK_THREADS), 1, 1),
         block=(BLOCK_THREADS, 1, 1),
@@ -57,18 +59,22 @@ def _launch_dequantize_vector(
 
 def dequantize_vector(b_packed, b_scales, weight_count):
     """Decode a packed vector using its logical length and one scale per 32 weights."""
-    if type(weight_count) is not int or weight_count <= 0:
-        raise ValueError("weight_count must be a positive integer")
+    if (
+        type(weight_count) is not int
+        or weight_count <= 0
+        or weight_count % WEIGHTS_PER_SCALE
+    ):
+        raise ValueError("weight_count must be a positive multiple of 32")
 
     # TODO 1. Count the bytes needed for weight_count FP4 codes.
     packed_count = None
-    packed_count = math.ceil(weight_count / 2)
+    packed_count = weight_count // 2
     if packed_count is None:
         raise NotImplementedError("Fill in packed_count.")
 
-    # TODO 2. Count the scales, including a scale for any partial block.
+    # TODO 2. Count one scale for each complete group of 32 weights.
     scale_count = None
-    scale_count = math.ceil(weight_count / 32)
+    scale_count = weight_count // WEIGHTS_PER_SCALE
     if scale_count is None:
         raise NotImplementedError("Fill in scale_count.")
 
@@ -114,24 +120,24 @@ def dequantize_vector(b_packed, b_scales, weight_count):
 
 
 def solve():
-    """Check every output value, including the transition into a partial block."""
-    for weight_count, packed_count, scale_bytes in (
-        (32, 16, [126]),
-        (24, 12, [126]),
-        (23, 12, [126]),
-        (56, 28, [126, 128]),
-    ):
-        # Low code 0x2 decodes to 1.0. High code 0x3 decodes to 1.5.
-        b_packed = torch.full((packed_count,), 0x32, dtype=torch.uint8, device="cuda")
+    """Check complete groups on both sides of a GPU tile boundary."""
+    for scale_bytes in ([126], [126, 128], [126, 128, 127]):
+        weight_count = len(scale_bytes) * WEIGHTS_PER_SCALE
+        b_packed = torch.full(
+            (weight_count // 2,), 0x32, dtype=torch.uint8, device="cuda"
+        )
         b_scales = torch.tensor(scale_bytes, dtype=torch.uint8, device="cuda")
         actual = dequantize_vector(b_packed, b_scales, weight_count)
-        # Scale 126 halves the values. Scale 128 doubles the values in the tail.
-        expected = ([0.5, 0.75] * 16 + [2.0, 3.0] * 12)[:weight_count]
+        expected = [
+            value * 2.0 ** (scale - 127)
+            for scale in scale_bytes
+            for value in [1.0, 1.5] * 16
+        ]
         torch.testing.assert_close(
             actual.cpu(), torch.tensor(expected, dtype=torch.bfloat16), rtol=0, atol=0
         )
 
-    return "32, 24, 23, and 56 weights decoded. Weight 32 of the last vector is 2.0."
+    return "Decoded 32, 64, and 96 weights. Weight 64 of the last vector is 1.0."
 
 
 if __name__ == "__main__":

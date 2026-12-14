@@ -4,7 +4,7 @@ Start with the MXFP4 format and decode the weights into BF16 for the [stage 15 m
 
 | Weight format | What to trace |
 | --- | --- |
-| [01 · MXFP4](mxfp4/README.md) | Read the four-bit format, fuse the register LUT into B staging, tune the tile geometry, tune LDS staging, and repack weights for repeated forwards. |
+| [01 · MXFP4](mxfp4/README.md) | Fuse the register LUT into B staging, tune tile geometry and LDS layout, repack weights for repeated forwards, then compare one and two LDS slots. |
 | [02 · MXFP8](mxfp8/README.md) | Decode E4M3FN and E8M0, vectorize the conversion, then compare separate decode and fused WMMA. |
 | [03 · NVFP4](nvfp4/README.md) | Tune checkpoint-to-BF16 decoding, compare unfused and fused matmul across activation row counts, and tune fused LDS staging and reusable weights. |
 

@@ -24,11 +24,13 @@ def repack_mxfp4_weights(packed, scales):
         raise ValueError(
             "expected checkpoint shapes [N,K/2] and [N,K/32] with complete scale groups"
         )
-    channel_words = packed.reshape(n, packed_k // 4, 4)  # noqa: F841 (practice TODO)
-    # TODO 1. Put the K-word axis first and keep the four bytes together.
-    word_major = None
-    if word_major is None:
-        raise NotImplementedError("Fill in word_major.")
+    channel_words = packed.reshape(n, packed_k // 4, 4)
+    codes = torch.stack((channel_words & 15, channel_words >> 4), dim=-1).flatten(-2)  # noqa: F841 -- used by TODO 1
+    # TODO 1. Put K0–3 in the low nibbles and K4–7 in the high nibbles.
+    split_words = None
+    if split_words is None:
+        raise NotImplementedError("Fill in split_words.")
+    word_major = split_words.permute(1, 0, 2)
     # TODO 2. Place neighboring channels of one scale group together.
     scale_major = None
     if scale_major is None:
@@ -46,13 +48,14 @@ def solve():
     prepared = repack_mxfp4_weights(packed, scales)
     assert prepared.words.is_contiguous() and prepared.scales.is_contiguous()
     for channel in range(n):
-        torch.testing.assert_close(
-            prepared.words[:, channel].reshape(-1), packed[channel]
-        )
+        words = prepared.words[:, channel]
+        codes = torch.cat((words & 15, words >> 4), dim=-1).flatten()
+        expected = torch.stack((packed[channel] & 15, packed[channel] >> 4), dim=-1)
+        torch.testing.assert_close(codes, expected.flatten())
         torch.testing.assert_close(prepared.scales[:, channel], scales[channel])
-    assert prepared.words[4, 1].tolist() == [64, 65, 66, 67]
+    assert prepared.words[4, 1].tolist() == [32, 68, 49, 68]
     assert prepared.scales[1, 1].item() == 127
-    return "Channel 1, K=32–39 loads bytes [64,65,66,67] at offset 1076."
+    return "Channel 1, K=32–39 loads bytes [32,68,49,68] at offset 1076."
 
 
 if __name__ == "__main__":

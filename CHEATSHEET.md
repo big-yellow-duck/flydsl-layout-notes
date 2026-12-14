@@ -66,7 +66,11 @@ For the [1024³ matmul series](lessons/01-gpu-programming/13-matmul/README.md), 
 
 For standalone scale reuse, lane `t` owns one aligned group of 32 K values, so it reads scale slot `t` within the tile once. Its four LUT words start at byte offsets `0, 4, 8, 12` within the lane's packed fragment. [One scale per lane](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/05-scale-reuse/README.md)
 
+Split-nibble packing puts the first four codes of a word in the low nibbles and the next four in the high nibbles. For scale bytes 2–252, two byte tables provide scaled BF16 encodings. Put the nibble's sign in bit 7 of its BF16 high byte, then interleave the two byte planes. [Scaled BF16 LUT](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/06-scaled-bf16-lut/README.md)
+
 For repeated MXFP4 forwards, group each channel’s packed K row into four-byte words, then store the words contiguously as `[K/8,N,4]` and the scales as `[K/32,N]`. The word for channel `n` at K position `k` starts at byte `((k//8)*N+n)*4`. [Repack MXFP4 weights once](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/06-repacked-weights/README.md)
+
+The repacked W4A16 kernel selects each shared operand's slot with `relative_tile % lds_buffers`. A second slot removes the barrier before overwriting the current slot and doubles the padded LDS allocation. [Double-buffer the LDS stage](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/07-double-buffered-lds/README.md)
 
 ### MXFP4 W4A8 on RDNA 4
 
@@ -80,7 +84,7 @@ For checkpoint rows `W[N,K]`, read the nibble of `packed[n, k // 2]` and the E4M
 
 The unfused matmul contracts K through the transposed view of dense BF16 `W`. The fused matmul reuses one decoded scale across two LUT words and feeds the tile directly to WMMA. [NVFP4 W4A16 matmul](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/README.md)
 
-For fused NVFP4 inference, checkpoint rows can use an eight-BF16 LDS pad or a padded row swizzle. For fixed-scale inference, repack K16 weight groups into 64 × 64 tiles and bind the tensor scale in a 4 KiB BF16 lookup table. The runtime-scale path pairs adjacent channels. [NVFP4 LDS staging](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/05-lds-bank-conflicts/README.md) · [NVFP4 repacked weights](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/06-repacked-weights/README.md)
+For fused NVFP4 inference, checkpoint rows can use an eight-BF16 LDS pad or a padded row swizzle. Both standalone decoders use split-nibble 4D panels covering 64 × 64 weights by default. Lesson 06 takes a runtime multiplier with `dequantize_repacked_weights(prepared, tensor_scale)`. Lesson 07 binds it during preparation and calls `dequantize_lookup(prepared)` with a 4 KiB table per dtype. [NVFP4 LDS staging](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/05-lds-bank-conflicts/README.md) · [NVFP4 repacked weights](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/06-repacked-weights/README.md) · [Repacked weights](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/format/06-repacked-weights/README.md) · [Dequant lookup](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/format/07-dequant-lookup/README.md)
 
 ### MXFP8 block scales
 
@@ -150,7 +154,7 @@ In [BF16 matmul stage 16](lessons/01-gpu-programming/13-matmul/16-right-register
 
 ### Routed expert tiles
 
-[BF16 MoE](lessons/01-gpu-programming/15-bf16-moe/README.md) uses the same tiled-copy plan to partition the LDS destination and its identity coordinate view. The coordinate selects a worklist row and K position. Look up the original route ID to find the token row to gather, then use `flat_divide` and `slice` to select the K chunk. B's expert view keeps its physical row stride when split into gate and up views.
+[BF16 MoE](lessons/01-gpu-programming/15-bf16-moe/README.md) uses the same tiled-copy plan to partition the LDS destination and its identity coordinate view. The coordinate selects a worklist row and K position. Look up the original route ID to find the token row to gather, then use `flat_divide` and `slice` to select the K chunk. B's expert view keeps its physical row stride when split into gate and up views. In [decode](lessons/01-gpu-programming/15-bf16-moe/03-decode/README.md), adjacent lanes share a dot. For four K lanes, use `fx.shuffle_xor(value, distance, 32)` at distances 1 and 2 and let K lane zero store the sum.
 
 For direct GEMV, decode a thread with `idx2crd` on the `(wave, K lane, column)` layout. With four K lanes and eight columns per wave, `fx.shuffle_xor` with offsets 8 and 16 joins the four partial dots while preserving each lane's column.
 

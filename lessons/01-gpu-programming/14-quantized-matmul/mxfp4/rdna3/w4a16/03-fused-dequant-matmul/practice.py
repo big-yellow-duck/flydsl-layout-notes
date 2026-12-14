@@ -4,7 +4,7 @@ import argparse
 import ctypes
 import hashlib
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -1386,11 +1386,17 @@ def main():
         "--check-only", action="store_true", help="Run correctness checks"
     )
     parser.add_argument("--edge-checks", action="store_true")
+    parser.add_argument(
+        "--right-in-registers", action=argparse.BooleanOptionalAction, default=None
+    )
     args = parser.parse_args()
     shape = tuple(args.shape)
     if min(shape) <= 0:
         parser.error("M, N, and K must be positive")
-    print("Exercise passed:", solve(shape), flush=True)
+    config = default_config(shape)
+    if args.right_in_registers is not None:
+        config = replace(config, right_in_registers=args.right_in_registers)
+    print("Exercise passed:", solve(shape, config=config), flush=True)
     if args.edge_checks:
         check_edges()
         print("MXFP4 edge checks passed", flush=True)

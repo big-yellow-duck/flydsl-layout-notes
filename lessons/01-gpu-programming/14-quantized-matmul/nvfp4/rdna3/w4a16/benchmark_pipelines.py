@@ -15,14 +15,14 @@ HERE = Path(__file__).resolve().parent
 FORMAT = HERE.parents[1] / "format"
 FUSED = HERE / "03-fused-dequant-matmul/solution.py"
 UNFUSED = HERE / "02-dequant-matmul/solution.py"
-DECODER = FORMAT / "06-tune-dequant/solution.py"
+DECODER = FORMAT / "05-scale-reuse/solution.py"
 BATCHES, REPLAYS, CALLS_PER_GRAPH = 9, 6, 2
 
 
 def benchmark_projection(inputs, projection, rows, seed, arch):
     fused = runpy.run_path(str(FUSED))
     unfused = runpy.run_path(str(UNFUSED))
-    decoder = vars(unfused["_decoder"])
+    decoder = runpy.run_path(str(DECODER))
     reference = runpy.run_path(str(FORMAT / "benchmark.py"))["reference"]
     graph_tools = runpy.run_path(str(HERE.parents[2] / "benchmark.py"))
     packed, scales, _ = inputs
@@ -33,7 +33,7 @@ def benchmark_projection(inputs, projection, rows, seed, arch):
 
     w = torch.empty((n, k), dtype=torch.bfloat16, device=packed.device)
     reference_w = reference(decoder, *inputs, k, True)
-    decoder["dequantize_tuned"](*inputs, k, out=w, scale_is_divisor=True)
+    unfused["dequantize_scale_group"](*inputs, k, out=w, scale_is_divisor=True)
     assert torch.equal(w.view(torch.int16), reference_w.view(torch.int16))
     for m in rows:
         rng = torch.Generator(device=packed.device).manual_seed(seed + m)
@@ -78,9 +78,9 @@ def benchmark_projection(inputs, projection, rows, seed, arch):
             "M_N_K": [m, n, k],
             "fused_config": asdict(fused["default_config"]((m, n, k), arch=arch)),
             "unfused_decoder_config": asdict(
-                decoder["GFX1151_CONFIGS"].get((n, k), decoder["Config"]())
+                unfused["GFX1151_CONFIGS"].get((n, k), unfused["Config"]())
                 if arch == "gfx1151"
-                else decoder["Config"]()
+                else unfused["Config"]()
             ),
             "median_ms": medians,
             "samples_ms": samples,

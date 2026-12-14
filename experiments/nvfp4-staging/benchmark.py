@@ -1,10 +1,10 @@
 """Compare lesson 04 dispatch with load-time NVFP4 weight preparation on gfx1151."""
 
 import argparse
+import atexit
 import ctypes
 import json
 import runpy
-import shutil
 import statistics
 import subprocess
 import tempfile
@@ -17,10 +17,11 @@ import torch
 ROOT = Path(__file__).resolve().parents[2]
 QUANT = ROOT / "lessons/01-gpu-programming/14-quantized-matmul"
 NV = QUANT / "nvfp4/rdna3/w4a16"
+FLAT_REVISION = "e5adf0c091e880ca0498d5f4bb7d933fc378d07a"
 tuned = runpy.run_path(str(NV / "04-tune-matmul/solution.py"))
 graph = runpy.run_path(str(QUANT / "benchmark.py"))
 fmt = runpy.run_path(str(QUANT / "nvfp4/format/benchmark.py"))
-decoder = tuned["_unfused"]._decoder
+decoder = runpy.run_path(str(fmt["TUNED"]))
 
 
 def repack(packed, scales):
@@ -45,14 +46,39 @@ def prep_time(fn):
     return statistics.median(samples)
 
 
-def padded_kernel(directory):
-    source = Path(directory) / "solution.py"
-    shutil.copyfile(NV / "03-fused-dequant-matmul/solution.py", source)
-    patch = Path(__file__).resolve().with_name("padding.patch")
-    subprocess.run(
-        ["git", "apply", "--no-index", str(patch)], cwd=directory, check=True
+def historical_repacked():
+    """Load the channel-pair and fixed-scale APIs used by the original sweeps."""
+    revision = "3bdc680a9e220c2000a41819f5cd4b2a855d0d4e"
+    lesson = NV / "06-repacked-weights/solution.py"
+    source = subprocess.check_output(
+        ["git", "show", f"{revision}:{lesson.relative_to(ROOT)}"], cwd=ROOT
     )
-    return runpy.run_path(str(source))
+    # FlyDSL may inspect the file when it compiles a new shape.
+    directory = tempfile.TemporaryDirectory()
+    atexit.register(directory.cleanup)
+    path = Path(directory.name) / "solution.py"
+    path.write_bytes(source)
+    return runpy.run_path(str(path))
+
+
+def historical_kernels(directory):
+    lesson = NV / "03-fused-dequant-matmul/solution.py"
+    source = subprocess.check_output(
+        ["git", "show", f"{FLAT_REVISION}:{lesson.relative_to(ROOT)}"], cwd=ROOT
+    )
+    modules = {}
+    for name in ("flat", "padded"):
+        folder = Path(directory) / name
+        folder.mkdir()
+        path = folder / "solution.py"
+        path.write_bytes(source)
+        if name == "padded":
+            patch = Path(__file__).resolve().with_name("padding.patch")
+            subprocess.run(
+                ["git", "apply", "--no-index", str(patch)], cwd=folder, check=True
+            )
+        modules[name] = runpy.run_path(str(path))
+    return modules
 
 
 def profiler_control(roctx, enabled):
@@ -61,7 +87,8 @@ def profiler_control(roctx, enabled):
         raise RuntimeError("ROCTx profiler control failed")
 
 
-def run(args, padded):
+def run(args, kernels):
+    flat_kernel, padded = kernels["flat"], kernels["padded"]
     roctx = None
     if args.profile:
         roctx = ctypes.CDLL("librocprofiler-sdk-roctx.so")
@@ -78,10 +105,10 @@ def run(args, padded):
         n, half_k = packed.shape
         k = half_k * 2
         flat, flat_scales = repack(packed, scales)
-        reference = fmt["reference"](vars(decoder), packed, scales, divisor, k, True)
+        reference = fmt["reference"](decoder, packed, scales, divisor, k, True)
         dense = torch.empty_like(reference)
         decode = partial(
-            decoder.dequantize_tuned,
+            decoder["dequantize_scale_group"],
             packed,
             scales,
             divisor,
@@ -117,12 +144,12 @@ def run(args, padded):
             launches = {"native": (native, partial(packed.bitwise_xor_, 0x88))}
             if config:
                 launch = partial(
-                    tuned["_fused"].matmul_nvfp4_w4a16,
+                    flat_kernel["matmul_nvfp4_w4a16"],
                     a,
                     flat,
                     flat_scales,
                     divisor,
-                    config=config,
+                    config=flat_kernel["Config"](**asdict(config)),
                     scale_is_divisor=True,
                     out=out,
                 )
@@ -184,4 +211,4 @@ if __name__ == "__main__":
         "--rows", nargs="+", type=int, default=[1, 16, 32, 64, 128, 256, 512, 1024]
     )
     with torch.inference_mode(), tempfile.TemporaryDirectory() as tmp:
-        run(parser.parse_args(), padded_kernel(tmp))
+        run(parser.parse_args(), historical_kernels(tmp))
