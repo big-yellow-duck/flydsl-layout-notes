@@ -55,7 +55,7 @@ Only lane 0 is in bounds for block 3. It reads eight packed bytes and one scale 
 
 The eight checkpoint bytes are all `0x32`. The prepared bytes alternate between `0x22` and `0x33`. Scale byte `0x3c` selects row 60, which already includes the divisor of 2.
 
-![The prepared weight and scale tile supplies palette row 0x3c and produces BF16 values 0.75 and 1.125.](../../../../../../assets/01-gpu-programming/14-quantized-matmul/nvfp4/format/07-dequant-lookup/tiled-dequant.svg)
+![The prepared weight and scale tile supplies palette row 0x3c and produces BF16 values 0.75 and 1.125.](../../../../../../../assets/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/format/07-dequant-lookup/tiled-dequant.svg)
 
 ```python
 index = fx.Int32(scale[0]) & 255
@@ -64,7 +64,7 @@ palette_source = fx.slice(palette_view, (index, None))
 
 The lane loads all four int32 words once and reuses them for both K8 words. Byte permutations select magnitudes, and an XOR applies each sign to the high byte. The low nibbles of `0x22` and `0x33` give codes 2 and 3 at K64 and K65. Their values are `1 × 1.5 ÷ 2 = 0.75` and `1.5 × 1.5 ÷ 2 = 1.125`. The lane writes two 128-bit stores.
 
-Reuse the prepared object while weights and scales stay fixed. The [fused WMMA lesson](../../rdna3/w4a16/06-repacked-weights/README.md) and [packed-dot lesson](../../rdna3/w4a16/07-packed-dot-gemv/README.md) prepare the same bytes, scale panels and tables. For an unaligned caller-supplied output view, the lesson wrapper copies from an aligned temporary after decoding.
+Reuse the prepared object while weights and scales stay fixed. The [fused WMMA lesson](../../w4a16/06-repacked-weights/README.md) and [packed-dot lesson](../../w4a16/07-packed-dot-gemv/README.md) prepare the same bytes, scale panels and tables. For an unaligned caller-supplied output view, the lesson wrapper copies from an aligned temporary after decoding.
 
 ## Practice
 
@@ -75,7 +75,7 @@ Reuse the prepared object while weights and scales stay fixed. The [fused WMMA l
 The checker verifies split bytes, scale tiles, padding and offset output buffers. It checks all 4,096 code–scale pairs in both output formats against a direct checkpoint decode. [Practice](practice.py) · [Worked solution](solution.py)
 
 ```bash
-format=lessons/01-gpu-programming/14-quantized-matmul/nvfp4/format
+format=lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/format
 pixi run --locked python "$format/07-dequant-lookup/practice.py"
 pixi run --locked python "$format/07-dequant-lookup/solution.py"
 ```
@@ -94,7 +94,7 @@ Both positions share one K16 scale byte. The row contains all eight magnitudes a
 
 These measurements predate the split-nibble layout and one-group-per-lane mapping.
 
-On Radeon 8060S (`gfx1151`), both decoders wrote the same dense BF16 weights into a preallocated output. The sweep tried eight and 16 weights per lane with 32, 64, 128 and 256 threads. The fastest prepared configurations below were remeasured in two shuffled rounds of nine batches and five graph replays per batch. GPU events timed each replay. The final column starts with the original checkpoint layout and runs preparation on every replay. [Lesson 05 decoder and tuning](../05-scale-reuse/timings.md)
+On Radeon 8060S (`gfx1151`), both decoders wrote the same dense BF16 weights into a preallocated output. The sweep tried eight and 16 weights per lane with 32, 64, 128 and 256 threads. The fastest prepared configurations below were remeasured in two shuffled rounds of nine batches and five graph replays per batch. GPU events timed each replay. The final column starts with the original checkpoint layout and runs preparation on every replay. [Lesson 05 decoder and tuning](../results/timings.md)
 
 | Workload `(N,K)` | Lesson 05 (ms) | Lesson 06 prepared (ms) | Weights/lane × threads | Prepare + decode (ms) |
 | --- | ---: | ---: | ---: | ---: |
@@ -106,4 +106,4 @@ The prepared path cut about 14% from the medium case. It took about 13% longer o
 
 </details>
 
-[Previous · Repack weights](../06-repacked-weights/README.md) · [Format](../README.md) · [Next · Decode and run BF16 matmul](../../rdna3/w4a16/02-dequant-matmul/README.md)
+[Previous · Repack weights](../06-repacked-weights/README.md) · [RDNA 3 format](../README.md) · [Next · Decode and run BF16 matmul](../../w4a16/02-dequant-matmul/README.md)

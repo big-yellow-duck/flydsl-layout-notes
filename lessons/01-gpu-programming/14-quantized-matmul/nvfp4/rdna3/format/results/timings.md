@@ -12,7 +12,7 @@ Lesson 05 uses a register FP4 LUT, bitwise E4M3FN decoding, and the widest align
 | Qwen down (5120, 17408) | 8 | 256 | 1005.82 | 1008.47 |
 | Qwen gate (17408, 5120) | 8 | 256 | 1008.50 | 1007.25 |
 
-The 32-thread and 256-thread trace configurations were within 0.003 µs on the sweep medians. The preset uses one wave32 for that trace. Both medium cases favor the 16-weight lane, with different block sizes. Both Qwen projections favored the eight-weight, 256-thread configuration in all three tuning runs. [Installed presets](solution.py) · [Raw configurations, samples and hashes](../results/gfx1151-dequant-lut-only.json.gz)
+The 32-thread and 256-thread trace configurations were within 0.003 µs on the sweep medians. The preset uses one wave32 for that trace. Both medium cases favor the 16-weight lane, with different block sizes. Both Qwen projections favored the eight-weight, 256-thread configuration in all three tuning runs. [Installed presets](../../../format/05-scale-reuse/solution.py) · [Raw configurations, samples and hashes](gfx1151-dequant-lut-only.json.gz)
 
 With 16 weights per lane, the launcher requests 128-, 16-, 32- and 64-bit copy atoms for output offsets of 0, 1, 2 and 4 BF16 elements. On gfx1151, the compiler combined adjacent stores into two `global_store_b128` sites in each of those four specializations. Offset-buffer checks verified every BF16 value and the output guards.
 
@@ -25,7 +25,7 @@ The sweep median is the median of three run medians from seeds 36201, 36203 and 
 From the repository root, use the original safetensors file or the six layer-0 down and gate tensors. The Python environment needs `safetensors` for the checkpoint cases. Omit the checkpoint and projection flags for a synthetic-only sweep.
 
 ```bash
-format=lessons/01-gpu-programming/14-quantized-matmul/nvfp4/format
+format=lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/format
 prefix=model.language_model.layers.0.mlp
 pixi run --locked python "$format/benchmark.py" \
   --shape 2 32 --shape 256 3072 --shape 1025 8208 \
@@ -34,4 +34,4 @@ pixi run --locked python "$format/benchmark.py" \
   --seed 36209 --output /tmp/nvfp4-dequant.json
 ```
 
-The previous multi-path sweep is available for arithmetic, packed FP16 and earlier store comparisons. [Historical full-block samples](../results/gfx1151-dequant-full-blocks.json) · [Back to lesson 05](README.md)
+The previous multi-path sweep is available for arithmetic, packed FP16 and earlier store comparisons. [Historical full-block samples](gfx1151-dequant-full-blocks.json) · [Back to lesson 05](../../../format/05-scale-reuse/README.md)

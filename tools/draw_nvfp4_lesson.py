@@ -7,6 +7,7 @@ from draw_wave_tiles import describe
 
 BASE = "01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16"
 FORMAT = "01-gpu-programming/14-quantized-matmul/nvfp4/format"
+RDNA3 = "01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/format"
 
 
 def vector_groups():
@@ -366,7 +367,7 @@ def split_nibbles():
         d.text(x, 211, "High bits")
     d.arrow(452, 196, 496, 196)
     d.text(32, 271, "Repeat for K8–K15. Both words still use one block scale.", 20)
-    d.save(f"{FORMAT}/06-repacked-weights/split-nibbles")
+    d.save(f"{RDNA3}/06-repacked-weights/split-nibbles")
 
 
 def tiled_dequant():
@@ -396,7 +397,7 @@ def tiled_dequant():
     d.arrow(459, 290, 494, 290)
     d.card(506, 248, 422, "Dense BF16 row 64", "W[64,64:66] = [0.75, 1.125]", TEAL)
     d.text(32, 373, "Lane 0 stores K64–79. Its neighbors skip out-of-bounds spans.", 19)
-    d.save(f"{FORMAT}/07-dequant-lookup/tiled-dequant")
+    d.save(f"{RDNA3}/07-dequant-lookup/tiled-dequant")
 
 
 def scaled_bf16_word():
@@ -419,7 +420,42 @@ def scaled_bf16_word():
     )
 
 
+def fp8_words():
+    base = "01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/format"
+    for lesson, title, left, right in [
+        (
+            "06-fp8-register-lut",
+            "Look up eight signed FP8 bytes",
+            "Low nibbles give 30 38 40 48",
+            "High nibbles give b0 bc c4 cc",
+        ),
+        (
+            "07-repacked-weights",
+            "Pair K0 with K4 before lookup",
+            "Split bytes are 41 d9 62 fb",
+            "Low nibbles give 30 b0 38 bc",
+        ),
+        (
+            "08-dequant-lookup",
+            "One lane owns a complete K16 group",
+            "Word 0 fills registers 0 and 1",
+            "Word 1 fills registers 2 and 3",
+        ),
+    ]:
+        d = Diagram(308, title)
+        describe(
+            d,
+            "Follow lane 0 in row 0. Byte labels use hexadecimal in increasing memory order.",
+        )
+        d.card(32, 78, 435, "Checkpoint bytes 0–3", "91 b2 d4 f6", BLUE)
+        d.card(493, 78, 435, "First step", left, TEAL)
+        d.card(32, 192, 435, "Register order", right, GOLD)
+        d.card(493, 192, 435, "Output bytes 0–7", "30 b0 38 bc 40 c4 48 cc", BLUE)
+        d.save(f"{base}/{lesson}/fp8")
+
+
 if __name__ == "__main__":
+    fp8_words()
     vector_groups()
     checkpoint_rows()
     word_selectors()

@@ -80,11 +80,13 @@ For exact checkpoint weights, scale each K32 WMMA partial in FP32 (lessons 03–
 
 ### NVFP4 W4A16 weights
 
+[RDNA 4 NVFP4 decode](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/format/README.md) uses E4M3FN magnitude bytes `00 30 38 3c 40 44 48 4c`. Move the nibble sign to bit 7. Keep each K16 scale and the tensor multiplier separate.
+
 For checkpoint rows `W[N,K]`, read the nibble of `packed[n, k // 2]` and the E4M3FN byte at `scales[n, k // 16]`. Apply the block scale before the FP32 tensor multiplier. A full group reads nine bytes of weights and scales and writes 32 bytes of BF16 output. [Standalone NVFP4 format](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/format/README.md)
 
 The unfused matmul contracts K through the transposed view of dense BF16 `W`. The fused matmul reuses one decoded scale across two LUT words and feeds the tile directly to WMMA. [NVFP4 W4A16 matmul](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/README.md)
 
-For fused NVFP4 inference, checkpoint rows can use an eight-BF16 LDS pad or a padded row swizzle. Both standalone decoders use split-nibble 4D panels covering 64 × 64 weights by default. Lesson 06 takes a runtime multiplier with `dequantize_repacked_weights(prepared, tensor_scale)`. Lesson 07 binds it during preparation and calls `dequantize_lookup(prepared)` with a 4 KiB table per dtype. [NVFP4 LDS staging](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/05-lds-bank-conflicts/README.md) · [NVFP4 repacked weights](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/06-repacked-weights/README.md) · [Repacked weights](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/format/06-repacked-weights/README.md) · [Dequant lookup](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/format/07-dequant-lookup/README.md)
+For fused NVFP4 inference, checkpoint rows can use an eight-BF16 LDS pad or a padded row swizzle. Both RDNA 3 standalone panel decoders use split-nibble 4D panels covering 64 × 64 weights by default. Lesson 06 takes a runtime multiplier with `dequantize_repacked_weights(prepared, tensor_scale)`. Lesson 07 binds it during preparation and calls `dequantize_lookup(prepared)` with a 4 KiB table per dtype. [NVFP4 LDS staging](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/05-lds-bank-conflicts/README.md) · [NVFP4 repacked weights](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/06-repacked-weights/README.md) · [Repacked weights](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/format/06-repacked-weights/README.md) · [Dequant lookup](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/format/07-dequant-lookup/README.md)
 
 ### MXFP8 block scales
 

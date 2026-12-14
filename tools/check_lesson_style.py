@@ -273,6 +273,18 @@ def public_api_checks():
             inputs = module["trace_inputs"]()
             args = tuple(tensor.cuda() for tensor in inputs)
             reference = module["reference"](*inputs)
+        elif operation == "decode_fp8":
+            packed = torch.full((2, 16), 0x91, dtype=torch.uint8, device="cuda")
+            scales = torch.full((2, 2), 0x38, dtype=torch.uint8, device="cuda")
+            multiplier = torch.ones(1, device="cuda")
+            args = (packed, scales, multiplier)
+            reference = torch.tensor([0.5, -0.5]).repeat(2, 16).to(torch.float8_e4m3fn)
+
+            def launch(packed, scales, multiplier, *, out=None, decode=launch):
+                values, blocks, factor = decode(packed, scales, multiplier, out=out)
+                assert blocks is scales and factor is multiplier
+                return values
+
         elif operation == "dequantize_mxfp4":
             # K=1, N=3. Each packed byte has one valid low nibble.
             packed = torch.tensor(

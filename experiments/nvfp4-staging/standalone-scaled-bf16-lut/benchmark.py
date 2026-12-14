@@ -15,7 +15,7 @@ import torch
 
 HERE = Path(__file__).resolve().parent
 QUANT = HERE.parents[2] / "lessons/01-gpu-programming/14-quantized-matmul"
-FORMAT = QUANT / "nvfp4/format"
+FORMAT = QUANT / "nvfp4/rdna3/format"
 format_benchmark = runpy.run_path(str(FORMAT / "benchmark.py"))
 CANDIDATE = HERE / "solution.py"
 PROJECTIONS = ("down", "gate")

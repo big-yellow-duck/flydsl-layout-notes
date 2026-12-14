@@ -20,7 +20,7 @@ NV = QUANT / "nvfp4/rdna3/w4a16"
 FLAT_REVISION = "e5adf0c091e880ca0498d5f4bb7d933fc378d07a"
 tuned = runpy.run_path(str(NV / "04-tune-matmul/solution.py"))
 graph = runpy.run_path(str(QUANT / "benchmark.py"))
-fmt = runpy.run_path(str(QUANT / "nvfp4/format/benchmark.py"))
+fmt = runpy.run_path(str(QUANT / "nvfp4/rdna3/format/benchmark.py"))
 decoder = runpy.run_path(str(fmt["TUNED"]))
 
 

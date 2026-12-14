@@ -1,8 +1,8 @@
 # Standalone NVFP4 decoder results
 
-The current LUT-only sweep uses complete K16 groups and shape-specific presets. The archival rows below include synthetic K=17 and K=8193 stress tests from the earlier decoder. The format launchers now require complete groups. [Current full-block sweep](../05-scale-reuse/timings.md)
+The current LUT-only sweep uses complete K16 groups and shape-specific presets. The archival rows below include synthetic K=17 and K=8193 stress tests from the earlier decoder. The format launchers now require complete groups. [Current full-block sweep](timings.md)
 
-The split-nibble follow-up compares decoding from prepared weights with a graph that includes preparation on every replay. [Archived split-nibble BF16 timing report](../../../../../../experiments/nvfp4-staging/standalone-scaled-bf16-lut/timings.md)
+The split-nibble follow-up compares decoding from prepared weights with a graph that includes preparation on every replay. [Archived split-nibble BF16 timing report](../../../../../../../experiments/nvfp4-staging/standalone-scaled-bf16-lut/timings.md)
 
 Radeon 8060S (`gfx1151`) ran FlyDSL 0.4.1, PyTorch 2.13.0+rocm10.1.0, and HIP 7.16.26385. Each decoder starts with the same GPU-resident packed weight rows, E4M3FN scale rows, and FP32 tensor scale, and writes every BF16 weight. For the Qwen projections, the tensor scale is the original compressed-tensors divisor and the decoder takes its reciprocal during each replay. [Qwen3.8-27B NVFP4 checkpoint](https://huggingface.co/unsloth/Qwen3.8-27B-NVFP4/tree/main) · [Compressed-tensors scale convention](https://github.com/vllm-project/vllm/blob/main/vllm/model_executor/layers/quantization/compressed_tensors/schemes/compressed_tensors_w4a4_nvfp4.py)
 
@@ -39,7 +39,7 @@ At `(256,3072)`, the compiler formed a `global_store_b128` for both store reques
 Run the current full-block synthetic cases with the pinned ROCm environment. Pass a fresh `--isa-dir` to retain the final ISA and include static counts in the report.
 
 ```bash
-format=lessons/01-gpu-programming/14-quantized-matmul/nvfp4/format
+format=lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/format
 pixi run python "$format/benchmark.py" \
   --shape 2 32 --shape 256 3072 --shape 1025 8208 \
   --shape 5120 17408 --shape 17408 5120 \
@@ -57,4 +57,4 @@ pixi run python "$format/benchmark.py" \
   --output /tmp/nvfp4-dequant.json --isa-dir /tmp/nvfp4-dequant-isa
 ```
 
-[Back · Tune the decoder](../05-scale-reuse/README.md) · [NVFP4 format](../README.md)
+[Back · Tune the decoder](../../../format/05-scale-reuse/README.md) · [NVFP4 format](../../../format/README.md)

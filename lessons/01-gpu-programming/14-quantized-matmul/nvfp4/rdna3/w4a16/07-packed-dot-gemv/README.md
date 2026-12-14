@@ -4,7 +4,7 @@ A single activation row uses just one row of a 16-row WMMA tile. The gfx1151 pac
 
 ## Match the two operands
 
-[WMMA lesson 06](../06-repacked-weights/README.md) and [format lesson 06](../../../format/06-repacked-weights/README.md) use the same split-nibble layout. [Format lesson 07](../../../format/07-dequant-lookup/README.md) prepares the scaled lookup tables used here. The repacker transforms checkpoint bytes `10 32 54 76` into `40 51 62 73` in hex. Low nibbles carry K0–K3 and high nibbles carry K4–K7. This rearrangement happens once when preparing a layer.
+[WMMA lesson 06](../06-repacked-weights/README.md) and [format lesson 06](../../format/06-repacked-weights/README.md) use the same split-nibble layout. [Format lesson 07](../../format/07-dequant-lookup/README.md) prepares the scaled lookup tables used here. The repacker transforms checkpoint bytes `10 32 54 76` into `40 51 62 73` in hex. Low nibbles carry K0–K3 and high nibbles carry K4–K7. This rearrangement happens once when preparing a layer.
 
 The fused kernel loads eight bytes and a scale for each K16 group. The scale indexes one 16-byte row in the BF16 table. For each K8 word, `_decode_word` selects the magnitude bytes, applies the signs and assembles four BF16 pairs.
 

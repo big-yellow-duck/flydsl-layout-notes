@@ -51,7 +51,7 @@ pixi run python "$format/03-register-lut/practice.py"
 pixi run python "$format/03-register-lut/solution.py"
 ```
 
-The capstone benchmark compares arithmetic and LUT decoding at the same lane and block geometry. It also compares scalar and wide output copy requests. Inspect the generated ISA to see the actual store width. [Matched timings and ISA](../results/README.md)
+The capstone benchmark compares arithmetic and LUT decoding at the same lane and block geometry. It also compares scalar and wide output copy requests. Inspect the generated ISA to see the actual store width. [Matched timings and ISA](../../rdna3/format/results/README.md)
 
 ## Revision question
 

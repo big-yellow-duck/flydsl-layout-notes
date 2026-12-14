@@ -1,6 +1,6 @@
 # 06 · Repack NVFP4 weights into panels
 
-[Lesson 05](../05-scale-reuse/README.md) decodes a block scale once for two eight-weight words. Keep that arithmetic and change how the lane finds its bytes. Repack the checkpoint once, then pass the FP32 tensor scale at each decode.
+[Lesson 05](../../../format/05-scale-reuse/README.md) decodes a block scale once for two eight-weight words. Keep that arithmetic and change how the lane finds its bytes. Repack the checkpoint once, then pass the FP32 tensor scale at each decode.
 
 ```python
 prepared = repack_nvfp4_weights(packed, scales)
@@ -57,7 +57,7 @@ return tiles.clone(memory_format=torch.contiguous_format)
 
 Here `width` is 32 weight bytes or four scale bytes. Channel 64 maps to channel tile 1, local channel 0. K64 maps to K tile 1, local K0. The split bytes go into `prepared.packed[1,1,0,0:8]`, and `scales[64,4]` moves to `prepared.scales[1,1,0,0]`.
 
-![One K8 word changes from adjacent codes to two groups of four in the low and high nibbles.](../../../../../../assets/01-gpu-programming/14-quantized-matmul/nvfp4/format/06-repacked-weights/split-nibbles.svg)
+![One K8 word changes from adjacent codes to two groups of four in the low and high nibbles.](../../../../../../../assets/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/format/06-repacked-weights/split-nibbles.svg)
 
 ## Assign the output panel and K16 groups
 
@@ -125,7 +125,7 @@ The two register constants from lesson 05 still supply the E2M1 magnitudes. The 
 The checker verifies split bytes, scale tiles, padding and offset output buffers. It checks all 4,096 code–scale pairs in both output formats against a direct checkpoint decode. [Practice](practice.py) · [Worked solution](solution.py)
 
 ```bash
-format=lessons/01-gpu-programming/14-quantized-matmul/nvfp4/format
+format=lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/format
 pixi run --locked python "$format/06-repacked-weights/practice.py"
 pixi run --locked python "$format/06-repacked-weights/solution.py"
 ```
@@ -139,4 +139,4 @@ K68 is position 4 in the word starting at K64. It occupies the high nibble of `p
 
 </details>
 
-[Previous · Reuse one scale](../05-scale-reuse/README.md) · [Format](../README.md) · [Next · Look up scaled weights](../07-dequant-lookup/README.md)
+[Previous · Reuse one scale](../../../format/05-scale-reuse/README.md) · [RDNA 3 format](../README.md) · [Next · Look up scaled weights](../07-dequant-lookup/README.md)

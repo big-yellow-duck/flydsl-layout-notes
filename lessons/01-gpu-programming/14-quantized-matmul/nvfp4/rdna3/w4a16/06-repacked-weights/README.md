@@ -1,6 +1,6 @@
 # 06 · Repack NVFP4 weights once for fused inference
 
-[Lesson 05](../05-lds-bank-conflicts/README.md) reads checkpoint rows. Here we bind the layer scale and prepare the same split-nibble panels as the [standalone decoder](../../../format/07-dequant-lookup/README.md) and [packed-dot kernel](../07-packed-dot-gemv/README.md). The WMMA kernel decodes values inside the K loop. It never writes a dense weight matrix to global memory.
+[Lesson 05](../05-lds-bank-conflicts/README.md) reads checkpoint rows. Here we bind the layer scale and prepare the same split-nibble panels as the [standalone decoder](../../format/07-dequant-lookup/README.md) and [packed-dot kernel](../07-packed-dot-gemv/README.md). The WMMA kernel decodes values inside the K loop. It never writes a dense weight matrix to global memory.
 
 ## Prepare once per layer
 

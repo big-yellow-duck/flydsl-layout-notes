@@ -17,7 +17,7 @@ import triton
 import triton.language as tl
 
 HERE = Path(__file__).resolve().parent
-TUNED = HERE / "05-scale-reuse/solution.py"
+TUNED = HERE.parents[1] / "format/05-scale-reuse/solution.py"
 GROUP_K = 16
 SHAPES = ((2, 32), (256, 3072), (1025, 8208))
 
@@ -261,7 +261,7 @@ def main():
         os.environ["FLYDSL_DUMP_IR"] = "1"
         os.environ["FLYDSL_DUMP_DIR"] = str(args.isa_dir.resolve())
     decoder = runpy.run_path(str(TUNED))
-    timer = runpy.run_path(str(HERE.parents[1] / "benchmark.py"))
+    timer = runpy.run_path(str(HERE.parents[2] / "benchmark.py"))
 
     def inputs():
         for n, k in shapes:

@@ -1,6 +1,6 @@
 # 14.3 · NVFP4 W4A16 matmul
 
-The lessons use checkpoint-native NVFP4 weight rows with two E2M1 weights per byte, one E4M3FN scale per 16 K weights, and an FP32 tensor multiplier. Lessons 06 and 07 prepare the same split-nibble 4D panels as the [standalone decoder](../../format/07-dequant-lookup/README.md). WMMA accepts BF16 or FP16 activations. Packed dot uses BF16. [NVIDIA Transformer Engine NVFP4 format](https://docs.nvidia.com/deeplearning/transformer-engine/features/low_precision_training/nvfp4/nvfp4.html)
+The lessons use checkpoint-native NVFP4 weight rows with two E2M1 weights per byte, one E4M3FN scale per 16 K weights, and an FP32 tensor multiplier. Lessons 06 and 07 prepare the same split-nibble 4D panels as the [standalone decoder](../format/07-dequant-lookup/README.md). WMMA accepts BF16 or FP16 activations. Packed dot uses BF16. [NVIDIA Transformer Engine NVFP4 format](https://docs.nvidia.com/deeplearning/transformer-engine/features/low_precision_training/nvfp4/nvfp4.html)
 
 | Step | What you learn |
 | --- | --- |

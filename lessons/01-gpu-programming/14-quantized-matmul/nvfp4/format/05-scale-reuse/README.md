@@ -10,7 +10,7 @@ Follow channel 0, lane 0. Its first word begins at packed byte 0 and its second 
 
 The flat block ID selects the same `(block_row, block_col)` in the packed, scale, and output views. Inside those block views, `scale_slot` comes from the lane's first weight. Both words use the same `scale_register` and its decoded FP32 scale.
 
-The two ownership layouts touch the same number of distinct scale addresses for the same number of weights. The 16-weight layout requests fewer scale reads across lanes. It also launches fewer blocks and keeps more work live per lane. The sweep compares those trade-offs across shapes. [Timings](timings.md) · [Archived ISA](../results/README.md#compare-adjacent-changes)
+The two ownership layouts touch the same number of distinct scale addresses for the same number of weights. The 16-weight layout requests fewer scale reads across lanes. It also launches fewer blocks and keeps more work live per lane. The sweep compares those trade-offs across shapes. [Timings](../../rdna3/format/results/timings.md) · [Archived ISA](../../rdna3/format/results/README.md#compare-adjacent-changes)
 
 ## Tune lane ownership and aligned copies
 
@@ -20,7 +20,7 @@ Each row contains exactly `K/2` packed bytes and `K/16` scale bytes. The launche
 
 The launcher chooses the widest copy allowed by the pointer alignment, up to eight packed bytes and eight BF16 values per copy. A complete K16 row keeps the same alignment at every row start. On aligned inputs, a 16-weight lane uses one 64-bit packed load and two 128-bit stores.
 
-Use `Config(weights_per_lane=16, block_threads=64)` to select the geometry explicitly. With the defaults on gfx1151, the two medium synthetic shapes use 16 weights per lane. Both Qwen projections use eight weights per lane and 256 threads per block. [Measured presets and reproduction](timings.md)
+Use `Config(weights_per_lane=16, block_threads=64)` to select the geometry explicitly. With the defaults on gfx1151, the two medium synthetic shapes use 16 weights per lane. Both Qwen projections use eight weights per lane and 256 threads per block. [Measured presets and reproduction](../../rdna3/format/results/timings.md)
 
 ## Practice
 
@@ -46,4 +46,4 @@ It starts a new group and uses scale slot 1. Reuse works because both words stay
 
 </details>
 
-[Previous · E4M3FN scale bits](../04-e4m3-scale/README.md) · [Format](../README.md) · [Next · Repack weights into panels](../06-repacked-weights/README.md)
+[Previous · E4M3FN scale bits](../04-e4m3-scale/README.md) · [Format](../README.md) · [RDNA 3 · Repack weights into panels](../../rdna3/format/06-repacked-weights/README.md) · [RDNA 4 · Decode FP8](../../rdna4/format/06-fp8-register-lut/README.md)

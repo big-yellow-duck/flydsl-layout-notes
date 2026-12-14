@@ -12,7 +12,7 @@ Follow the lessons in order. Start with a full tile so the copy operation is eas
 | [11 · Vector addition](11-vector-addition/README.md) | Assemble a complete launch that handles full tiles and a partial final tile. |
 | [12 · Inspect and measure](12-inspect-and-tune/README.md) | Compare copy widths using correctness checks, generated instructions, and GPU event timings. |
 | [13 · BF16 matmul](13-matmul/README.md) | Build BF16 matmul from naive dot products through WMMA, LDS tuning, prefetch, measured parameter tuning, skinny split-K, independent wave tiles, synchronization scope, cache policy, K-loop unrolling, LDS buffer depth, measured operand paths, targeted M/N/K guards, mixed-width edge loads, and B register staging in twenty-three stages. |
-| [14 · Quantized matmul](14-quantized-matmul/README.md) | Learn MXFP4, MXFP8, and NVFP4 formats, decode their values for BF16 WMMA, and use FP8 WMMA in the RDNA 4 MXFP4 path. |
+| [14 · Quantized matmul](14-quantized-matmul/README.md) | Learn MXFP4, MXFP8, and NVFP4 formats, decode NVFP4 to scaled BF16 or unscaled FP8, and use FP8 WMMA in the RDNA 4 MXFP4 path. |
 | [15 · BF16 MoE](15-bf16-moe/README.md) | Follow a routed PyTorch layer, then optimize the experts through grouped WMMA, fusion, decode, prefill, scheduling and dispatch. |
 | [16 · Attention](16-attention/README.md) | Update Gated DeltaNet state, decode paged grouped-query attention, and add Inkling relative bias inside the attention tile. |
 
