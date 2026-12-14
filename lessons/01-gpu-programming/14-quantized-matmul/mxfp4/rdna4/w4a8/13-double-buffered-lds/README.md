@@ -36,4 +36,4 @@ A wave may need B words written into slot 1 by another wave. Waiting after publi
 
 </details>
 
-[Previous](../12-panel-waves/README.md) · [RDNA 4 W4A8](../README.md) · [FlyDSL hybrid pipeline](https://github.com/ROCm/FlyDSL/blob/0556505ab5877ba66b794f73bf1a8cbd4f36a1a3/kernels/gemm/rdna4_mxfp4/hybrid.py)
+[Previous](../12-panel-waves/README.md) · [Next](../14-tune-double-buffered-lds/README.md) · [RDNA 4 W4A8](../README.md) · [FlyDSL hybrid pipeline](https://github.com/ROCm/FlyDSL/blob/0556505ab5877ba66b794f73bf1a8cbd4f36a1a3/kernels/gemm/rdna4_mxfp4/hybrid.py)

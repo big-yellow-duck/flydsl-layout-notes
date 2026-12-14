@@ -18,6 +18,7 @@ Start with the [shared format and LUT exercises](../../format/README.md). The ma
 | [11 · Build E5M2 magnitudes in registers](11-register-magnitudes/README.md) | Construct the two magnitude words with integer arithmetic, including subnormal encodings. |
 | [12 · Tune wave ownership of output panels](12-panel-waves/README.md) | Select interleaved or adjacent M16/N16 output panels with `panel_waves`. |
 | [13 · Double-buffer the LDS stage](13-double-buffered-lds/README.md) | Alternate slots for each shared operand with `lds_buffers`. |
+| [14 · Tune the double-buffered GEMM](14-tune-double-buffered-lds/README.md) | Search geometry, then cache policy and block traversal, with CSV checkpoints. |
 
 Each step keeps the same prefetch order and the independent `left_in_registers` and `right_in_registers` controls. From lesson 07, B staging derives a load width of one, two, or four packed words per lane from the tile and wave geometry. Lesson 09 adds `"fragment"` to the existing B LDS layout. Lesson 12 introduces `panel_waves` and lesson 13 adds `lds_buffers`. Lessons 07–11 inherit the lesson 06 schedule selector. Lesson 12 also supplies the measured R9700 defaults for the complete folded kernel. Prepare each lesson’s weight representation once and reuse it across forwards.
 
