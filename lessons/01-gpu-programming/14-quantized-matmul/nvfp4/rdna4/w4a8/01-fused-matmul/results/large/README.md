@@ -1,5 +1,7 @@
 # Large M on RDNA 4 · Fused FP8 WMMA or BF16 torch.mm?
 
+These raw-input timings use lesson 01’s tensor repack. [Lesson 07](../../../07-single-pass-repack/README.md) replaces it with one GPU pass, so the raw-input crossover below applies only to the original path. In the [updated sweep](../../../../../../../../../experiments/nvfp4-rdna4/README.md#bf16-comparison-after-single-pass-packing), WMMA won all 14 raw-input cases.
+
 **Keep fused FP8 WMMA for reusable RDNA 4 layers through M=8196.** It won every prepared-panel case. Above M=2048 the throughput advantage over decoding to BF16 and calling torch.mm ranged from 1.22× to 1.34× on down and 1.07× to 1.11× on gate. These measurements give no reason to introduce a large-M fallback for these two projections.
 
 For a **single call from raw weights**, the decision changes. Direct BF16 decode won gate throughout the sweep and down through M=4096. Down was close at M=6144, where WMMA led by 1.2% including repacking. WMMA led by 5–10% at the two largest down sizes. The exact crossover between tested sizes is unknown.
@@ -47,9 +49,11 @@ The tuned down schedule at M=8196 used the 256 × 128 tile for the first 8192 ro
 
 ## Tuning and correctness
 
-Of 363 shape and schedule trials, 314 passed the resource checks and 49 were rejected for spills. All 16 decoder variants passed the spill audit. The [WMMA sweep](../../tune_large.py) screens tile sizes, wave geometry, operand staging, K depth, paired weight loads, traversal order, cache modifiers and LDS layout. The [trial log](trials.csv) records three measured replays after six warmups. The selector rejects candidates with SGPR or VGPR spills, private storage or scratch operations. The [comparison](../../compare_large.py) retimes each shape’s three fastest eligible schedules over seven replays with a fresh seed. At M=8196 a fourth candidate splits at 8192 and uses the [audited 16-row schedule](../audit.csv) for the final four rows. The `split_row` column is zero for a single launch. The decoder sweep measures 64, 128, 256 and 512 threads per block separately for each layout. See the [decoder ISA audit](decoder.csv).
+Of 363 shape and schedule trials, 314 passed the resource checks and 49 were rejected for spills. All 16 decoder variants passed the spill audit. The [WMMA sweep](../../tune_large.py) screens tile sizes, wave geometry, operand staging, K depth, traversal order, cache modifiers and LDS layout. The [trial log](trials.csv) records three measured replays after six warmups. The selector rejects candidates with SGPR or VGPR spills, private storage or scratch operations. The [comparison](../../compare_large.py) retimes each shape’s three fastest eligible schedules over seven replays with a fresh seed. At M=8196 a fourth candidate splits at 8192 and uses the [audited 16-row schedule](../audit.csv) for the final four rows. The `split_row` column is zero for a single launch. The decoder sweep measures 64, 128, 256 and 512 threads per block separately for each layout. See the [decoder ISA audit](decoder.csv).
 
 Final timing uses HIP events, three warmups and 15 measured graph replays per path, with randomized path order each round. Reported stage times were measured separately and need not sum to pipeline latency. Timings exclude host compilation and allocation. Inputs are seeded synthetic tensors. Each decoder variant is checked against all independently decoded checkpoint weights. Every finalist and final pipeline is checked over the complete output against a BF16 multiply of those weights. Across 14 shapes each path matched 738,287,616 BF16 output values. The fixtures use half-integer activations, scale codes 48–64 and tensor multiplier 0.75. They permit exact BF16 comparisons. Other scales can produce different rounding because the separate path rounds scaled weights before multiplication.
+
+The table records the original large-M trial. The [current tuning pass](../../../../../../../../../experiments/nvfp4-rdna4/auto-width/course/README.md) includes M=1024, 2048, 4096 and 8192. Loading a historical tile now derives the copy width from that geometry, so its timing can change.
 
 ## Use a measured schedule
 

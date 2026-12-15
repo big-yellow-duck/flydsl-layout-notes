@@ -69,11 +69,17 @@ def winners(folder):
 def embed(rows):
     from dataclasses import asdict
 
-    from solution import NvFp4GemmConfig
+    from solution import PRESETS, NvFp4GemmConfig
 
     defaults = asdict(NvFp4GemmConfig())
     lines = ["# fmt: off", "# BEGIN R9700 PRESETS", "PRESETS = {"]
-    for row in rows:
+    # The short sweep covers only four M values. Keep the other audited shapes.
+    updates = {(r["m"], r["n"], r["k"]): r for r in rows}
+    for shape, preset in sorted(PRESETS.items()):
+        if shape not in updates:
+            row = {key: str(val) for key, val in asdict(preset).items()}
+        else:
+            row = updates[shape]
         args = []
         for key, value in defaults.items():
             raw = row[key]
@@ -85,7 +91,6 @@ def embed(rows):
                 x = type(value)(raw)
             if x != value:
                 args.append(f"{key}={x!r}")
-        shape = row["m"], row["n"], row["k"]
         lines.append(f"    {shape}: NvFp4GemmConfig(")
         lines.extend(f"        {arg}," for arg in args)
         lines.append("    ),")

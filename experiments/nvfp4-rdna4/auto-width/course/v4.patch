@@ -1,0 +1,59 @@
+--- solution.py
++++ solution.py
+@@ -944,0 +945,5 @@
++def _output_slot(column, item, slots_per_column):
++    slot_index = column * slots_per_column + item
++    return slot_index
++
++
+@@ -1642 +1647,2 @@
+-    partial = fx.make_fragment_like(c_accum)
++    # One K16 group contributes to one 16-column fragment at a time.
++    slots_per_column = ACCUMULATOR_VALUES // B_COLUMNS_PER_THREAD
+@@ -1661,4 +1666,0 @@
+-            # Each K16 partial has its own scale. Each slot stays in its output column.
+-            partial.fill(0)
+-            fx.gemm(mma_atom, partial, a_r_tile, b_r_tile, partial)
+-            slots_per_column = ACCUMULATOR_VALUES // B_COLUMNS_PER_THREAD
+@@ -1671,0 +1674,6 @@
++                piece = fx.make_rmem_tensor((8, slots_per_column // 8, 1), fx.Float32)
++                piece.fill(0)
++                b_piece = fx.make_rmem_tensor((8, 1, 1), fx.Float8E4M3FN)
++                for i in fx.range_constexpr(8):
++                    b_piece[i] = b_r_tile[8 * col + i]
++                fx.gemm(mma_atom, piece, a_r_tile, b_piece, piece)
+@@ -1673 +1681 @@
+-                    slot = col * slots_per_column + item
++                    slot = _output_slot(col, item, slots_per_column)
+@@ -1676 +1684 @@
+-                            partial[slot].ir_value(),
++                            piece[item].ir_value(),
+@@ -2012,0 +2021,4 @@
++    (4096, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,k_unroll=1,left_in_registers=False,paired_weight_loads=True),
++    (8192, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,k_unroll=1,left_in_registers=False,paired_weight_loads=True),
++    (4096, 5120, 17408): NvFp4GemmConfig(128,128,64,2,2,4,k_unroll=1,left_in_registers=False,paired_weight_loads=True),
++    (8192, 5120, 17408): NvFp4GemmConfig(128,128,64,2,2,4,k_unroll=1,left_in_registers=False,paired_weight_loads=True),
+@@ -2055,6 +2067 @@
+-    (128, 17408, 5120): NvFp4GemmConfig(
+-        group_tile_m=64,
+-        stage_k=32,
+-        waves_per_group_m=2,
+-        left_in_registers=False,
+-    ),
++    (128, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,4,k_unroll=1,left_in_registers=False,paired_weight_loads=True),
+@@ -2068,0 +2076,9 @@
++# The last four rows reuse a 16-row WMMA tile on the same stream.
++SINGLE_LAUNCH_PRESETS = {
++    (8196, 17408, 5120): replace(PRESETS[8192, 17408, 5120], traversal_group_m=2),
++    (8196, 5120, 17408): replace(PRESETS[8192, 5120, 17408], traversal_group_m=16),
++}
++PRESETS.update({
++    (8196, n, k): NvFp4RowSplitConfig(8192, PRESETS[8192, n, k], PRESETS[16, n, k])
++    for _, n, k in SINGLE_LAUNCH_PRESETS
++})
+@@ -2202,0 +2219,2 @@
++    gate = PRESETS[128, 17408, 5120]
++    assert _output_slot(2, 5, 32) == 69
+@@ -2203,0 +2222,2 @@
++        (128, 128, 128, gate),
++        (512, 256, 128, PRESETS[4096, 5120, 17408]),

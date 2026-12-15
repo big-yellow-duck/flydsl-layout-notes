@@ -3,6 +3,7 @@
 
 """NVFP4 W4A8 on RDNA 4, adapted from the RDNA 3 repacked WMMA kernel."""
 
+import ctypes as ct
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -126,7 +127,6 @@ class NvFp4GemmConfig:
     b_lds_mode: str = "padding"
     workgroup_split_k: int = 1
     palette_in_lds: bool = False
-    paired_weight_loads: bool = False
 
     @property
     def group_threads(self) -> int:
@@ -210,7 +210,6 @@ def select_config(
                 traversal_group_m=4,
                 k_unroll=1,
                 left_in_registers=False,
-                paired_weight_loads=True,
             )
         if (
             m >= 512
@@ -225,7 +224,7 @@ def select_config(
                 and k == 8192
             )
         ):
-            paired_loads = k == 8192 and m <= 10240
+            cache_palette = k == 8192 and m <= 10240
             # At 512 rows the wider tile spills accumulators; one column wave
             # with a two-stage K unroll keeps the same weight reuse at lower cost.
             short_tile = m == 512
@@ -236,10 +235,9 @@ def select_config(
                 waves_per_group_m=4,
                 waves_per_group_n=1 if short_tile else 2,
                 traversal_group_m=4,
-                k_unroll=4 if 512 < m <= 2048 or paired_loads else 2,
+                k_unroll=4 if 512 < m <= 2048 or cache_palette else 2,
                 left_in_registers=short_tile,
-                palette_in_lds=paired_loads,
-                paired_weight_loads=paired_loads or short_tile,
+                palette_in_lds=cache_palette,
             )
     config = _select_gemm_config(m, n, k, num_cu, fp8_aligned=fp8_aligned)
     if (
@@ -369,7 +367,6 @@ def _select_narrow_prefill(
                 waves_per_group_n=1,
                 workgroup_split_k=workgroup_split_k,
                 palette_in_lds=True,
-                paired_weight_loads=True,
             )
     if (
         96 <= m <= 144
@@ -409,7 +406,6 @@ def _select_narrow_prefill(
             workgroup_split_k=4,
             k_unroll=1,
             palette_in_lds=True,
-            paired_weight_loads=True,
         )
     if (
         448 <= m <= 640
@@ -715,7 +711,6 @@ def _select_gemm_config(
                 waves_per_group_m=2,
                 traversal_group_m=4,
                 left_in_registers=keep_a_in_registers,
-                paired_weight_loads=keep_a_in_registers,
             )
         if (192 * num_cu <= n <= 512 * num_cu and k >= 2048) or (
             n >= 1024 * num_cu and 4608 <= k <= 6144
@@ -770,15 +765,14 @@ def _select_gemm_config(
             return NvFp4RowSplitConfig(split_row, bulk, tail)
 
     if m >= 1536 and 192 * num_cu <= n <= 512 * num_cu and k == 2048:
-        paired = fp8_aligned and m % 64 == 0 and n % 64 == 0
-        if m >= 4096 and (not paired or n < 224 * num_cu or m > 8192):
+        tile_aligned = fp8_aligned and m % 64 == 0 and n % 64 == 0
+        if m >= 4096 and (not tile_aligned or n < 224 * num_cu or m > 8192):
             return None
         # A smaller tile keeps more workgroups resident when K reuse is short.
         return NvFp4GemmConfig(
             group_tile_m=64,
             waves_per_group_m=2,
             traversal_group_m=4,
-            paired_weight_loads=paired,
         )
     if m >= 2048 and 224 * num_cu <= n <= 320 * num_cu and k >= 28672:
         if fp8_aligned and m % 256 == 0 and m <= 3072 and n % 64 == 0 and k % 256 == 0:
@@ -794,7 +788,6 @@ def _select_gemm_config(
                 k_unroll=4,
                 left_in_registers=False,
                 palette_in_lds=True,
-                paired_weight_loads=True,
             )
         return NvFp4GemmConfig(
             group_tile_m=128,
@@ -826,16 +819,15 @@ def _select_gemm_config(
                 traversal_group_m=4,
             )
         if 384 * num_cu <= n <= 416 * num_cu and 26624 <= k <= 28672:
-            paired_loads = fp8_aligned and m % 16 == 0 and n % 128 == 0 and k % 256 == 0
+            deep_unroll = fp8_aligned and m % 16 == 0 and n % 128 == 0 and k % 256 == 0
             return NvFp4GemmConfig(
                 group_tile_m=128,
                 group_tile_n=128,
                 waves_per_group_m=2,
                 waves_per_group_n=4,
                 traversal_group_m=4,
-                k_unroll=4 if paired_loads else 2,
+                k_unroll=4 if deep_unroll else 2,
                 left_in_registers=False,
-                paired_weight_loads=paired_loads,
             )
     if (
         1024 <= m <= 4096
@@ -847,13 +839,6 @@ def _select_gemm_config(
             group_tile_m=64,
             waves_per_group_m=2,
             traversal_group_m=4,
-            paired_weight_loads=(
-                fp8_aligned
-                and m % 64 == 0
-                and n % 64 == 0
-                and k % 256 == 0
-                and (m >= 1536 or k > 8192)
-            ),
         )
     if 128 * num_cu <= n <= 512 * num_cu and k <= 4096 and m < 1024:
         # Short K leaves less time to amortize the large tiles' staging cost.
@@ -1054,6 +1039,26 @@ def _create_staging_views(
     return a_group_staging_view, b_group_staging_view
 
 
+def _paired_tile(rows, cols, depth, waves_m, waves_n, unroll, reg_a):
+    """Choose the global-to-LDS copy width before lowering the kernel."""
+    # A pair spans K32 and stays within one column. Require full copy rounds.
+    pair_k = 2 * NVFP4_GROUP_SIZE
+    threads = 32 * waves_m * waves_n
+    if depth % pair_k or (cols * (depth // pair_k)) % threads:
+        return False
+    # The R9700 sweep favored one group per load on taller tiles and K32
+    # tiles above 64 rows, even when the pairs divided evenly.
+    if rows <= 64 or (rows in (96, 128) and depth == 64):
+        return True
+    # The M=256 down projection also benefits from this deeper stage.
+    return (
+        (rows, cols, depth) == (128, 64, 128)
+        and (waves_m, waves_n) == (2, 2)
+        and unroll == 1
+        and not reg_a
+    )
+
+
 @flyc.kernel
 def _rdna4_nvfp4_wmma(
     a: fx.Tensor,
@@ -1083,7 +1088,6 @@ def _rdna4_nvfp4_wmma(
     SPLIT_K: fx.Constexpr,
     WORKGROUP_SPLIT_K: fx.Constexpr,
     PALETTE_IN_LDS: fx.Constexpr,
-    PAIRED_WEIGHT_LOADS: fx.Constexpr,
 ):
     MMA_M, MMA_N, MMA_K = 16, 16, 16
     WAVE_GROUPS = WAVE_GROUPS_M * WAVE_GROUPS_N
@@ -1135,12 +1139,20 @@ def _rdna4_nvfp4_wmma(
     HAS_EMPTY_K_STAGES = REAL_K_STAGES % (SPLIT_K * WORKGROUP_SPLIT_K) != 0
     HAS_K_TAIL = k % STAGE_K != 0
     HAS_N_TAIL = n % BLOCK_N != 0
+    # Register staging always reads the 32-bit half owned by the lane.
     groups_per_load = 1
     if fx.const_expr(
-        PAIRED_WEIGHT_LOADS
-        and not RIGHT_IN_REGISTERS
+        not RIGHT_IN_REGISTERS
+        and _paired_tile(
+            GROUP_TILE_M,
+            GROUP_TILE_N,
+            STAGE_K,
+            WAVES_M,
+            WAVES_N,
+            K_UNROLL,
+            LEFT_IN_REGISTERS,
+        )
         and not HAS_N_TAIL
-        and STAGE_K % (2 * NVFP4_GROUP_SIZE) == 0
         and k % (STAGE_K * K_UNROLL * SPLIT_K * WORKGROUP_SPLIT_K) == 0
     ):
         # Two K16 groups share one vector weight load and one scale load.
@@ -1865,7 +1877,6 @@ def _launch_nvfp4_wmma(
     SPLIT_K: fx.Constexpr,
     WORKGROUP_SPLIT_K: fx.Constexpr,
     PALETTE_IN_LDS: fx.Constexpr,
-    PAIRED_WEIGHT_LOADS: fx.Constexpr,
 ):
     m = fx.get_scalar(a.shape[0])
     WAVE_GROUPS = WAVE_GROUPS_M * WAVE_GROUPS_N
@@ -1902,12 +1913,20 @@ def _launch_nvfp4_wmma(
         SPLIT_K=SPLIT_K,
         WORKGROUP_SPLIT_K=WORKGROUP_SPLIT_K,
         PALETTE_IN_LDS=PALETTE_IN_LDS,
-        PAIRED_WEIGHT_LOADS=PAIRED_WEIGHT_LOADS,
     ).launch(
         grid=(blocks_m * blocks_n * SPLIT_K, 1, 1),
         block=(THREADS_PER_BLOCK, 1, 1),
         stream=stream,
     )
+
+
+@lru_cache(maxsize=1)
+def _hip_memset_async():
+    # Use the HIP runtime already linked by the ROCm build of PyTorch.
+    memset = ct.CDLL(torch._C.__file__).hipMemsetAsync
+    memset.argtypes = [ct.c_void_p, ct.c_int, ct.c_size_t, ct.c_void_p]
+    memset.restype = ct.c_int
+    return memset
 
 
 def packed_wmma(
@@ -1920,6 +1939,7 @@ def packed_wmma(
 ) -> None:
     m, k = x.shape
     n = out.shape[1]
+    current_stream = torch.cuda.current_stream(x.device)
     partials, counters = None, None
     if config.split_k > 1:
         # Each op owns its scratch. The clear is captured along with the launch,
@@ -1935,10 +1955,18 @@ def packed_wmma(
             dtype=torch.float32,
             device=x.device,
         )
-        counters = torch.zeros(
+        counters = torch.empty(
             groups * config.group_threads, dtype=torch.int32, device=x.device
         )
-    stream = fx.Stream(torch.cuda.current_stream(x.device))
+        # HIP records a stream-ordered memset node. torch.zeros adds a fill kernel.
+        status = _hip_memset_async()(
+            counters.data_ptr(), 0, counters.nbytes, current_stream.cuda_stream
+        )
+        if status:
+            raise RuntimeError(
+                f"Clearing split-K counters failed with HIP error {status}"
+            )
+    stream = fx.Stream(current_stream)
     key = (x.device, x.dtype, n, k, x.stride(0), config)
     compiled = _compiled_wmmas.get(key)
     if compiled is not None:
@@ -1985,7 +2013,6 @@ def packed_wmma(
         SPLIT_K=config.split_k,
         WORKGROUP_SPLIT_K=config.workgroup_split_k,
         PALETTE_IN_LDS=config.palette_in_lds,
-        PAIRED_WEIGHT_LOADS=config.paired_weight_loads,
     )
     if compiled is not None:
         _compiled_wmmas[key] = compiled
@@ -1994,61 +2021,35 @@ def packed_wmma(
 # fmt: off
 # BEGIN R9700 PRESETS
 PRESETS = {
-    (1, 5120, 17408): NvFp4GemmConfig(
-        group_tile_n=16,
-        waves_per_group_n=1,
-        right_cache_modifier=4,
-        left_cache_modifier=4,
-        right_in_registers=True,
-        b_lds_mode='baseline',
-        workgroup_split_k=2,
-    ),
-    (16, 5120, 17408): NvFp4GemmConfig(
-        group_tile_n=16,
-        waves_per_group_n=1,
-        traversal_group_m=8,
-        right_in_registers=True,
-        b_lds_mode='baseline',
-        workgroup_split_k=2,
-    ),
-    (128, 5120, 17408): NvFp4GemmConfig(
-        group_tile_m=64,
-        waves_per_group_m=2,
-        paired_weight_loads=True,
-    ),
-    (512, 5120, 17408): NvFp4GemmConfig(
-        group_tile_m=64,
-        stage_k=32,
-        waves_per_group_m=2,
-        traversal_group_m=4,
-        left_in_registers=False,
-    ),
-    (1, 17408, 5120): NvFp4GemmConfig(
-        group_tile_n=16,
-        waves_per_group_n=1,
-        right_in_registers=True,
-        b_lds_mode='baseline',
-    ),
-    (16, 17408, 5120): NvFp4GemmConfig(
-        group_tile_n=16,
-        waves_per_group_n=1,
-        wave_groups_n=4,
-        right_in_registers=True,
-        b_lds_mode='baseline',
-    ),
-    (128, 17408, 5120): NvFp4GemmConfig(
-        group_tile_m=64,
-        stage_k=32,
-        waves_per_group_m=2,
-        left_in_registers=False,
-    ),
-    (512, 17408, 5120): NvFp4GemmConfig(
-        group_tile_m=256,
-        group_tile_n=128,
-        waves_per_group_m=4,
-        k_unroll=1,
-        left_in_registers=False,
-    ),
+    # Keys are (M, N, K). Positional arguments are tile M/N/K, waves M/N and traversal.
+    (1, 5120, 17408): NvFp4GemmConfig(group_tile_n=16, waves_per_group_n=1, right_cache_modifier=4, left_cache_modifier=4, right_in_registers=True, b_lds_mode='baseline', workgroup_split_k=2),
+    (1, 17408, 5120): NvFp4GemmConfig(group_tile_n=16, waves_per_group_n=1, right_in_registers=True, b_lds_mode='baseline'),
+    (16, 5120, 17408): NvFp4GemmConfig(group_tile_n=16, waves_per_group_n=1, traversal_group_m=8, right_in_registers=True, b_lds_mode='baseline', workgroup_split_k=2),
+    (16, 17408, 5120): NvFp4GemmConfig(group_tile_n=16, waves_per_group_n=1, wave_groups_n=4, right_in_registers=True, b_lds_mode='baseline'),
+    (32, 5120, 17408): NvFp4GemmConfig(32, 64, 64, 1, 4, 1, split_k=4, right_cache_modifier=2),
+    (32, 17408, 5120): NvFp4GemmConfig(32, 64, 64, 1, 4, 1),
+    (48, 5120, 17408): NvFp4GemmConfig(32, 64, 64, 1, 4, 1),
+    (48, 17408, 5120): NvFp4GemmConfig(64, 64, 64, 2, 2, 1),
+    (64, 5120, 17408): NvFp4GemmConfig(64, 64, 64, 2, 2, 1),
+    (64, 17408, 5120): NvFp4GemmConfig(64, 64, 32, 2, 1, 1),
+    (96, 5120, 17408): NvFp4GemmConfig(96, 64, 64, 2, 2, 1),
+    (96, 17408, 5120): NvFp4GemmConfig(96, 64, 64, 2, 2, 4, left_in_registers=False),
+    (128, 5120, 17408): NvFp4GemmConfig(128, 64, 64, 2, 2, 4, left_in_registers=False),
+    (128, 17408, 5120): NvFp4GemmConfig(128, 64, 64, 2, 2, 4, left_in_registers=False),
+    (256, 5120, 17408): NvFp4GemmConfig(128, 64, 128, 2, 2, 4, k_unroll=1, left_in_registers=False),
+    (256, 17408, 5120): NvFp4GemmConfig(128, 64, 128, 2, 2, 4, k_unroll=1, left_in_registers=False),
+    (384, 5120, 17408): NvFp4GemmConfig(128, 64, 128, 2, 2, 4, k_unroll=1, left_in_registers=False),
+    (384, 17408, 5120): NvFp4GemmConfig(128, 128, 64, 2, 2, 1, k_unroll=1, left_in_registers=False),
+    (512, 5120, 17408): NvFp4GemmConfig(128, 64, 128, 2, 2, 4, k_unroll=1, left_in_registers=False),
+    (512, 17408, 5120): NvFp4GemmConfig(128, 128, 64, 2, 2, 1, k_unroll=1, left_in_registers=False),
+    (1024, 5120, 17408): NvFp4GemmConfig(128, 128, 64, 2, 2, 4, left_in_registers=False),
+    (1024, 17408, 5120): NvFp4GemmConfig(128, 128, 64, 2, 2, 1, k_unroll=1, left_in_registers=False),
+    (2048, 5120, 17408): NvFp4GemmConfig(128, 128, 64, 2, 2, 4, left_in_registers=False),
+    (2048, 17408, 5120): NvFp4GemmConfig(128, 128, 64, 2, 2, 2, k_unroll=1, left_in_registers=False),
+    (4096, 5120, 17408): NvFp4GemmConfig(256, 128, 64, 4, 2, 4, k_unroll=1, left_in_registers=False),
+    (4096, 17408, 5120): NvFp4GemmConfig(128, 128, 64, 2, 2, 1, k_unroll=1, left_in_registers=False),
+    (8192, 5120, 17408): NvFp4GemmConfig(256, 128, 64, 4, 2, 4, k_unroll=1, left_in_registers=False),
+    (8192, 17408, 5120): NvFp4GemmConfig(128, 128, 64, 2, 2, 1, k_unroll=1, left_in_registers=False),
 }
 # END R9700 PRESETS
 # fmt: on
@@ -2064,8 +2065,44 @@ def default_config(m, n, k, device):
     )
 
 
+def _validate_schedule(config):
+    if not isinstance(config, NvFp4GemmConfig):
+        raise TypeError("Expected NvFp4GemmConfig")
+    if (
+        min(
+            config.group_tile_m,
+            config.group_tile_n,
+            config.stage_k,
+            config.waves_per_group_m,
+            config.waves_per_group_n,
+            config.wave_groups_m,
+            config.wave_groups_n,
+            config.k_unroll,
+            config.split_k,
+            config.workgroup_split_k,
+            config.traversal_group_m,
+        )
+        < 1
+        or config.group_tile_m % (16 * config.waves_per_group_m)
+        or config.group_tile_n % (16 * config.waves_per_group_n)
+        or config.stage_k % GROUP_K
+        or config.b_lds_mode not in ("baseline", "padding", "padding_swizzle")
+        or config.group_threads
+        * config.wave_groups_m
+        * config.wave_groups_n
+        * config.workgroup_split_k
+        > 1024
+    ):
+        raise ValueError("Invalid WMMA tile, wave geometry or staging configuration")
+    if not config.left_in_registers and (
+        config.group_threads % (config.stage_k // 8)
+        or (config.group_tile_m * config.stage_k) % (8 * config.group_threads)
+    ):
+        raise ValueError("Cooperative A copies must partition the stage evenly")
+
+
 def matmul_nvfp4_repacked(a, weights, *, config=None, out=None):
-    """Return BF16 A @ W.T using the RDNA 3 panel and scheduling contract."""
+    """Compute BF16 A @ W.T, optionally scheduling a short row tail separately."""
     if (
         a.ndim != 2
         or not a.is_cuda
@@ -2098,59 +2135,36 @@ def matmul_nvfp4_repacked(a, weights, *, config=None, out=None):
         return out
     config = default_config(m, n, k, a.device) if config is None else config
 
-    def run(rows, schedule):
-        if not isinstance(schedule, NvFp4GemmConfig):
-            raise TypeError("Expected NvFp4GemmConfig")
-        if (
-            min(
-                schedule.group_tile_m,
-                schedule.group_tile_n,
-                schedule.stage_k,
-                schedule.waves_per_group_m,
-                schedule.waves_per_group_n,
-                schedule.wave_groups_m,
-                schedule.wave_groups_n,
-                schedule.k_unroll,
-                schedule.split_k,
-                schedule.workgroup_split_k,
-                schedule.traversal_group_m,
+    if isinstance(config, NvFp4RowSplitConfig):
+        cut = config.split_row
+        if type(cut) is not int or not 0 < cut < m:
+            raise ValueError("Row split must be inside the matrix")
+        # Validate both schedules before either launch can write to out.
+        _validate_schedule(config.bulk)
+        _validate_schedule(config.tail)
+        with torch.cuda.device(a.device):
+            packed_wmma(
+                a[:cut],
+                weights.packed,
+                weights.scales,
+                weights.multiplier,
+                out[:cut],
+                config.bulk,
             )
-            < 1
-            or schedule.group_tile_m % (16 * schedule.waves_per_group_m)
-            or schedule.group_tile_n % (16 * schedule.waves_per_group_n)
-            or schedule.stage_k % GROUP_K
-            or schedule.b_lds_mode not in ("baseline", "padding", "padding_swizzle")
-            or schedule.group_threads
-            * schedule.wave_groups_m
-            * schedule.wave_groups_n
-            * schedule.workgroup_split_k
-            > 1024
-        ):
-            raise ValueError(
-                "Invalid WMMA tile, wave geometry or staging configuration"
+            packed_wmma(
+                a[cut:],
+                weights.packed,
+                weights.scales,
+                weights.multiplier,
+                out[cut:],
+                config.tail,
             )
-        if not schedule.left_in_registers and (
-            schedule.group_threads % (schedule.stage_k // 8)
-            or (schedule.group_tile_m * schedule.stage_k) % (8 * schedule.group_threads)
-        ):
-            raise ValueError("Cooperative A copies must partition the stage evenly")
-        packed_wmma(
-            a[rows],
-            weights.packed,
-            weights.scales,
-            weights.multiplier,
-            out[rows],
-            schedule,
-        )
-
-    with torch.cuda.device(a.device):
-        if isinstance(config, NvFp4RowSplitConfig):
-            if not 0 < config.split_row < m:
-                raise ValueError("Row split must be inside the matrix")
-            run(slice(None, config.split_row), config.bulk)
-            run(slice(config.split_row, None), config.tail)
-        else:
-            run(slice(None), config)
+    else:
+        _validate_schedule(config)
+        with torch.cuda.device(a.device):
+            packed_wmma(
+                a, weights.packed, weights.scales, weights.multiplier, out, config
+            )
     return out
 
 
@@ -2171,8 +2185,15 @@ def solve():
     )
     staged = replace(direct, right_in_registers=False)
     # Cover the four placement combinations, two reduction scopes and row splitting.
+    # Count copies for the same N64 stage with four waves and two waves.
+    assert _paired_tile(64, 64, 64, 2, 2, 2, True)
+    assert not _paired_tile(64, 64, 32, 2, 2, 2, True)
+    assert _paired_tile(64, 64, 32, 2, 1, 2, True)
+    assert not _paired_tile(256, 128, 64, 4, 2, 1, False)
     tests = [
         (16, 16, 32, direct),
+        (64, 64, 128, NvFp4GemmConfig(64, 64, 64, 2, 2)),
+        (64, 64, 128, NvFp4GemmConfig(64, 64, 32, 2, 1)),
         (
             128,
             128,
@@ -2196,7 +2217,6 @@ def solve():
             replace(
                 staged,
                 left_in_registers=False,
-                paired_weight_loads=True,
                 palette_in_lds=True,
             ),
         ),

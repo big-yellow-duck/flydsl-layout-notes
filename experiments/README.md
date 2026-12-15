@@ -1,4 +1,8 @@
-# Skinny GEMM research
+# GPU experiments
+
+[RDNA 4 NVFP4 W4A8](nvfp4-rdna4/README.md) records WMMA scheduling, LDS buffering, addressing, cache and checkpoint preparation trials.
+
+## Skinny GEMM research
 
 These experiments preserve the profiling, parameter searches, unsuccessful variants, and source snapshots behind the skinny lessons. The main course follows **09 → 10 → 10a → 10b → 10c → 12** in the [matmul index](../lessons/01-gpu-programming/13-matmul/README.md).
 

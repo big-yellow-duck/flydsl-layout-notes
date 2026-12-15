@@ -125,14 +125,17 @@ def bench(cases, config, folder, repeats, cache, include_repack=False):
 
 
 def candidates(m, n, k, cu):
+    from solution import PRESETS, select_config
     from solution import NvFp4GemmConfig as C
-    from solution import select_config
 
     # Start with the original 20-CU selector, then evaluate the ROCm-reported multiprocessor count.
     for units in (20, cu):
         schedule = select_config(m, n, k, units, fp8_aligned=True)
         if isinstance(schedule, C):
             yield schedule
+    # Include the per-shape winner from the wider course sweep.
+    if (m, n, k) in PRESETS:
+        yield PRESETS[m, n, k]
     direct = C(16, 16, 64, 1, 1, right_in_registers=True, b_lds_mode="baseline")
     if m <= 16:
         for split in (1, 2, 4, 8):
@@ -143,7 +146,7 @@ def candidates(m, n, k, cu):
         yield replace(direct, workgroup_split_k=2)
         yield replace(direct, group_tile_n=32, stage_k=32, split_k=2)
         yield replace(direct, group_tile_n=32, stage_k=32, left_in_registers=False)
-        yield C(16, 32, 64, 1, 1, paired_weight_loads=True)
+        yield C(16, 32, 64, 1, 1)
     else:
         for height, width, wm, wn in [
             (32, 32, 1, 1),
@@ -152,7 +155,7 @@ def candidates(m, n, k, cu):
             (128, 128, 4, 4),
         ]:
             yield C(height, width, 32, wm, wn, 4, left_in_registers=False)
-            yield C(height, width, 64, wm, wn, 4, k_unroll=1, paired_weight_loads=True)
+            yield C(height, width, 64, wm, wn, 4, k_unroll=1)
         yield replace(direct, traversal_group_m=8)
         yield replace(
             direct, group_tile_m=32, group_tile_n=32, stage_k=32, traversal_group_m=8

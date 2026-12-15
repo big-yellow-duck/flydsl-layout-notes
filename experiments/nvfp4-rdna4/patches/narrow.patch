@@ -1,0 +1,264 @@
+--- solution.py
++++ narrow.py
+@@ -129,0 +130 @@
++    lds_buffers: int = 1
+@@ -943,0 +945,5 @@
++def _output_slot(column, item, slots_per_column):
++    slot_index = column * slots_per_column + item
++    return slot_index
++
++
+@@ -983,0 +990,9 @@
++
++
++def _slot_view(view, index, stride):
++    return fx.make_view(fx.get_iter(view) + index * stride, view.layout)
++
++
++def _lds_slot(relative_tile, buffers):
++    buffer_index = relative_tile % buffers
++    return buffer_index
+@@ -999,0 +1015 @@
++    LDS_BUFFERS,
+@@ -1005 +1021,3 @@
+-        a: fx.Array[element_type, WAVE_GROUPS * GROUP_TILE_M * (STAGE_K + 8), 16]
++        a: fx.Array[
++            element_type, LDS_BUFFERS * WAVE_GROUPS * GROUP_TILE_M * (STAGE_K + 8), 16
++        ]
+@@ -1013 +1031 @@
+-            b: fx.Array[element_type, WAVE_GROUPS * b_group_size, 16]
++            b: fx.Array[element_type, LDS_BUFFERS * WAVE_GROUPS * b_group_size, 16]
+@@ -1017,2 +1035,6 @@
+-            a: fx.Array[element_type, WAVE_GROUPS * GROUP_TILE_M * (STAGE_K + 8), 16]
+-            b: fx.Array[element_type, WAVE_GROUPS * b_group_size, 16]
++            a: fx.Array[
++                element_type,
++                LDS_BUFFERS * WAVE_GROUPS * GROUP_TILE_M * (STAGE_K + 8),
++                16,
++            ]
++            b: fx.Array[element_type, LDS_BUFFERS * WAVE_GROUPS * b_group_size, 16]
+@@ -1083,0 +1106 @@
++    LDS_BUFFERS: fx.Constexpr,
+@@ -1259,0 +1283 @@
++        LDS_BUFFERS,
+@@ -1385 +1409,5 @@
+-            fx.Array[fx.Uint8, WAVE_GROUPS * WORKGROUP_SPLIT_K * scale_count, 16]
++            fx.Array[
++                fx.Uint8,
++                LDS_BUFFERS * WAVE_GROUPS * WORKGROUP_SPLIT_K * scale_count,
++                16,
++            ]
+@@ -1389 +1417,5 @@
+-                (WAVE_GROUPS * WORKGROUP_SPLIT_K, GROUP_TILE_N, REPACKED_K_GROUPS),
++                (
++                    LDS_BUFFERS * WAVE_GROUPS * WORKGROUP_SPLIT_K,
++                    GROUP_TILE_N,
++                    REPACKED_K_GROUPS,
++                ),
+@@ -1586 +1618,5 @@
+-    def save_scale(group_id, byte):
++    groups_per_slot = WAVE_GROUPS * WORKGROUP_SPLIT_K
++    a_slot_stride = groups_per_slot * GROUP_TILE_M * (STAGE_K + 8)
++    b_slot_stride = groups_per_slot * GROUP_TILE_N * b_lds_row_layout[2]
++
++    def save_scale(group_id, byte, buffer):
+@@ -1589 +1625,3 @@
+-            staging_group, fx.get_scalar(coords[0]), fx.get_scalar(coords[1])
++            staging_group + buffer * groups_per_slot,
++            fx.get_scalar(coords[0]),
++            fx.get_scalar(coords[1]),
+@@ -1592 +1630,2 @@
+-    def publish_tiled_stage(tile_k, b_lds_plan):
++    def publish_tiled_stage(buffer, b_lds_plan):
++        dest_words = _slot_view(b_lds_words, buffer, b_slot_stride)
+@@ -1607 +1646 @@
+-                    save_scale(group_id, repacked_scales[slot])
++                    save_scale(group_id, repacked_scales[slot], buffer)
+@@ -1612 +1651 @@
+-                            b_lds_words, (None, None, None, 0, 0, word_slot)
++                            dest_words, (None, None, None, 0, 0, word_slot)
+@@ -1628 +1667 @@
+-    def publish_stage(tile_k):
++    def publish_stage(buffer):
+@@ -1634 +1673,5 @@
+-            fx.copy(copy_64b, a_staging_fragment, a_staging_destination)
++            fx.copy(
++                copy_64b,
++                a_staging_fragment,
++                _slot_view(a_staging_destination, buffer, a_slot_stride),
++            )
+@@ -1638 +1681 @@
+-            publish_tiled_stage(tile_k, b_lds_plan)
++            publish_tiled_stage(buffer, b_lds_plan)
+@@ -1640,0 +1684,11 @@
++    # The 128x128 gate schedule owns four 16-column fragments per wave.
++    narrow = (
++        GROUP_TILE_M == 128
++        and GROUP_TILE_N == 128
++        and WAVES_M == 2
++        and WAVES_N == 2
++        and STAGE_K == 64
++        and not RIGHT_IN_REGISTERS
++        and not LEFT_IN_REGISTERS
++        and PAIRED_WEIGHT_LOADS
++    )
+@@ -1643 +1697 @@
+-    def compute_stage():
++    def compute_stage(buffer):
+@@ -1651 +1705,4 @@
+-                a_mma_view = fx.slice(a_group_staging_tiled, (None, None, 0, inner_k))
++                a_mma_view = fx.slice(
++                    _slot_view(a_group_staging_tiled, buffer, a_slot_stride),
++                    (None, None, 0, inner_k),
++                )
+@@ -1656 +1713,4 @@
+-                b_mma_view = fx.slice(b_group_staging_tiled, (None, None, 0, inner_k))
++                b_mma_view = fx.slice(
++                    _slot_view(b_group_staging_tiled, buffer, b_slot_stride),
++                    (None, None, 0, inner_k),
++                )
+@@ -1661,2 +1721,3 @@
+-            partial.fill(0)
+-            fx.gemm(mma_atom, partial, a_r_tile, b_r_tile, partial)
++            if fx.const_expr(not narrow):
++                partial.fill(0)
++                fx.gemm(mma_atom, partial, a_r_tile, b_r_tile, partial)
+@@ -1669 +1730,3 @@
+-                    byte = scale_stage[staging_group, column, inner_k]
++                    byte = scale_stage[
++                        staging_group + buffer * groups_per_slot, column, inner_k
++                    ]
+@@ -1670,0 +1734,9 @@
++                if fx.const_expr(narrow):
++                    piece = fx.make_rmem_tensor(
++                        (8, slots_per_column // 8, 1), fx.Float32
++                    )
++                    piece.fill(0)
++                    b_piece = fx.make_rmem_tensor((8, 1, 1), fx.Float8E4M3FN)
++                    for i in fx.range_constexpr(8):
++                        b_piece[i] = b_r_tile[8 * col + i]
++                    fx.gemm(mma_atom, piece, a_r_tile, b_piece, piece)
+@@ -1672 +1744,5 @@
+-                    slot = col * slots_per_column + item
++                    slot = _output_slot(col, item, slots_per_column)
++                    if fx.const_expr(narrow):
++                        value = piece[item]
++                    else:
++                        value = partial[slot]
+@@ -1675 +1751 @@
+-                            partial[slot].ir_value(),
++                            value.ir_value(),
+@@ -1690 +1766,8 @@
+-    publish_stage(initial_tile_k)
++    publish_stage(0)
++
++    def advance(relative_tile, slot_tile):
++        load_stage(initial_tile_k + relative_tile)
++        compute_stage(_lds_slot(slot_tile - 1, LDS_BUFFERS))
++        if fx.const_expr(LDS_BUFFERS == 1):
++            lds_barrier()
++        publish_stage(_lds_slot(slot_tile, LDS_BUFFERS))
+@@ -1695,5 +1778,5 @@
+-            next_tile_k = initial_tile_k + group_k * K_UNROLL + step + 1
+-            load_stage(next_tile_k)
+-            compute_stage()
+-            lds_barrier()
+-            publish_stage(next_tile_k)
++            relative_tile = group_k * K_UNROLL + step + 1
++            if fx.const_expr(K_UNROLL % LDS_BUFFERS == 0):
++                advance(relative_tile, step + 1)
++            else:
++                advance(relative_tile, relative_tile)
+@@ -1701,5 +1784,2 @@
+-        next_tile_k = initial_tile_k + full_groups * K_UNROLL + tail + 1
+-        load_stage(next_tile_k)
+-        compute_stage()
+-        lds_barrier()
+-        publish_stage(next_tile_k)
++        relative_tile = full_groups * K_UNROLL + tail + 1
++        advance(relative_tile, relative_tile)
+@@ -1708 +1788 @@
+-    compute_stage()
++    compute_stage(_lds_slot(tiles_per_split - 1, LDS_BUFFERS))
+@@ -1865,0 +1946 @@
++    LDS_BUFFERS: fx.Constexpr,
+@@ -1902,0 +1984 @@
++        LDS_BUFFERS=LDS_BUFFERS,
+@@ -1985,0 +2068 @@
++        LDS_BUFFERS=config.lds_buffers,
+@@ -1993,0 +2077,4 @@
++    (4096, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,k_unroll=1,left_in_registers=False,paired_weight_loads=True),
++    (8192, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,k_unroll=1,left_in_registers=False,paired_weight_loads=True),
++    (4096, 5120, 17408): NvFp4GemmConfig(256,128,64,4,2,k_unroll=1,left_in_registers=False,paired_weight_loads=True,b_lds_mode="padding_swizzle"),
++    (8192, 5120, 17408): NvFp4GemmConfig(256,128,64,4,2,k_unroll=1,left_in_registers=False,paired_weight_loads=True,b_lds_mode="padding_swizzle"),
+@@ -2016,13 +2103 @@
+-    (512, 5120, 17408): NvFp4GemmConfig(
+-        group_tile_m=64,
+-        stage_k=32,
+-        waves_per_group_m=2,
+-        traversal_group_m=4,
+-        left_in_registers=False,
+-    ),
+-    (1, 17408, 5120): NvFp4GemmConfig(
+-        group_tile_n=16,
+-        waves_per_group_n=1,
+-        right_in_registers=True,
+-        b_lds_mode='baseline',
+-    ),
++    (512, 5120, 17408): NvFp4GemmConfig(128,128,64,2,2,4,left_in_registers=False,paired_weight_loads=True),
+@@ -2042,7 +2117 @@
+-    (512, 17408, 5120): NvFp4GemmConfig(
+-        group_tile_m=256,
+-        group_tile_n=128,
+-        waves_per_group_m=4,
+-        k_unroll=1,
+-        left_in_registers=False,
+-    ),
++    (512, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,4,left_in_registers=False,paired_weight_loads=True),
+@@ -2133,0 +2203,26 @@
++        if type(schedule.lds_buffers) is not int or schedule.lds_buffers not in (1, 2):
++            raise ValueError("lds_buffers must be 1 or 2")
++        if schedule.lds_buffers == 2:
++            # A and decoded B are FP8. The scale stage has one byte per K16.
++            width = schedule.stage_k
++            a_bytes = (
++                0 if schedule.left_in_registers else schedule.group_tile_m * (width + 8)
++            )
++            pitch = _b_lds_row_layout(
++                schedule.group_tile_n, width, schedule.b_lds_mode
++            )[2]
++            b_bytes = (
++                0
++                if schedule.right_in_registers
++                else schedule.group_tile_n * (pitch + width // 16)
++            )
++            groups = (
++                schedule.wave_groups_m
++                * schedule.wave_groups_n
++                * schedule.workgroup_split_k
++            )
++            if (
++                2 * groups * (a_bytes + b_bytes) + 1024 * int(schedule.palette_in_lds)
++                > 65536
++            ):
++                raise ValueError("Two operand slots exceed the LDS budget")
+@@ -2162,0 +2258,6 @@
++    # Replay the measured M=512 down choice before running the smaller check.
++    timings = {(32, 1): 682.687, (32, 2): 632.007, (64, 1): 602.367}
++    selected = min(timings, key=timings.get)
++    preset = PRESETS[512, 5120, 17408]
++    assert timings[selected] == 602.367
++    assert (preset.stage_k, preset.lds_buffers) == selected == (64, 1)
+@@ -2170,0 +2272,6 @@
++    narrow = PRESETS[4096, 17408, 5120]
++    assert _output_slot(2, 5, 32) == 69
++    assert [_lds_slot(i, 2) for i in range(5)] == [0, 1, 0, 1, 0]
++    double = NvFp4GemmConfig(
++        128, 128, 32, 2, 2, 4, left_in_registers=False, lds_buffers=2
++    )
+@@ -2171,0 +2279,5 @@
++        (128, 128, 160, double),
++        (128, 128, 256, preset),
++        (7, 71, 144, replace(double, k_unroll=1)),
++        (17, 71, 272, replace(staged, split_k=2, workgroup_split_k=2, lds_buffers=2)),
++        (128, 128, 128, narrow),

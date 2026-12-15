@@ -1,0 +1,154 @@
+--- solution.py
++++ solution.py
+@@ -5,0 +6 @@
++import ctypes as ct
+@@ -1909,0 +1911,9 @@
++@lru_cache(maxsize=1)
++def _hip_memset_async():
++    # Use the HIP runtime already linked by the ROCm build of PyTorch.
++    memset = ct.CDLL(torch._C.__file__).hipMemsetAsync
++    memset.argtypes = [ct.c_void_p, ct.c_int, ct.c_size_t, ct.c_void_p]
++    memset.restype = ct.c_int
++    return memset
++
++
+@@ -1919,0 +1930 @@
++    current_stream = torch.cuda.current_stream(x.device)
+@@ -1935 +1946 @@
+-        counters = torch.zeros(
++        counters = torch.empty(
+@@ -1938 +1949,9 @@
+-    stream = fx.Stream(torch.cuda.current_stream(x.device))
++        # HIP records a stream-ordered memset node. torch.zeros adds a fill kernel.
++        status = _hip_memset_async()(
++            counters.data_ptr(), 0, counters.nbytes, current_stream.cuda_stream
++        )
++        if status:
++            raise RuntimeError(
++                f"Clearing split-K counters failed with HIP error {status}"
++            )
++    stream = fx.Stream(current_stream)
+@@ -2063,0 +2083,36 @@
++def _validate_schedule(config):
++    if not isinstance(config, NvFp4GemmConfig):
++        raise TypeError("Expected NvFp4GemmConfig")
++    if (
++        min(
++            config.group_tile_m,
++            config.group_tile_n,
++            config.stage_k,
++            config.waves_per_group_m,
++            config.waves_per_group_n,
++            config.wave_groups_m,
++            config.wave_groups_n,
++            config.k_unroll,
++            config.split_k,
++            config.workgroup_split_k,
++            config.traversal_group_m,
++        )
++        < 1
++        or config.group_tile_m % (16 * config.waves_per_group_m)
++        or config.group_tile_n % (16 * config.waves_per_group_n)
++        or config.stage_k % GROUP_K
++        or config.b_lds_mode not in ("baseline", "padding", "padding_swizzle")
++        or config.group_threads
++        * config.wave_groups_m
++        * config.wave_groups_n
++        * config.workgroup_split_k
++        > 1024
++    ):
++        raise ValueError("Invalid WMMA tile, wave geometry or staging configuration")
++    if not config.left_in_registers and (
++        config.group_threads % (config.stage_k // 8)
++        or (config.group_tile_m * config.stage_k) % (8 * config.group_threads)
++    ):
++        raise ValueError("Cooperative A copies must partition the stage evenly")
++
++
+@@ -2065 +2120 @@
+-    """Return BF16 A @ W.T using the RDNA 3 panel and scheduling contract."""
++    """Compute BF16 A @ W.T, optionally scheduling a short row tail separately."""
+@@ -2098,53 +2153,30 @@
+-    def run(rows, schedule):
+-        if not isinstance(schedule, NvFp4GemmConfig):
+-            raise TypeError("Expected NvFp4GemmConfig")
+-        if (
+-            min(
+-                schedule.group_tile_m,
+-                schedule.group_tile_n,
+-                schedule.stage_k,
+-                schedule.waves_per_group_m,
+-                schedule.waves_per_group_n,
+-                schedule.wave_groups_m,
+-                schedule.wave_groups_n,
+-                schedule.k_unroll,
+-                schedule.split_k,
+-                schedule.workgroup_split_k,
+-                schedule.traversal_group_m,
+-            )
+-            < 1
+-            or schedule.group_tile_m % (16 * schedule.waves_per_group_m)
+-            or schedule.group_tile_n % (16 * schedule.waves_per_group_n)
+-            or schedule.stage_k % GROUP_K
+-            or schedule.b_lds_mode not in ("baseline", "padding", "padding_swizzle")
+-            or schedule.group_threads
+-            * schedule.wave_groups_m
+-            * schedule.wave_groups_n
+-            * schedule.workgroup_split_k
+-            > 1024
+-        ):
+-            raise ValueError(
+-                "Invalid WMMA tile, wave geometry or staging configuration"
+-            )
+-        if not schedule.left_in_registers and (
+-            schedule.group_threads % (schedule.stage_k // 8)
+-            or (schedule.group_tile_m * schedule.stage_k) % (8 * schedule.group_threads)
+-        ):
+-            raise ValueError("Cooperative A copies must partition the stage evenly")
+-        packed_wmma(
+-            a[rows],
+-            weights.packed,
+-            weights.scales,
+-            weights.multiplier,
+-            out[rows],
+-            schedule,
+-        )
+-
+-    with torch.cuda.device(a.device):
+-        if isinstance(config, NvFp4RowSplitConfig):
+-            if not 0 < config.split_row < m:
+-                raise ValueError("Row split must be inside the matrix")
+-            run(slice(None, config.split_row), config.bulk)
+-            run(slice(config.split_row, None), config.tail)
+-        else:
+-            run(slice(None), config)
++    if isinstance(config, NvFp4RowSplitConfig):
++        cut = config.split_row
++        if type(cut) is not int or not 0 < cut < m:
++            raise ValueError("Row split must be inside the matrix")
++        # Validate both schedules before either launch can write to out.
++        _validate_schedule(config.bulk)
++        _validate_schedule(config.tail)
++        with torch.cuda.device(a.device):
++            packed_wmma(
++                a[:cut],
++                weights.packed,
++                weights.scales,
++                weights.multiplier,
++                out[:cut],
++                config.bulk,
++            )
++            packed_wmma(
++                a[cut:],
++                weights.packed,
++                weights.scales,
++                weights.multiplier,
++                out[cut:],
++                config.tail,
++            )
++    else:
++        _validate_schedule(config)
++        with torch.cuda.device(a.device):
++            packed_wmma(
++                a, weights.packed, weights.scales, weights.multiplier, out, config
++            )

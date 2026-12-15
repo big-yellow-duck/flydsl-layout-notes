@@ -1,0 +1,24 @@
+--- solution.py
++++ pairs.py
+@@ -1671,9 +1671,12 @@
+-                for item in fx.range_constexpr(slots_per_column):
+-                    slot = col * slots_per_column + item
+-                    c_accum[slot] = fx.Float32(
+-                        llvm.intr_fma(
+-                            partial[slot].ir_value(),
+-                            block_scale.ir_value(),
+-                            c_accum[slot].ir_value(),
+-                        )
+-                    )
++                for item in fx.range_constexpr(slots_per_column//2):
++                    slot=col*slots_per_column+2*item
++                    lhs=fx.make_rmem_tensor(2,fx.Float32)
++                    rhs=fx.make_rmem_tensor(2,fx.Float32)
++                    old=fx.make_rmem_tensor(2,fx.Float32)
++                    for j in fx.range_constexpr(2):
++                        lhs[j]=partial[slot+j]
++                        rhs[j]=block_scale
++                        old[j]=c_accum[slot+j]
++                    fused=llvm.intr_fma(lhs.load().ir_value(),rhs.load().ir_value(),old.load().ir_value())
++                    for j in fx.range_constexpr(2):
++                        c_accum[slot+j]=fx.Float32(llvm.extractelement(fused,fx.Int32(j).ir_value()))

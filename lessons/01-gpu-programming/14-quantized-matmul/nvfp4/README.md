@@ -8,4 +8,6 @@ The [RDNA 4 W4A8 lesson](rdna4/w4a8/README.md) carries the repacked WMMA schedul
 
 [Packed FP8 dot GEMV](rdna4/w4a8/02-packed-dot-gemv/README.md) splits K across lanes for small batches. [Compare dot4 and WMMA](rdna4/w4a8/02-packed-dot-gemv/results/README.md) on both projection shapes.
 
+[RDNA 4 W4A8 lessons 03–07](rdna4/w4a8/README.md) measure K16 compute cost, schedule FP32 scaling, compare LDS slot counts, tune stage depth and [repack weights and scales in one pass](rdna4/w4a8/07-single-pass-repack/README.md). Every WMMA lesson [selects weight load width automatically](rdna4/w4a8/01-fused-matmul/README.md#automatic-weight-loads).
+
 [Quantized matmul](../README.md)

@@ -22,8 +22,13 @@ def main():
         )
         from solution import PRESETS, default_config, matmul_nvfp4_repacked
 
-        if len(PRESETS) != 8:
-            raise RuntimeError("Expected both projections across four M values")
+        expected = {
+            (m, n, k)
+            for m in (1, 16, 32, 48, 64, 96, 128, 256, 384, 512, 1024, 2048, 4096, 8192)
+            for n, k in ((5120, 17408), (17408, 5120))
+        }
+        if set(PRESETS) != expected:
+            raise RuntimeError("Unexpected R9700 preset coverage")
         rows = []
         cache = {}
         for shape, preset in PRESETS.items():

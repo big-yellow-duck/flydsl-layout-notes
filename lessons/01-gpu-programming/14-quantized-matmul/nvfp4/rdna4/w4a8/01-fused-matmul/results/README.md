@@ -2,6 +2,8 @@
 
 We measured the [WMMA port](../README.md) on an AMD Radeon AI PRO R9700 (gfx1201) with FlyDSL 0.4.1, PyTorch 2.13.0+rocm10.1.0 and HIP 7.16.26385. The seeded inputs use the [RDNA 3 projection dimensions](../../../../rdna3/w4a16/results/README.md). Down has (N,K) = (5120,17408) and gate has (17408,5120). These are synthetic activations, weights and scales.
 
+These tables record the original eight-shape sweep. For the current presets see the [automatic-width retune](../../../../../../../../experiments/nvfp4-rdna4/auto-width/course/README.md). It includes the original M=128 and 512 shapes alongside the additional batch sizes. The M=1 and 16 schedules keep direct register staging.
+
 ## Prepared-weight kernel
 
 The table measures repeated inference with the two 4D panels already prepared. The baseline runs the port with the schedule from the original 20-unit selector. The selected column gives the lowest eligible median in each sweep. All times are microseconds per GEMM, including the BF16 epilogue and any split-K work. Each throughput uses the logical matrix dimensions.
@@ -54,9 +56,9 @@ Preparation dominates this path at small M. At M512 both selected schedules took
 
 ## Method and spill checks
 
-[Tuning code](../tune.py) tests the RDNA 3 selector with 20 and the device-reported multiprocessor count, then varies wave and tile geometry, register and LDS placement, paired loads, unrolling, split strategies, LDS layout and palette placement. It refines leading candidates with cache modifiers and traversal order. Each graph rotates through four seeded inputs. HIP events time 15 replays after six warmup replays. The sweep checks up to 32 rows × 64 columns per input against CPU checkpoint decoding. Each projection CSV includes every configuration field, minimum, median and maximum times.
+[Tuning code](../tune.py) tests the RDNA 3 selector with 20 and the device-reported multiprocessor count, then varies wave and tile geometry, register and LDS placement, stage depth, unrolling, split strategies, LDS layout and palette placement. It refines leading candidates with cache modifiers and traversal order. Each graph rotates through four seeded inputs. HIP events time 15 replays after six warmup replays. The sweep checks up to 32 rows × 64 columns per input against CPU checkpoint decoding. Each projection CSV includes every configuration field, minimum, median and maximum times.
 
-The [full audit](../verify.py) uses a different seed, reconstructs weights from adjacent checkpoint nibbles and checks every BF16 output of each default schedule. It checks the generated assembly for native `v_wmma_f32_16x16x16_fp8_fp8`, zero VGPR and SGPR spills, zero private segment bytes and no scratch loads or stores. The audit covers the eight listed presets on this toolchain. Custom configurations and different compiler versions need their own check.
+The [full audit](../verify.py) uses a different seed, reconstructs weights from adjacent checkpoint nibbles and checks every BF16 output of each default schedule. It checks the generated assembly for native `v_wmma_f32_16x16x16_fp8_fp8`, zero VGPR and SGPR spills, zero private segment bytes and no scratch loads or stores. The current audit covers every shipped projection preset on this toolchain. Custom configurations and different compiler versions need their own check.
 
 [Down trials](down.csv) · [Gate trials](gate.csv) · [Selected schedules and roofline](roofline.csv) · [Full checks and compiler metadata](audit.csv)
 

@@ -57,4 +57,4 @@ The four dots still sum to 16 in each lane. Lane 1 contributes 8, so lane 0 writ
 
 </details>
 
-[Previous · FP8 WMMA](../01-fused-matmul/README.md) · [RDNA 4 W4A8](../README.md)
+[Previous · FP8 WMMA](../01-fused-matmul/README.md) · [Next · Compute roofline](../03-compute-roofline/README.md) · [RDNA 4 W4A8](../README.md)

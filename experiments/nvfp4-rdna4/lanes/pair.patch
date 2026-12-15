@@ -1,0 +1,96 @@
+--- a/solution.py
++++ b/solution.py
+@@ -83 +83 @@
+-        weights_out = packed.new_empty((*shape[:2], 128, 16))
++        weights_out = packed.new_empty((*shape[:2], 256, 8))
+@@ -112 +112 @@
+-    # Split the K axis into (group, half, byte), then put half first.
++    # Swap the group and half axes within each K32 chunk.
+@@ -115 +115 @@
+-        .unflatten(-1, (4, 2, 4))
++        .unflatten(-1, (2, 2, 2, 4))
+@@ -118 +118 @@
+-        .flatten(2, 3)
++        .flatten(2, 4)
+@@ -1190,2 +1190 @@
+-        # Pair the scale bytes. At K64 the same lane fetches a full half-row.
+-        # A K32 stage needs two separate 8-byte reads, one for each half.
++        # Pair two K16 groups in one 128-bit vector, just as in lesson 07.
+@@ -1202,4 +1201,2 @@
+-    # Words in a row are A0 A1 A2 A3 B0 B1 B2 B3. A K64 stage
+-    # streams them in order. K32 takes two adjacent words per half.
+-    # For smaller alignment the halves of a group are 16 bytes apart.
+-    if fx.const_expr(STAGE_K % 64 == 0):
++    # A0 A1 B0 B1 A2 A3 B2 B3. Each aligned K32 chunk is contiguous.
++    if fx.const_expr(STAGE_K % 32 == 0):
+@@ -1210,11 +1206,0 @@
+-    elif fx.const_expr(STAGE_K % 32 == 0):
+-        if fx.const_expr(groups_per_load == 2):
+-            code_layout = fx.make_layout(
+-                (packed_columns, packed_k_groups, (8, 2)),
+-                ((32, k_tiles * 2048), (8, 2048), (1, 16)),
+-            )
+-        else:
+-            code_layout = fx.make_layout(
+-                (packed_columns, (2, 2, k_tiles), 8),
+-                ((32, k_tiles * 2048), (16, 8, 2048), 1),
+-            )
+@@ -1223,2 +1209,2 @@
+-            (packed_columns, packed_k_groups, (4, 2)),
+-            ((32, k_tiles * 2048), (4, 2048), (1, 16)),
++            (packed_columns, (2, 2, k_tiles), (4, 2)),
++            ((32, k_tiles * 2048), (4, 16, 2048), (1, 8)),
+@@ -1380 +1366 @@
+-    if fx.const_expr(groups_per_load == 2 and STAGE_K % 64 == 0):
++    if fx.const_expr(groups_per_load == 2):
+@@ -1478,8 +1464 @@
+-        # At K64 the copy index selects a group pair and half-wave.
+-        # The second word in each pair goes 16 elements after the first.
+-        if fx.const_expr(STAGE_K % 64 == 0):
+-            publish_layout = fx.make_layout(
+-                (row_shape, (2, 2, REPACKED_K_GROUPS // 4), (8, 2)),
+-                (row_strides, (32, 8, 64), (1, 16)),
+-            )
+-        elif fx.const_expr(STAGE_K % 32 == 0):
++        if fx.const_expr(STAGE_K % 32 == 0):
+@@ -1546,3 +1525 @@
+-            if fx.const_expr(STAGE_K % 64 == 0):
+-                k_group = k_group // 4 * 4
+-            elif fx.const_expr(STAGE_K % 32 == 0):
++            if fx.const_expr(STAGE_K % 32 == 0):
+@@ -1559 +1536 @@
+-        # Each K64 panel gives one lane 16 code bytes and four scales.
++        # Each K32 chunk gives one lane eight code bytes and two scales.
+@@ -1561,9 +1538 @@
+-        if fx.const_expr(STAGE_K % 64 == 0):
+-            vector_groups = 4
+-            half_load = fx.make_copy_atom(
+-                fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8
+-            )
+-            scale_load = fx.make_copy_atom(
+-                fx.rocdl.BufferCopy32b(RIGHT_CACHE_MODIFIER), fx.Uint8
+-            )
+-        elif fx.const_expr(STAGE_K % 32 == 0):
++        if fx.const_expr(STAGE_K % 32 == 0):
+@@ -1588,2 +1557,7 @@
+-                (4 * vector_groups, packed_columns, blocks, 2),
+-                (1, (32, k_tiles * 2048), (4 * vector_groups, 2048), 16),
++                (
++                    4 * vector_groups,
++                    packed_columns,
++                    (2 // vector_groups, 2, k_tiles),
++                    2,
++                ),
++                (1, (32, k_tiles * 2048), (4 * vector_groups, 16, 2048), 8),
+@@ -2315 +2289 @@
+-        ("weight panels", weights.packed, torch.uint8, (*panel_grid[:2], 128, 16)),
++        ("weight panels", weights.packed, torch.uint8, (*panel_grid[:2], 256, 8)),
+@@ -2394 +2368 @@
+-        fx.make_layout((nt, kt, 128, 16), (kt * 2048, 2048, 16, 1)),
++        fx.make_layout((nt, kt, 256, 8), (kt * 2048, 2048, 8, 1)),
+@@ -2426 +2400,4 @@
+-        dst = fx.slice(destinations, (0, None, 2 * local_row + half, local_group))
++        dst = fx.slice(
++            destinations,
++            (0, None, 4 * local_row + (local_group // 2) * 2 + half, local_group % 2),
++        )

@@ -1,0 +1,48 @@
+--- a/auto_width.py
++++ b/auto_width.py
+@@ -1077,0 +1078,20 @@
++def _paired_tile(rows, cols, depth, waves_m, waves_n, unroll, reg_a, buffers):
++    """Choose the R9700 copy width from static geometry before lowering."""
++    threads = 32 * waves_m * waves_n
++    if cols * depth % (2 * NVFP4_GROUP_SIZE * threads):
++        return False
++    if rows <= 64 or (rows in (96, 128) and depth == 64):
++        return True
++    # Down M=256 benefits from a deeper stage with four waves.
++    return (rows, cols, depth, waves_m, waves_n, unroll, reg_a, buffers) == (
++        128,
++        64,
++        128,
++        2,
++        2,
++        1,
++        False,
++        1,
++    )
++
++
+@@ -1165,2 +1185,10 @@
+-        and (GROUP_TILE_M <= 64 or (GROUP_TILE_M in (96, 128) and STAGE_K == 64))
+-        and (GROUP_TILE_N * STAGE_K) % (2 * NVFP4_GROUP_SIZE * THREADS_PER_GROUP) == 0
++        and _paired_tile(
++            GROUP_TILE_M,
++            GROUP_TILE_N,
++            STAGE_K,
++            WAVES_M,
++            WAVES_N,
++            K_UNROLL,
++            LEFT_IN_REGISTERS,
++            LDS_BUFFERS,
++        )
+@@ -2079,2 +2107,9 @@
+-    (384, 5120, 17408): NvFp4GemmConfig(96,64,64,2,2,4,left_in_registers=False),
+-    (384, 17408, 5120): NvFp4GemmConfig(128,64,64,2,2,4,left_in_registers=False),
++    # Best raw-checkpoint medians in the matched R9700 width sweep.
++    (256, 5120, 17408): NvFp4GemmConfig(128,64,128,2,2,4,k_unroll=1,left_in_registers=False),
++    (256, 17408, 5120): NvFp4GemmConfig(128,64,64,2,2,1,k_unroll=1,left_in_registers=False),
++    (384, 5120, 17408): NvFp4GemmConfig(96,64,64,2,2,4,k_unroll=2,left_in_registers=False),
++    (384, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,2,k_unroll=1,left_in_registers=False),
++    (1024, 5120, 17408): NvFp4GemmConfig(128,128,64,2,2,16,k_unroll=1,left_in_registers=False),
++    (1024, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,8,k_unroll=1,left_in_registers=False),
++    (2048, 5120, 17408): NvFp4GemmConfig(128,128,64,2,2,2,k_unroll=1,left_in_registers=False),
++    (2048, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,2,k_unroll=1,left_in_registers=False),

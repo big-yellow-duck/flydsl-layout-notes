@@ -1,0 +1,25 @@
+--- a/solution.py
++++ b/solution.py
+@@ -1477,9 +1477,2 @@
+-        # Scatter decoded K8 words to the original WMMA order in LDS.
+-        # At K64 the copy index selects a group pair and half-wave.
+-        # The second word in each pair goes 16 elements after the first.
+-        if fx.const_expr(STAGE_K % 64 == 0):
+-            publish_layout = fx.make_layout(
+-                (row_shape, (2, 2, REPACKED_K_GROUPS // 4), (8, 2)),
+-                (row_strides, (32, 8, 64), (1, 16)),
+-            )
+-        elif fx.const_expr(STAGE_K % 32 == 0):
++        # Only the K32 path scatters decoded K8 words on the write.
++        if fx.const_expr(STAGE_K % 32 == 0 and STAGE_K % 64 != 0):
+@@ -1503,0 +1497,10 @@
++        # K64 keeps the lane order in LDS. Read K = 8*half + 16*group
++        # from offset 32*half + 8*group within each 64-element chunk.
++        if fx.const_expr(STAGE_K % 64 == 0):
++            b_group_staging_view = fx.make_view(
++                fx.get_iter(b_group_staging_view),
++                fx.make_layout(
++                    (row_shape, (8, 2, 4, STAGE_K // 64)),
++                    (row_strides, (1, 32, 8, 64)),
++                ),
++            )

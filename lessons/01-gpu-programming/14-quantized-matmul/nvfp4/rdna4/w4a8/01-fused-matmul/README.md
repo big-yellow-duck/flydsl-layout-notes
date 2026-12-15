@@ -45,9 +45,19 @@ fx.gemm(mma_atom, partial, a_r_tile, b_r_tile, partial)
 
 After the last K reduction, the epilogue gives `BF16((16 + 24) × 0.5) = 20`. Only the final writer applies the tensor multiplier. The block scales stay inside the K loop.
 
+## Automatic weight loads
+
+Choose where to stage B and how to divide the tile. The compiler derives the load width. Direct register staging reads the four packed bytes owned by a lane and one scale byte. An LDS copy reads eight bytes for one K16 group or sixteen bytes for two groups. The two scales still apply to separate WMMA partials.
+
+Consider a full N64 × K64 stage with 2 × 2 waves. Each column contains two K32 pairs. That gives 128 paired copies for 128 threads. Thread 0 reads bytes 0–15 and scales 0 and 1 of column 0. Thread 1 reads bytes 16–31 and scale entries 2 and 3. Thread 2 starts column 1.
+
+![The first 64 × 64 panel gives two adjacent K32 pairs to each column and one pair to each thread.](../../../../../../../assets/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/01-fused-matmul/load-width.svg)
+
+Halving the stage to K32 leaves only 64 pairs. With four waves, single-group loads give all 128 threads work. With two waves, each of the 64 threads can copy one pair. The kernel also checks N and K tails, unroll and both K split counts. Even when the work divides evenly, some tall tiles ran faster with 64-bit copies on R9700. See the [fixed-tile trials](../../../../../../../experiments/nvfp4-rdna4/auto-width/README.md) and [per-lesson tuning results](../../../../../../../experiments/nvfp4-rdna4/auto-width/course/README.md).
+
 ## Choose a schedule
 
-The port retains all 18 fields of `NvFp4GemmConfig`. Pass `config=` to override the measured gfx1201 presets. Other shapes use the inherited shape selector, including its bulk/tail row split. Shapes that would leave the WMMA path in the original selector use the base WMMA configuration here.
+Pass a `NvFp4GemmConfig` as `config=` to override the measured gfx1201 presets. For selected deep-K projections with one to sixteen rows beyond a multiple of 256, the inherited selector can return `NvFp4RowSplitConfig(split_row, bulk, tail)`. It launches the same WMMA implementation twice with different tile schedules. Both calls share the panels and write directly to their own output rows. The checker uses a 16+1 split. Shapes that would leave the WMMA path in the original selector use the base WMMA configuration here.
 
 | Fields | Work controlled |
 | --- | --- |
@@ -57,13 +67,14 @@ The port retains all 18 fields of `NvFp4GemmConfig`. Pass `config=` to override 
 | `left_in_registers`, `right_in_registers` | Direct registers or cooperative LDS staging for each operand |
 | `b_lds_mode` | Baseline, padded or padded and swizzled B rows |
 | `k_unroll`, `left_cache_modifier`, `right_cache_modifier` | Prefetch loop unrolling and buffer cache policies |
-| `paired_weight_loads` | One 128-bit weight load and one 16-bit scale load for two aligned K16 groups on the LDS path |
 | `palette_in_lds` | Cache 256 FP32 scale values in LDS or convert E4M3FN directly. The eight FP4 magnitudes always reside in registers. |
 | `workgroup_split_k`, `split_k` | Reduce FP32 partials within a workgroup through LDS and across workgroups through per-thread arrival counters |
 
-The prefetch pipeline primes the first stage, fetches the next while consuming the current one, then drains the final stage. The last arriving global split reduces the partials and stores the output in the same kernel. A separate allocation per call keeps concurrent scratch buffers independent. The launcher caches compiled kernels with dynamic M.
+The prefetch pipeline primes the first stage, fetches the next while consuming the current one, then drains the final stage. The last arriving global split reduces the partials and stores the output in the same kernel. For global split-K, a stream-ordered HIP memset clears the arrival counters before each WMMA dispatch that uses these counters. A separate allocation per call keeps concurrent scratch buffers independent. The launcher caches compiled kernels with dynamic M.
 
 [Large M · Fused WMMA versus BF16 torch.mm](results/large/README.md) compares prepared panels and raw checkpoints through M=8196.
+
+The [R9700 sweep](../../../../../../../experiments/nvfp4-rdna4/auto-width/course/README.md) retuned this kernel independently of the column-scaled implementation. At M=512 down, the 128 × 128 K64 tile with unroll 1 spilled one VGPR. The selected 128 × 64 K128 tile used 230 VGPRs with zero spills and reduced prepared time from 686.980 to 608.005 µs.
 
 ## Practice
 

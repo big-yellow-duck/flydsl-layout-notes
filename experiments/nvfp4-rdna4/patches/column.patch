@@ -1,0 +1,16 @@
+--- solution.py
++++ column.py
+@@ -1660,3 +1659,0 @@
+-            # Each K16 partial has its own scale. Each slot stays in its output column.
+-            partial.fill(0)
+-            fx.gemm(mma_atom, partial, a_r_tile, b_r_tile, partial)
+@@ -1670,0 +1668,6 @@
++                piece=fx.make_rmem_tensor((8,slots_per_column//8,1),fx.Float32)
++                piece.fill(0)
++                b_piece=fx.make_rmem_tensor((8,1,1),fx.Float8E4M3FN)
++                for i in fx.range_constexpr(8):
++                    b_piece[i]=b_r_tile[8*col+i]
++                fx.gemm(mma_atom,piece,a_r_tile,b_piece,piece)
+@@ -1675 +1678 @@
+-                            partial[slot].ir_value(),
++                            piece[item].ir_value(),

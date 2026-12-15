@@ -99,7 +99,7 @@ def check(graph, out, expected):
         torch.testing.assert_close(out, expected, atol=0, rtol=0)
 
 
-def compare(rows, m, n, k):
+def compare(rows, m, n, k, *, config=None):
     (a, panels, raw), out, (rr, cc, sample) = fixture(m, n, k, 917)
     prepared = panels.packed, panels.scales, panels.multiplier
     reference = decoded(raw)
@@ -131,20 +131,26 @@ def compare(rows, m, n, k):
         weights = repack_nvfp4_weights(*raw) if repack else panels
         matmul_nvfp4_repacked(a, weights, config=config, out=out)
 
-    choices = list(shortlist(rows, m, n, k))
-    assert len(choices) == 3
-    if m == 8196:
-        # The short tail can reuse the audited 16-row WMMA preset.
-        bulk, meta = next(shortlist(rows, 8192, n, k))
-        choices.append((NvFp4RowSplitConfig(8192, bulk, PRESETS[16, n, k]), meta))
-    finalists = {i: capture(lambda c=c: fused(c)) for i, (c, _) in enumerate(choices)}
-    for graph in finalists.values():
-        check(graph, out, expected)
-    times = timings(finalists, 7)
-    idx = min(times, key=times.get)
-    winner, record = choices[idx]
+    if config is None:
+        choices = list(shortlist(rows, m, n, k))
+        assert len(choices) == 3
+        if m == 8196:
+            bulk, meta = next(shortlist(rows, 8192, n, k))
+            choices.append((NvFp4RowSplitConfig(8192, bulk, PRESETS[16, n, k]), meta))
+        finalists = {
+            i: capture(lambda c=c: fused(c)) for i, (c, _) in enumerate(choices)
+        }
+        for graph in finalists.values():
+            check(graph, out, expected)
+        times = timings(finalists, 7)
+        idx = min(times, key=times.get)
+        winner, record = choices[idx]
+        selected = finalists[idx]
+    else:
+        winner, record = config, {}
+        selected = capture(lambda: fused(winner))
     graphs = {
-        "wmma": finalists[idx],
+        "wmma": selected,
         "bf16": capture(lambda: bf16(prepared, best("panels"))),
         "raw_wmma": capture(lambda: fused(winner, True)),
         "raw_bf16": capture(lambda: bf16(raw, best("raw"))),
@@ -174,8 +180,8 @@ def compare(rows, m, n, k):
         raw_threads=best("raw"),
         wmma_tflops=round(2 * m * n * k / medians["wmma"] / 1e6, 2),
         bf16_tflops=round(2 * m * n * k / medians["bf16"] / 1e6, 2),
-        vgprs=record["vgpr_count"],
-        sgprs=record["sgpr_count"],
+        vgprs=record.get("vgpr_count"),
+        sgprs=record.get("sgpr_count"),
         split_row=winner.split_row if split else 0,
         **asdict(winner.bulk if split else winner),
         **spread,

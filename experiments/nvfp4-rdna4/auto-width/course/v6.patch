@@ -1,0 +1,23 @@
+--- solution.py
++++ solution.py
+@@ -2100 +2100 @@
+-    (512, 5120, 17408): NvFp4GemmConfig(128,128,32,2,2,4,left_in_registers=False,lds_buffers=2),
++    (512, 5120, 17408): NvFp4GemmConfig(128,128,64,2,2,4,left_in_registers=False,paired_weight_loads=True),
+@@ -2115,7 +2115 @@
+-    (512, 17408, 5120): NvFp4GemmConfig(
+-        group_tile_m=256,
+-        group_tile_n=128,
+-        waves_per_group_m=4,
+-        k_unroll=1,
+-        left_in_registers=False,
+-    ),
++    (512, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,4,left_in_registers=False,paired_weight_loads=True),
+@@ -2272,0 +2267,6 @@
++    # Replay the measured M=512 down choice before running the smaller check.
++    timings = {(32, 1): 682.566, (32, 2): 629.886, (64, 1): 611.966}
++    selected = min(timings, key=timings.get)
++    preset = PRESETS[512, 5120, 17408]
++    assert timings[selected] == 611.966
++    assert (preset.stage_k, preset.lds_buffers) == selected == (64, 1)
+@@ -2288,0 +2289 @@
++        (128, 128, 256, preset),

@@ -1,0 +1,9 @@
+--- a/solution.py
++++ b/solution.py
+@@ -1159 +1159,2 @@
+-    # Use one 128-bit copy for two K16 groups whenever a full LDS stage fits.
++    # Require a whole number of paired copies per thread. In the R9700
++    # sweep, 256-row tiles and 128-row K32 tiles preferred single groups.
+@@ -1163,0 +1165,2 @@
++        and (GROUP_TILE_M <= 64 or (GROUP_TILE_M == 128 and STAGE_K == 64))
++        and (GROUP_TILE_N * STAGE_K) % (2 * NVFP4_GROUP_SIZE * THREADS_PER_GROUP) == 0

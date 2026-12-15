@@ -1,0 +1,19 @@
+--- solution.py
++++ offset.py
+@@ -1427,7 +1427,4 @@
+-        stage = (None, None, None, output_group_col, tile_k, 0)
+-        weight_stage = fx.slice(b_global_tiles, stage)
+-        scale_input = fx.slice(scale_global_tiles, stage)
+-        weight_copy = weight_plan.get_slice(copy_lane)
+-        scale_copy = scale_plan.get_slice(copy_lane)
+-        weight_source = weight_copy.partition_S(weight_stage)
+-        scale_source = scale_copy.partition_S(scale_input)
++        column_id = output_group_col * GROUP_TILE_N + copy_lane // loads_k
++        packed_id = tile_k * loads_k + copy_lane % loads_k
++        weight_source = fx.slice(b_global_view,(column_id, packed_id,None))
++        scale_source = fx.slice(scale_global_view,(column_id, packed_id,None))
+@@ -1438,2 +1435,2 @@
+-            fx.copy(weight_atom, weight_source, weight_copy.retile(codes))
+-            fx.copy(scale_atom, scale_source, scale_copy.retile(scales))
++            fx.copy(weight_atom,weight_source,codes)
++            fx.copy(scale_atom,scale_source,scales)

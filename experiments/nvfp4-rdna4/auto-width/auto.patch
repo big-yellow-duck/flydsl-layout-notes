@@ -1,0 +1,64 @@
+--- a/solution.py
++++ b/solution.py
+@@ -147 +146,0 @@
+-    paired_weight_loads: bool = False
+@@ -232 +230,0 @@
+-                paired_weight_loads=True,
+@@ -261 +258,0 @@
+-                paired_weight_loads=paired_loads or short_tile,
+@@ -391 +387,0 @@
+-                paired_weight_loads=True,
+@@ -431 +426,0 @@
+-            paired_weight_loads=True,
+@@ -737 +731,0 @@
+-                paired_weight_loads=keep_a_in_registers,
+@@ -800 +793,0 @@
+-            paired_weight_loads=paired,
+@@ -816 +808,0 @@
+-                paired_weight_loads=True,
+@@ -857 +848,0 @@
+-                paired_weight_loads=paired_loads,
+@@ -869,7 +859,0 @@
+-            paired_weight_loads=(
+-                fp8_aligned
+-                and m % 64 == 0
+-                and n % 64 == 0
+-                and k % 256 == 0
+-                and (m >= 1536 or k > 8192)
+-            ),
+@@ -1123 +1106,0 @@
+-    PAIRED_WEIGHT_LOADS: fx.Constexpr,
+@@ -1175,0 +1159,2 @@
++    # Use one 128-bit copy for two K16 groups whenever a full LDS stage fits.
++    # Register staging always reads the 32-bit half owned by the lane.
+@@ -1178,2 +1163 @@
+-        PAIRED_WEIGHT_LOADS
+-        and not RIGHT_IN_REGISTERS
++        not RIGHT_IN_REGISTERS
+@@ -1941 +1924,0 @@
+-    PAIRED_WEIGHT_LOADS: fx.Constexpr,
+@@ -1979 +1961,0 @@
+-        PAIRED_WEIGHT_LOADS=PAIRED_WEIGHT_LOADS,
+@@ -2081 +2062,0 @@
+-        PAIRED_WEIGHT_LOADS=config.paired_weight_loads,
+@@ -2091,4 +2072,4 @@
+-    (4096, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,k_unroll=1,left_in_registers=False,paired_weight_loads=True),
+-    (8192, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,k_unroll=1,left_in_registers=False,paired_weight_loads=True),
+-    (4096, 5120, 17408): NvFp4GemmConfig(128,128,64,2,2,4,k_unroll=1,left_in_registers=False,paired_weight_loads=True),
+-    (8192, 5120, 17408): NvFp4GemmConfig(128,128,64,2,2,4,k_unroll=1,left_in_registers=False,paired_weight_loads=True),
++    (4096, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,k_unroll=1,left_in_registers=False),
++    (8192, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,k_unroll=1,left_in_registers=False),
++    (4096, 5120, 17408): NvFp4GemmConfig(128,128,64,2,2,4,k_unroll=1,left_in_registers=False),
++    (8192, 5120, 17408): NvFp4GemmConfig(128,128,64,2,2,4,k_unroll=1,left_in_registers=False),
+@@ -2115 +2095,0 @@
+-        paired_weight_loads=True,
+@@ -2117 +2097 @@
+-    (512, 5120, 17408): NvFp4GemmConfig(128,128,64,2,2,4,left_in_registers=False,paired_weight_loads=True),
++    (512, 5120, 17408): NvFp4GemmConfig(128,128,64,2,2,4,left_in_registers=False),
+@@ -2131,2 +2111,2 @@
+-    (128, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,4,k_unroll=1,left_in_registers=False,paired_weight_loads=True),
+-    (512, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,4,left_in_registers=False,paired_weight_loads=True),
++    (128, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,4,k_unroll=1,left_in_registers=False),
++    (512, 17408, 5120): NvFp4GemmConfig(128,128,64,2,2,4,left_in_registers=False),
+@@ -2416 +2395,0 @@
+-                paired_weight_loads=True,

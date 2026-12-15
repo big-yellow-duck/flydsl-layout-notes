@@ -33,12 +33,10 @@ def candidates(m, n, k):
     ):
         c = C(h, w, 32, wm, wn, 4, left_in_registers=False)
         yield c
-        yield replace(
-            c, stage_k=64, k_unroll=1, traversal_group_m=1, paired_weight_loads=True
-        )
+        yield replace(c, stage_k=64, k_unroll=1, traversal_group_m=1)
     yield C(256, 128, 64, 4, 2, k_unroll=1, left_in_registers=False)
     yield C(128, 128, 64, 2, 2, k_unroll=1, left_in_registers=False)
-    yield C(64, 64, 64, 2, 2, paired_weight_loads=True)
+    yield C(64, 64, 64, 2, 2)
 
 
 def main():

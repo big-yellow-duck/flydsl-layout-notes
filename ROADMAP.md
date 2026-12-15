@@ -102,26 +102,21 @@ The MXFP4 and MXFP8 benchmarks compare fused execution with Torch's compiled dec
 
 The main skinny path is **09 → 10 → 10a → 10b → 10c → 11 → 12 → 13**. [Wave specialization and semaphore handoffs](experiments/wave-specialization/README.md) are archived research. [Lesson 12](lessons/01-gpu-programming/13-matmul/12-operand-paths/README.md#why-the-course-keeps-prefetch) explains their measured tradeoffs and why ordinary prefetch remains the course strategy. Global split-K arrival counters remain part of the single-kernel finalizer.
 
-### Planned NVFP4 optimizations
+### NVFP4 optimizations
 
 **RDNA 3 W4A16 · 08 · Double-buffer LDS.** Build on [lesson 06’s repacked WMMA kernel](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/06-repacked-weights/README.md). Keep its register prefetch and port the [MXFP4 slot rotation](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/07-double-buffered-lds/README.md). Add `lds_buffers` to compare one and two slots at fixed tile geometry. Trace when each wave finishes reading a slot before it can be overwritten. Test odd K-stage counts, tails and split-K, then retune on gfx1151 and recheck the crossover with BF16 torch.mm. Lesson 07’s packed dot path stays separate.
 
-#### Proposed RDNA 4 W4A8 sequence
+#### RDNA 4 W4A8 · Completed lessons
 
-Resume from [lesson 01’s fused WMMA kernel](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/01-fused-matmul/README.md). The [small-M comparison](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/02-packed-dot-gemv/results/README.md) already approaches the bandwidth roof. The [large-M sweep](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/01-fused-matmul/results/large/README.md) favors fused WMMA with reusable panels through M=8196. Focus on the cost of each K16 group before adding more buffering.
+| Lesson | R9700 finding |
+| --- | --- |
+| [03 · Compute roofline](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/03-compute-roofline/README.md) | Adding LUT decode and K16 scaling reduced the register-only rate from 258.87 to 146.89 TFLOP/s. |
+| [04 · Column scaling](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/04-column-scaling/README.md) | Every WMMA tile now scales one 16-column fragment at a time. Retuning improved both large projections. |
+| [05 · Double-buffered LDS](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/05-double-buffered-lds/README.md) | Two slots reduced down projection time at M=512 with K32. Use `lds_buffers` to compare one and two slots. |
+| [06 · Tune stage depth](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/06-tune-stages/README.md) | One K64 slot with paired loads beat both K32 options at M=512. |
+| [07 · Single-pass repack](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/07-single-pass-repack/README.md) | Writing both panels in one GPU pass cut raw checkpoint to output time by about 6× at M=128. |
 
-| Lesson | Experiment | What to measure |
-| --- | --- | --- |
-| 03 · Measure the cost of K16 | Benchmark register-resident FP8 WMMA alone, with LUT decode, with group scaling, and with both. Compare the combined loop with the full kernel. | Useful TFLOP/s, emitted instructions and VGPRs. Use the combined loop as an empirical reference for the work the fused kernel must do. |
-| 04 · Schedule FP32 scaling | Reuse one scale across a channel’s output slots. Compare scalar and paired FP32 FMAs where supported, and shorten the lifetime of temporary WMMA results. | Check the emitted arithmetic, rounding, register count and resident waves. |
-| 05 · Overlap decode and WMMA | Inspect the current prefetch schedule. Interleave decode for the next K16 group with independent WMMA and scaling work from earlier groups. | Compare instruction order, waits and latency at fixed unroll and tile sizes. |
-| 06 · Alternate LDS slots | Adapt [RDNA 4 MXFP4 lesson 13](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna4/w4a8/13-double-buffered-lds/README.md) to keep each weight tile and its K16 scales in sync. | Compare one and two slots, barrier waits, LDS bytes and occupancy. |
-| 07 · Address packed loads | Compare tiled copies with explicit packed offsets using `packed_stage_offset`. | Count address instructions and compare single and paired weight loads. |
-| 08 · Cache scale loads independently | Test `scale_cache_modifier` while keeping the weight cache policy fixed. | Measure whether scale reuse improves either projection across M. |
-| 09 · Retune and verify | Combine the winning changes and retune geometry, traversal, unrolling and row splits. | Recheck the small-M and BF16 baselines, including M=8192 and 8196. |
-| 10 · Repack in one pass | Fuse the split-nibble permutation and both 4D panel writes into a single preparation kernel. | Measure time from raw checkpoint to BF16 output and the number of calls needed to amortize preparation. |
-
-Use lesson 03 to prioritize the next experiment. Compare each change against the previous winner on the same inputs. Check complete outputs, reject register spills and report prepared-panel and raw-checkpoint timings separately. Keep a new default only when repeated measurements support it.
+The [experiment log](experiments/nvfp4-rdna4/README.md) preserves explicit FP32 pairs, early decode, runtime LDS offsets, explicit packed addressing and separate scale cache policies. These trials either spilled registers or lacked a repeatable advantage over the selected schedules. In the [large-M rerun](experiments/nvfp4-rdna4/README.md#bf16-comparison-after-single-pass-packing), fused WMMA beat BF16 decode plus torch.mm on both projections through M=8196, including preparation.
 
 ## 15 · BF16 MoE
 

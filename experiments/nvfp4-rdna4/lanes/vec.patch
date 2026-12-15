@@ -1,0 +1,206 @@
+--- a/solution.py
++++ b/solution.py
+@@ -83 +83 @@
+-        weights_out = packed.new_empty((*shape, 32))
++        weights_out = packed.new_empty((*shape[:2], 128, 16))
+@@ -111,0 +112 @@
++    # Split the K axis into (group, half, byte), then put half first.
+@@ -113 +114,6 @@
+-        _tile_groups(split_nibbles, TILE_K // 2),
++        _tile_groups(split_nibbles, TILE_K // 2)
++        .unflatten(-1, (4, 2, 4))
++        .transpose(-3, -2)
++        .contiguous()
++        .flatten(2, 3)
++        .flatten(3),
+@@ -1181 +1187 @@
+-        and STAGE_K % (2 * NVFP4_GROUP_SIZE) == 0
++        and STAGE_K % 32 == 0
+@@ -1184 +1190,2 @@
+-        # Two K16 groups share one vector weight load and one scale load.
++        # Pair the scale bytes. At K64 the same lane fetches a full half-row.
++        # A K32 stage needs two separate 8-byte reads, one for each half.
+@@ -1195,3 +1202,5 @@
+-    b_global_view = fx.make_view(
+-        fx.get_iter(weight_buffer),
+-        fx.make_layout(
++    # Words in a row are A0 A1 A2 A3 B0 B1 B2 B3. A K64 stage
++    # streams them in order. K32 takes two adjacent words per half.
++    # For smaller alignment the halves of a group are 16 bytes apart.
++    if fx.const_expr(STAGE_K % 64 == 0):
++        code_layout = fx.make_layout(
+@@ -1200 +1209,20 @@
+-        ),
++        )
++    elif fx.const_expr(STAGE_K % 32 == 0):
++        if fx.const_expr(groups_per_load == 2):
++            code_layout = fx.make_layout(
++                (packed_columns, packed_k_groups, (8, 2)),
++                ((32, k_tiles * 2048), (8, 2048), (1, 16)),
++            )
++        else:
++            code_layout = fx.make_layout(
++                (packed_columns, (2, 2, k_tiles), 8),
++                ((32, k_tiles * 2048), (16, 8, 2048), 1),
++            )
++    else:
++        code_layout = fx.make_layout(
++            (packed_columns, packed_k_groups, (4, 2)),
++            ((32, k_tiles * 2048), (4, 2048), (1, 16)),
++        )
++    b_global_view = fx.make_view(
++        fx.get_iter(weight_buffer),
++        code_layout,
+@@ -1342 +1370 @@
+-    # A copy slice owns one column and one K16 group (two for paired loads).
++    # Each copy slice owns the same byte count as one or two K16 groups.
+@@ -1345,3 +1372,0 @@
+-        weight_atom = fx.make_copy_atom(
+-            fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8
+-        )
+@@ -1351,0 +1377,8 @@
++        scale_atom = fx.make_copy_atom(
++            fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8
++        )
++    if fx.const_expr(groups_per_load == 2 and STAGE_K % 64 == 0):
++        weight_atom = fx.make_copy_atom(
++            fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8
++        )
++    elif fx.const_expr(STAGE_K % 32 == 0):
+@@ -1355,2 +1388,3 @@
+-        scale_atom = fx.make_copy_atom(
+-            fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8
++    else:
++        weight_atom = fx.make_copy_atom(
++            fx.rocdl.BufferCopy32b(RIGHT_CACHE_MODIFIER), fx.Uint8
+@@ -1366,2 +1400,2 @@
+-        # Each lane stages whole scale blocks. Adjacent blocks of one column
+-        # are consecutive within a packed tile and in the stage's LDS layout.
++        # Codes and scales belong to the whole workgroup. Their owners during
++        # the global copy need not match the lanes that consume them in WMMA.
+@@ -1443,5 +1477,18 @@
+-        # Publish one decoded K8 word at a time into the existing LDS layout.
+-        b_lds_view = fx.make_view(
+-            fx.get_iter(b_group_staging_view),
+-            fx.make_layout((row_shape, REPACKED_K_GROUPS, 16), (row_strides, 16, 1)),
+-        )
++        # Scatter decoded K8 words to the original WMMA order in LDS.
++        # At K64 the copy index selects a group pair and half-wave.
++        # The second word in each pair goes 16 elements after the first.
++        if fx.const_expr(STAGE_K % 64 == 0):
++            publish_layout = fx.make_layout(
++                (row_shape, (2, 2, REPACKED_K_GROUPS // 4), (8, 2)),
++                (row_strides, (32, 8, 64), (1, 16)),
++            )
++        elif fx.const_expr(STAGE_K % 32 == 0):
++            publish_layout = fx.make_layout(
++                (row_shape, (2, REPACKED_K_GROUPS // 2), (8, 2)),
++                (row_strides, (8, 32), (1, 16)),
++            )
++        else:
++            publish_layout = fx.make_layout(
++                (row_shape, REPACKED_K_GROUPS, 16), (row_strides, 16, 1)
++            )
++        b_lds_view = fx.make_view(fx.get_iter(b_group_staging_view), publish_layout)
+@@ -1496,0 +1544,6 @@
++            # Test the whole zero-padded chunk. Even a single live K16
++            # group needs both half-waves, held by distinct copy lanes.
++            if fx.const_expr(STAGE_K % 64 == 0):
++                k_group = k_group // 4 * 4
++            elif fx.const_expr(STAGE_K % 32 == 0):
++                k_group = k_group // 2 * 2
+@@ -1506,5 +1559,39 @@
+-        # Direct B consumes only the four bytes owned by this half-wave.
+-        b_half_words = fx.flat_divide(b_global_view, (1, 1, 4))
+-        scale_bytes = fx.flat_divide(scale_global_view, (1, 1, 1))
+-        half_load = fx.make_copy_atom(
+-            fx.rocdl.BufferCopy32b(RIGHT_CACHE_MODIFIER), fx.Uint8
++        # Each K64 panel gives one lane 16 code bytes and four scales.
++        vector_groups = 1
++        if fx.const_expr(STAGE_K % 64 == 0):
++            vector_groups = 4
++            half_load = fx.make_copy_atom(
++                fx.rocdl.BufferCopy128b(RIGHT_CACHE_MODIFIER), fx.Uint8
++            )
++            scale_load = fx.make_copy_atom(
++                fx.rocdl.BufferCopy32b(RIGHT_CACHE_MODIFIER), fx.Uint8
++            )
++        elif fx.const_expr(STAGE_K % 32 == 0):
++            vector_groups = 2
++            half_load = fx.make_copy_atom(
++                fx.rocdl.BufferCopy64b(RIGHT_CACHE_MODIFIER), fx.Uint8
++            )
++            scale_load = fx.make_copy_atom(
++                fx.rocdl.BufferCopy16b(RIGHT_CACHE_MODIFIER), fx.Uint8
++            )
++        else:
++            half_load = fx.make_copy_atom(
++                fx.rocdl.BufferCopy32b(RIGHT_CACHE_MODIFIER), fx.Uint8
++            )
++            scale_load = fx.make_copy_atom(
++                fx.rocdl.BufferCopy8b(RIGHT_CACHE_MODIFIER), fx.Uint8
++            )
++        blocks = (4 // vector_groups, k_tiles)
++        b_half_words = fx.make_view(
++            fx.get_iter(weight_buffer),
++            fx.make_layout(
++                (4 * vector_groups, packed_columns, blocks, 2),
++                (1, (32, k_tiles * 2048), (4 * vector_groups, 2048), 16),
++            ),
++        )
++        scale_bytes = fx.make_view(
++            fx.get_iter(scale_buffer),
++            fx.make_layout(
++                (vector_groups, packed_columns, blocks),
++                (1, (4, k_tiles * 256), (vector_groups, 256)),
++            ),
+@@ -1521,5 +1608,5 @@
+-            for scale_slot in fx.range_constexpr(B_REGISTER_SCALE_SLOTS):
+-                group = tile_k * REPACKED_K_GROUPS + scale_slot
+-                slot = column_slot * B_REGISTER_SCALE_SLOTS + scale_slot
+-                source = fx.slice(b_half_words, (0, 0, None, column, group, half))
+-                scale_source = fx.slice(scale_bytes, (0, 0, None, column, group, 0))
++            for vector in fx.range_constexpr(B_REGISTER_SCALE_SLOTS // vector_groups):
++                block = tile_k * (REPACKED_K_GROUPS // vector_groups) + vector
++                slot = column_slot * B_REGISTER_SCALE_SLOTS + vector * vector_groups
++                source = fx.slice(b_half_words, (None, column, block, half))
++                scale_source = fx.slice(scale_bytes, (None, column, block))
+@@ -1531 +1618 @@
+-                    if (column < n) & (group < SCALE_ROWS):
++                    if (column < n) & (block * vector_groups < SCALE_ROWS):
+@@ -1533 +1620 @@
+-                        fx.copy(scale_atom, scale_source, scale)
++                        fx.copy(scale_load, scale_source, scale)
+@@ -1536,3 +1623,5 @@
+-                    fx.copy(scale_atom, scale_source, scale)
+-                b_register_codes[slot] = word.load().bitcast(fx.Uint32)[0]
+-                b_register_scale_bytes[slot] = scale[0]
++                    fx.copy(scale_load, scale_source, scale)
++                words = word.load().bitcast(fx.Uint32)
++                for i in fx.range_constexpr(vector_groups):
++                    b_register_codes[slot + i] = words[i]
++                    b_register_scale_bytes[slot + i] = scale[i]
+@@ -2226 +2315 @@
+-        ("weight panels", weights.packed, torch.uint8, (*panel_grid, 32)),
++        ("weight panels", weights.packed, torch.uint8, (*panel_grid[:2], 128, 16)),
+@@ -2305 +2394 @@
+-        fx.make_layout((nt, kt, 64, 32), (kt * 2048, 2048, 32, 1)),
++        fx.make_layout((nt, kt, 128, 16), (kt * 2048, 2048, 16, 1)),
+@@ -2312 +2401 @@
+-    dst = fx.slice(fx.flat_divide(block, (1, 8)), (0, None, local_row, local_group))
++    destinations = fx.flat_divide(block, (1, 4))
+@@ -2334 +2423,5 @@
+-    fx.copy(copy64, panel_bytes, dst)
++    pieces = fx.flat_divide(panel_bytes, (4,))
++    copy32 = fx.make_copy_atom(fx.UniversalCopy(32), fx.Uint8)
++    for half in fx.range_constexpr(2):
++        dst = fx.slice(destinations, (0, None, 2 * local_row + half, local_group))
++        fx.copy(copy32, fx.slice(pieces, (None, half)), dst)
+@@ -2385,0 +2479,7 @@
++        (3, 71, 80, replace(direct, stage_k=16)),
++        (3, 71, 80, replace(staged, stage_k=16)),
++        (3, 71, 80, direct),
++        (3, 71, 80, staged),
++        (16, 128, 128, replace(double, paired_weight_loads=True)),
++        (17, 71, 144, replace(direct, stage_k=128)),
++        (17, 71, 144, replace(staged, stage_k=128)),

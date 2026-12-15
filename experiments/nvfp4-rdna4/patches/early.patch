@@ -1,0 +1,21 @@
+--- solution.py
++++ early.py
+@@ -1591,0 +1592,8 @@
++    decoded_stage=fx.make_rmem_tensor(GROUPS_PER_THREAD*16,fx.Float8E4M3FN)
++
++    def predecode():
++        for i in fx.range_constexpr(GROUPS_PER_THREAD*2):
++            frag=_decode_word(fx.Uint32(repacked_words[i]))
++            for j in fx.range_constexpr(8):
++                decoded_stage[i*8+j]=frag[j]
++
+@@ -1609,2 +1617 @@
+-                        word = fx.Uint32(repacked_words[2 * slot + word_slot])
+-                        decoded = _decode_word(word)
++                        decoded=fx.slice(fx.flat_divide(decoded_stage,(8,)),(None,2*slot+word_slot))
+@@ -1689,0 +1697 @@
++    predecode()
+@@ -1696,0 +1705 @@
++            predecode()
+@@ -1702,0 +1712 @@
++        predecode()
