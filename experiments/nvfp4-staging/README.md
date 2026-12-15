@@ -8,6 +8,8 @@ The [split-nibble BF16 lookup experiment](split-nibble-bf16-gfx1151.md) measures
 
 The standalone dequantization experiment also tried split-nibble weights and a 4 KiB BF16 palette. The checkpoint-native decoder led on full Qwen projections even when preparation was outside the timed graph. [Standalone decode experiment](standalone-scaled-bf16-lut/README.md)
 
+The [unfused NVFP4 layout comparison](unfused-layout-gfx1151.md) tested both dense weight orientations before BF16 and FP16 matmul. On gfx1151, keep row-major `W[N,K]` and pass `W.t()` to PyTorch.
+
 ## Timed forward paths
 
 Each cell gives full GPU graph time in milliseconds for two independent runs. The rows use the full layer 0 down (N=5120, K=17408) and gate (N=17408, K=5120) weights. Fused variants use the exact tile, waves, K unroll and split-K settings selected by lesson 04. The comparison holds those settings fixed. [Lesson 04 dispatch](../../lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/04-tune-matmul/solution.py) · [Checkpoint revision](https://huggingface.co/unsloth/Qwen3.8-27B-NVFP4/blob/16b6615/model.safetensors)
