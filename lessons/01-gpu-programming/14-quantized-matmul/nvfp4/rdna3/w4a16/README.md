@@ -11,6 +11,7 @@ The lessons use checkpoint-native NVFP4 weight rows with two E2M1 weights per by
 | [05 · Choose the B layout in LDS](05-lds-bank-conflicts/README.md) | Tune baseline, padding and padded row swizzling with checkpoint-native fused matmul. |
 | [06 · Repack weights for fused inference](06-repacked-weights/README.md) | Decode K16 groups with a fixed-scale lookup table inside the WMMA kernel. |
 | [07 · Packed BF16 pair dots for small M](07-packed-dot-gemv/README.md) | Feed decoded BF16 pairs directly to the dot instruction and share them across rows. |
+| [08 · LDS tuning](08-lds-tuning/README.md) | Compare stage-local A and B layouts, time the WMMA kernel and check bank conflicts on gfx1151. |
 
 [Checkpoint-native pipeline timings](results/README.md#checkpoint-native-fused-versus-unfused)
 

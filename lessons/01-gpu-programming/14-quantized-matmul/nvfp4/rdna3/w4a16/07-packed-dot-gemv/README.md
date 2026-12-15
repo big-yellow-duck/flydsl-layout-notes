@@ -118,4 +118,4 @@ column uses the fastest of the three B layouts with A in registers.
 
 [vLLM dot and WMMA crossover and roofline results](../results/gfx1151-vllm-k-stage-scheduling.md)
 
-[Previous · Repacked weights](../06-repacked-weights/README.md) · [NVFP4 W4A16](../README.md)
+[Previous · Repacked weights](../06-repacked-weights/README.md) · [NVFP4 W4A16](../README.md) · [Next · LDS tuning](../08-lds-tuning/README.md)
