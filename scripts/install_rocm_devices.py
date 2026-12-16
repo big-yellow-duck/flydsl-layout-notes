@@ -3,7 +3,7 @@
 import subprocess
 import sys
 import tomllib
-from importlib.metadata import requires
+from importlib.metadata import PackageNotFoundError, requires
 from pathlib import Path
 
 from packaging.requirements import Requirement
@@ -29,7 +29,18 @@ def main():
 
     packages = set()
     for package in ("rocm", "torch"):
-        requirements = [Requirement(entry) for entry in requires(package)]
+        try:
+            requirements = [Requirement(entry) for entry in requires(package)]
+        except PackageNotFoundError:
+            # Pixi runs activation scripts before installing PyPI dependencies,
+            # so a fresh environment has no ROCm/PyTorch metadata yet. The next
+            # activation installs the device wheels.
+            print(
+                "Pixi: ROCm and PyTorch are not installed yet. "
+                "Skipping ROCm device wheels.",
+                file=sys.stderr,
+            )
+            return
         # These AMD extras declare the exact wheel versions, including shared
         # architecture-family wheels. Leave all other dependencies to Pixi.
         device_requirements = [
