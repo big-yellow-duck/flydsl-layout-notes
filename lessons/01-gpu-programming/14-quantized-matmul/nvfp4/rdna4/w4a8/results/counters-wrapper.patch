@@ -1,0 +1,62 @@
+--- a/rdna4_flydsl.py
++++ b/rdna4_flydsl.py
+@@ -23,7 +23,6 @@
+ from .rdna4.config import (
+     NVFP4_GROUP_SIZE,
+     NvFp4RowSplitConfig,
+-    activation_counter_count,
+     select_activation,
+     select_schedule,
+ )
+@@ -54,25 +53,16 @@
+     with torch.accelerator.device_index(x.device.index):
+         if input_scale is not None:
+             x = ref_nvfp4_quant_dequant(x, input_scale, NVFP4_GROUP_SIZE)
+-        activation = (
+-            select_activation(m, out_features, k)
+-            if x.dtype == torch.bfloat16 and x.storage_offset() % 8 == 0
+-            else None
+-        )
+-        config = select_schedule(
+-            m, out_features, k, bf16_conversion=activation is not None
+-        )
+-        counters = None
+-        if activation is not None:
++        activation = select_activation(m, out_features, k)
++        if (
++            activation is not None
++            and x.dtype == torch.bfloat16
++            and x.storage_offset() % 8 == 0
++        ):
+             from .rdna4.activation import quantize_or_dot
+ 
+-            width, columns = activation
+-            if not columns:
+-                count = activation_counter_count(config, m, out_features, k, width)
+-                if count:
+-                    counters = x.new_empty(count, dtype=torch.int32)
+             prepared = quantize_or_dot(
+-                x, weight, scales, weight_scale, out, width, columns, counters
++                x, weight, scales, weight_scale, out, *activation
+             )
+             if prepared is None:
+                 return out
+@@ -80,6 +70,7 @@
+         else:
+             a, token_scales = ops.scaled_fp8_quant(x, use_per_token_if_dynamic=True)
+             token_scales = token_scales.flatten()
++        config = select_schedule(m, out_features, k)
+         if isinstance(config, NvFp4RowSplitConfig):
+             row = config.split_row
+             packed_wmma(
+@@ -101,9 +92,7 @@
+                 config.tail,
+             )
+         else:
+-            packed_wmma(
+-                a, weight, scales, weight_scale, token_scales, out, config, counters
+-            )
++            packed_wmma(a, weight, scales, weight_scale, token_scales, out, config)
+     return out
+ 
+ 

@@ -1,0 +1,440 @@
+--- a/activation.py
++++ b/activation.py
+@@ -11,16 +11,8 @@
+ from flydsl._mlir import ir
+ from flydsl._mlir.dialects import arith, gpu, llvm, math
+ 
+-from .config import NvFp4GemmConfig, pair_partials, stream_activation
+-from .wmma import (
+-    _decode_word,
+-    _load_multiplier,
+-    _lookup,
+-    _scale_value,
+-    _tile_params,
+-    _wmma_tile,
+-    packed_wmma,
+-)
++from .config import pair_partials, stream_activation
++from .wmma import _decode_word, _load_multiplier, _lookup, _scale_value
+ 
+ 
+ def _maximum(x, y):
+@@ -556,149 +548,3 @@
+     else:
+         compiled(*args, *params, stream)
+     return result
+-
+-
+-@flyc.kernel
+-def _project_and_convert(
+-    a: fx.Tensor,
+-    weights: fx.Tensor,
+-    scales: fx.Tensor,
+-    factor: fx.Tensor,
+-    tokens: fx.Tensor,
+-    out: fx.Tensor,
+-    x: fx.Tensor,
+-    packed_out: fx.Tensor,
+-    next_tokens: fx.Tensor,
+-    params: fx.Constexpr,
+-):
+-    # One 128-thread WMMA group for every two conversion groups, followed
+-    # by the remaining conversions. The two sets of rows are disjoint.
+-    shared = fx.SharedAllocator()
+-
+-    def project(tile):
+-        _wmma_tile(
+-            a,
+-            weights,
+-            scales,
+-            factor,
+-            tokens,
+-            out,
+-            fx.Empty(),
+-            fx.Empty(),
+-            576,
+-            7168,
+-            params,
+-            tile,
+-            shared,
+-        )
+-
+-    def convert(row):
+-        # A row has 7,168 BF16 values. Each lane handles seven K8 vectors.
+-        lane = fx.thread_idx.x
+-        lds = ir.ArrayAttr.get([ir.Attribute.parse("#gpu.address_space<workgroup>")])
+-        scratch = (
+-            shared.allocate(fx.Array[fx.Float32, 4, 16])
+-            .peek()
+-            .view(fx.make_layout(4, 1))
+-        )
+-        values = fx.make_rmem_tensor(56, fx.BFloat16)
+-        src = fx.get_iter(fx.rocdl.make_buffer_tensor(x, max_size=False))
+-        load = fx.make_copy_atom(fx.rocdl.BufferCopy128b(6), fx.BFloat16)
+-        for j in fx.range_constexpr(7):
+-            offset = row * 7168 + (lane + j * 128) * 8
+-            vec = fx.make_view(src + offset, fx.make_layout(8, 1))
+-            part = fx.make_fragment_like(vec)
+-            fx.copy(load, vec, part)
+-            for i in fx.range_constexpr(8):
+-                values[j * 8 + i] = part[i]
+-        scale = _row_scale(values, 4, scratch, lds, 56, 1)
+-        packed = _pack(values, scale, 56)
+-        for j in fx.range_constexpr(7):
+-            offset = row * (7168 // 4) + (lane + j * 128) * 2
+-            dst = fx.make_view(fx.get_iter(packed_out) + offset, fx.make_layout(2, 1))
+-            pair = fx.make_rmem_tensor(2, fx.Int32)
+-            pair[0] = fx.Int32(packed[j * 2])
+-            pair[1] = fx.Int32(packed[j * 2 + 1])
+-            dst.store(pair.load())
+-        token_dst = next_tokens
+-        if lane == 0:
+-            token_dst[row] = scale
+-
+-    index = fx.block_idx.x
+-    tiles = fx.get_scalar(a.shape[0]) // 128 * 9
+-    tile = index // 3
+-    if (index % 3 == 0) & (tile < tiles):
+-        project(tile)
+-    else:
+-        row = index - (tile < tiles).select(tile + 1, tiles)
+-        convert(row)
+-
+-
+-@flyc.jit
+-def _launch_overlap(
+-    a: fx.Tensor,
+-    weights: fx.Tensor,
+-    scales: fx.Tensor,
+-    factor: fx.Tensor,
+-    tokens: fx.Tensor,
+-    out: fx.Tensor,
+-    x: fx.Tensor,
+-    packed: fx.Tensor,
+-    next_tokens: fx.Tensor,
+-    params: fx.Constexpr,
+-    stream: fx.Stream,
+-):
+-    blocks = fx.get_scalar(a.shape[0]) // 128 * 9 + fx.get_scalar(x.shape[0])
+-    _project_and_convert(
+-        a, weights, scales, factor, tokens, out, x, packed, next_tokens, params
+-    ).launch(grid=(blocks, 1, 1), block=(128, 1, 1), stream=stream)
+-
+-
+-_overlap_cache: dict[tuple[torch.device, NvFp4GemmConfig], Callable[..., None]] = {}
+-
+-
+-def overlap_prefill(
+-    x: torch.Tensor,
+-    weight: torch.Tensor,
+-    scales: torch.Tensor,
+-    factor: torch.Tensor,
+-    out: torch.Tensor,
+-    config: NvFp4GemmConfig,
+-    rows: int,
+-) -> None:
+-    """Convert the first rows, overlap their WMMA with conversion, then finish."""
+-    prepared = quantize_or_dot(x[:rows], weight, scales, factor, out[:rows], 16, 0)
+-    assert prepared is not None
+-    a, tokens = prepared
+-    tail = x[rows:]
+-    packed = torch.empty_like(tail, dtype=torch.float8_e4m3fn)
+-    next_tokens = x.new_empty(tail.shape[0], dtype=torch.float32)
+-    args = (
+-        a,
+-        weight,
+-        scales,
+-        factor,
+-        tokens,
+-        out[:rows],
+-        tail,
+-        packed.view(torch.int32).flatten(),
+-        next_tokens,
+-    )
+-    params = _tile_params(config)
+-    stream = fx.Stream(torch.cuda.current_stream(x.device))
+-    key = (x.device, config)
+-    compiled = _overlap_cache.get(key)
+-    if compiled is None:
+-        # The mixed grid assigns one unsplit 128×64 tile to 128 threads.
+-        assert (config.group_tile_m, config.group_tile_n) == (128, 64)
+-        assert config.group_threads == 128
+-        assert config.wave_groups_m == config.wave_groups_n == 1
+-        assert config.workgroup_split_k == config.split_k == 1
+-        tensors = [
+-            flyc.from_torch_tensor(v, use_32bit_stride=True).mark_shape_dynamic(0)
+-            for v in args
+-        ]
+-        _overlap_cache[key] = flyc.compile(_launch_overlap, *tensors, params, stream)
+-    else:
+-        compiled(*args, params, stream)
+-    packed_wmma(packed, weight, scales, factor, next_tokens, out[rows:], config)
+--- a/wmma.py
++++ b/wmma.py
+@@ -4,8 +4,6 @@
+ """Fused NVFP4 decode and wave32 FP8 WMMA on RDNA 4."""
+ 
+ from collections.abc import Callable
+-from dataclasses import astuple
+-from functools import lru_cache
+ 
+ import flydsl.compiler as flyc
+ import flydsl.expr as fx
+@@ -229,8 +227,8 @@
+     )
+ 
+ 
+-@flyc.jit
+-def _wmma_tile(
++@flyc.kernel
++def _rdna4_nvfp4_wmma(
+     a: fx.Tensor,
+     b_packed: fx.Tensor,
+     b_scales: fx.Tensor,
+@@ -241,28 +239,25 @@
+     counters,
+     n: fx.Constexpr,
+     k: fx.Constexpr,
+-    params: fx.Constexpr,
+-    block_index,
+-    shared: fx.Constexpr,
++    *,
++    GROUP_TILE_M: fx.Constexpr,
++    GROUP_TILE_N: fx.Constexpr,
++    STAGE_K: fx.Constexpr,
++    WAVES_M: fx.Constexpr,
++    WAVES_N: fx.Constexpr,
++    WAVE_GROUPS_M: fx.Constexpr,
++    WAVE_GROUPS_N: fx.Constexpr,
++    K_UNROLL: fx.Constexpr,
++    RIGHT_CACHE_MODIFIER: fx.Constexpr,
++    LEFT_CACHE_MODIFIER: fx.Constexpr,
++    LEFT_IN_REGISTERS: fx.Constexpr,
++    RIGHT_IN_REGISTERS: fx.Constexpr,
++    LDS_MODE: fx.Constexpr,
++    GROUP_M: fx.Constexpr,
++    SPLIT_K: fx.Constexpr,
++    WORKGROUP_SPLIT_K: fx.Constexpr,
++    LDS_BUFFERS: fx.Constexpr,
+ ):
+-    config = NvFp4GemmConfig(*params)
+-    GROUP_TILE_M = config.group_tile_m
+-    GROUP_TILE_N = config.group_tile_n
+-    STAGE_K = config.stage_k
+-    WAVES_M = config.waves_per_group_m
+-    WAVES_N = config.waves_per_group_n
+-    WAVE_GROUPS_M = config.wave_groups_m
+-    WAVE_GROUPS_N = config.wave_groups_n
+-    K_UNROLL = config.k_unroll
+-    RIGHT_CACHE_MODIFIER = config.right_cache_modifier
+-    LEFT_CACHE_MODIFIER = config.left_cache_modifier
+-    LEFT_IN_REGISTERS = config.left_in_registers
+-    RIGHT_IN_REGISTERS = config.right_in_registers
+-    LDS_MODE = config.lds_mode
+-    GROUP_M = config.traversal_group_m
+-    SPLIT_K = config.split_k
+-    WORKGROUP_SPLIT_K = config.workgroup_split_k
+-    LDS_BUFFERS = config.lds_buffers
+     MMA_M, MMA_N, MMA_K = 16, 16, 16
+     WAVE_GROUPS = WAVE_GROUPS_M * WAVE_GROUPS_N
+     BLOCK_M = GROUP_TILE_M * WAVE_GROUPS_M
+@@ -387,7 +382,7 @@
+     block_layout = fx.make_ordered_layout(
+         (SPLIT_K, GROUP_M * blocks_n, group_count), (0, 1, 2)
+     )
+-    block_coords = fx.idx2crd(block_index, block_layout)
++    block_coords = fx.idx2crd(fx.block_idx.x, block_layout)
+     split_id = fx.get_scalar(block_coords[0])
+     tile_in_group = fx.get_scalar(block_coords[1])
+     first_row = fx.get_scalar(block_coords[2]) * GROUP_M
+@@ -439,6 +434,7 @@
+     )
+ 
+     # Direct A uses the global shape model and skips LDS allocation for A.
++    shared = fx.SharedAllocator()
+     a_group_staging_view, b_group_staging_view = _create_staging_views(
+         a_group_global_view,
+         GROUP_TILE_M,
+@@ -1081,37 +1077,6 @@
+         finalize_output()
+ 
+ 
+-@flyc.kernel
+-def _rdna4_nvfp4_wmma(
+-    a: fx.Tensor,
+-    b_packed: fx.Tensor,
+-    b_scales: fx.Tensor,
+-    tensor_factor: fx.Tensor,
+-    token_scales: fx.Tensor,
+-    c: fx.Tensor,
+-    partials,
+-    counters,
+-    n: fx.Constexpr,
+-    k: fx.Constexpr,
+-    params: fx.Constexpr,
+-):
+-    _wmma_tile(
+-        a,
+-        b_packed,
+-        b_scales,
+-        tensor_factor,
+-        token_scales,
+-        c,
+-        partials,
+-        counters,
+-        n,
+-        k,
+-        params,
+-        fx.block_idx.x,
+-        fx.SharedAllocator(),
+-    )
+-
+-
+ @flyc.jit
+ def _launch_nvfp4_wmma(
+     a: fx.Tensor,
+@@ -1124,19 +1089,34 @@
+     counters,
+     n: fx.Constexpr,
+     k: fx.Constexpr,
+-    params: fx.Constexpr,
+-    stream: fx.Stream,
++    stream: fx.Stream = fx.Stream(None),  # noqa: B008 -- native stream default
++    *,
++    GROUP_TILE_M: fx.Constexpr,
++    GROUP_TILE_N: fx.Constexpr,
++    STAGE_K: fx.Constexpr,
++    WAVES_M: fx.Constexpr,
++    WAVES_N: fx.Constexpr,
++    WAVE_GROUPS_M: fx.Constexpr,
++    WAVE_GROUPS_N: fx.Constexpr,
++    K_UNROLL: fx.Constexpr,
++    RIGHT_CACHE_MODIFIER: fx.Constexpr,
++    LEFT_CACHE_MODIFIER: fx.Constexpr,
++    LEFT_IN_REGISTERS: fx.Constexpr,
++    RIGHT_IN_REGISTERS: fx.Constexpr,
++    LDS_MODE: fx.Constexpr,
++    GROUP_M: fx.Constexpr,
++    SPLIT_K: fx.Constexpr,
++    WORKGROUP_SPLIT_K: fx.Constexpr,
++    LDS_BUFFERS: fx.Constexpr,
+ ):
+     m = fx.get_scalar(a.shape[0])
+-    config = NvFp4GemmConfig(*params)
+-    blocks_m = fx.ceildiv(m, config.block_m)
+-    blocks_n = fx.ceildiv(n, config.block_n)
+-    threads = (
+-        config.group_threads
+-        * config.wave_groups_m
+-        * config.wave_groups_n
+-        * config.workgroup_split_k
+-    )
++    WAVE_GROUPS = WAVE_GROUPS_M * WAVE_GROUPS_N
++    BLOCK_M = GROUP_TILE_M * WAVE_GROUPS_M
++    BLOCK_N = GROUP_TILE_N * WAVE_GROUPS_N
++    THREADS_PER_GROUP = 32 * WAVES_M * WAVES_N
++    THREADS_PER_BLOCK = THREADS_PER_GROUP * WAVE_GROUPS * WORKGROUP_SPLIT_K
++    blocks_m = fx.ceildiv(m, BLOCK_M)
++    blocks_n = fx.ceildiv(n, BLOCK_N)
+     _rdna4_nvfp4_wmma(
+         a,
+         b_packed,
+@@ -1148,20 +1128,30 @@
+         counters,
+         n,
+         k,
+-        params,
++        GROUP_TILE_M=GROUP_TILE_M,
++        GROUP_TILE_N=GROUP_TILE_N,
++        STAGE_K=STAGE_K,
++        WAVES_M=WAVES_M,
++        WAVES_N=WAVES_N,
++        WAVE_GROUPS_M=WAVE_GROUPS_M,
++        WAVE_GROUPS_N=WAVE_GROUPS_N,
++        K_UNROLL=K_UNROLL,
++        RIGHT_CACHE_MODIFIER=RIGHT_CACHE_MODIFIER,
++        LEFT_CACHE_MODIFIER=LEFT_CACHE_MODIFIER,
++        LEFT_IN_REGISTERS=LEFT_IN_REGISTERS,
++        RIGHT_IN_REGISTERS=RIGHT_IN_REGISTERS,
++        LDS_MODE=LDS_MODE,
++        GROUP_M=GROUP_M,
++        SPLIT_K=SPLIT_K,
++        WORKGROUP_SPLIT_K=WORKGROUP_SPLIT_K,
++        LDS_BUFFERS=LDS_BUFFERS,
+     ).launch(
+-        grid=(blocks_m * blocks_n * config.split_k, 1, 1),
+-        block=(threads, 1, 1),
++        grid=(blocks_m * blocks_n * SPLIT_K, 1, 1),
++        block=(THREADS_PER_BLOCK, 1, 1),
+         stream=stream,
+     )
+ 
+ 
+-@lru_cache(maxsize=512)
+-def _tile_params(config: NvFp4GemmConfig) -> tuple:
+-    # FlyDSL 0.4.1 supports tuples of scalars as compile-time arguments.
+-    return astuple(config)
+-
+-
+ def packed_wmma(
+     x: torch.Tensor,
+     weight: torch.Tensor,
+@@ -1189,7 +1179,6 @@
+                 groups * config.group_threads, dtype=torch.int32, device=x.device
+             )
+     stream = fx.Stream(current_stream)
+-    params = _tile_params(config)
+     key = (x.device, out.dtype, n, k, x.stride(0), config)
+     compiled = _compiled_wmmas.get(key)
+     if compiled is not None:
+@@ -1204,7 +1193,6 @@
+             counters,
+             n,
+             k,
+-            params,
+             stream,
+         )
+         return
+@@ -1232,8 +1220,24 @@
+         *split_args,
+         n,
+         k,
+-        params,
+         stream,
++        GROUP_TILE_M=config.group_tile_m,
++        GROUP_TILE_N=config.group_tile_n,
++        STAGE_K=config.stage_k,
++        WAVES_M=config.waves_per_group_m,
++        WAVES_N=config.waves_per_group_n,
++        WAVE_GROUPS_M=config.wave_groups_m,
++        WAVE_GROUPS_N=config.wave_groups_n,
++        K_UNROLL=config.k_unroll,
++        RIGHT_CACHE_MODIFIER=config.right_cache_modifier,
++        LEFT_CACHE_MODIFIER=config.left_cache_modifier,
++        LEFT_IN_REGISTERS=config.left_in_registers,
++        RIGHT_IN_REGISTERS=config.right_in_registers,
++        LDS_MODE=config.lds_mode,
++        GROUP_M=config.traversal_group_m,
++        SPLIT_K=config.split_k,
++        WORKGROUP_SPLIT_K=config.workgroup_split_k,
++        LDS_BUFFERS=config.lds_buffers,
+     )
+     if compiled is not None:
+         _compiled_wmmas[key] = compiled
+--- a/config.py
++++ b/config.py
+@@ -317,14 +317,6 @@
+     )
+ 
+ 
+-def overlap_rows(m: int, n: int, k: int) -> int:
+-    """First row range for overlapping conversion with the KV-A projection."""
+-    if n == 576 and k == 7168 and m >= 3840:
+-        # Use full M128 tiles and enough work for at least 162 workgroups.
+-        return max(2304, (m // 256) * 128)
+-    return 0
+-
+-
+ def pair_partials(m: int, columns: int) -> bool:
+     """Pair the two N16 tiles per pass for long, fully fused projections."""
+     return columns == 96 and m > 512

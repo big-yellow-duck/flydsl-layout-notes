@@ -1,0 +1,191 @@
+--- a/activation.py
++++ b/activation.py
+@@ -15,7 +15,6 @@
+     NvFp4GemmConfig,
+     overlap_tile,
+     pair_partials,
+-    prefetch_dot,
+     small_wmma_rows,
+     stream_activation,
+ )
+@@ -197,7 +196,6 @@
+     columns: fx.Constexpr,
+     stream_input: fx.Constexpr,
+     clear_counters: fx.Constexpr,
+-    prefetch: fx.Constexpr,
+ ):
+     t = fx.thread_idx.x
+     row = fx.block_idx.x
+@@ -243,42 +241,8 @@
+             zeros.fill(0)
+             dst = fx.make_view(fx.get_iter(counters) + first, fx.make_layout(4, 1))
+             dst.store(zeros.load())
+-    # Each lane of a one-column tile reads one complete K16 group.
+-    # Start that read before reducing the per-token maximum.
+-    single = prefetch and columns == 1
+-    consecutive = (
+-        columns == 16
+-        and n <= 1024
+-        and k % 512 == 0
+-        and k <= (6144 if n < 256 else 8192)
+-    )
+-    panel = prefetch and columns == 16
+-    if fx.const_expr(single):
+-        col = fx.block_idx.y
+-        ix = ((col // 64) * (k // 64) + t // 4) * 256 + (col % 64) * 4 + t % 4
+-        pair = fx.make_view(fx.get_iter(weights) + ix * 2, fx.make_layout(2, 1)).load()
+-        raw = scales[ix]
+-    scale = _row_scale(x, waves, scratch, lds, width, 1, 1, prefetch, False)
+-    packed = _pack(x, scale, width, prefetch)
+-    # Four adjacent K16 groups form a K64 panel. Read all four
+-    # assigned columns before starting the dot products.
+-    if fx.const_expr(panel):
+-        dot_col = fx.block_idx.y * columns
+-        all_words = fx.make_rmem_tensor(32, fx.Int32)
+-        all_scales = fx.make_rmem_tensor(16, fx.Uint8)
+-        for j in fx.range_constexpr(4):
+-            column = dot_col % 64 + t % 4 + 4 * j
+-            ix = ((dot_col // 64) * (k // 64) + t // 4) * 256 + column * 4
+-            words = fx.make_view(
+-                fx.get_iter(weights) + ix * 2, fx.make_layout(8, 1)
+-            ).load()
+-            scale_bytes = fx.make_view(
+-                fx.get_iter(scales) + ix, fx.make_layout(4, 1)
+-            ).load()
+-            for d in fx.range_constexpr(4):
+-                all_words[j * 8 + d * 2] = words[d * 2]
+-                all_words[j * 8 + d * 2 + 1] = words[d * 2 + 1]
+-                all_scales[j * 4 + d] = scale_bytes[d]
++    scale = _row_scale(x, waves, scratch, lds, width, 1, 1, False, False)
++    packed = _pack(x, scale, width)
+     if fx.const_expr(columns == 0):
+         dst = fx.make_view(
+             fx.get_iter(out) + (row * k + t * width) // 4, fx.make_layout(width // 4, 1)
+@@ -305,32 +269,28 @@
+             column = col % 64 + offset
+             total = fx.Float32(0.0)
+             for part in fx.range_constexpr(lanes):
+-                if fx.const_expr(consecutive):
++                if fx.const_expr(
++                    columns == 16
++                    and n <= 1024
++                    and k % 512 == 0
++                    and k <= (6144 if n < 256 else 8192)
++                ):
+                     # Four consecutive K16 groups occupy one packed K64 panel.
+                     source = lane // lanes * lanes + part
+                 else:
+                     source = lane // lanes + part * groups
+-                if fx.const_expr(single):
+-                    first, second, byte = pair[0], pair[1], raw
+-                elif fx.const_expr(panel):
+-                    slot = j * 4 + part
+-                    first, second = all_words[2 * slot], all_words[2 * slot + 1]
+-                    byte = all_scales[slot]
+-                else:
+-                    group = wave * 32 + source
+-                    if fx.const_expr(k % (width * 32)):
+-                        # Padded activations are zero. Redirect their weight loads.
+-                        group = (group < k // width).select(group, fx.Int32(0))
+-                    base = (
+-                        ((col // 64) * (k // 64) + group // 4) * 256
+-                        + column * 4
+-                        + group % 4
+-                    )
+-                    first, second = weights[base * 2], weights[base * 2 + 1]
+-                    byte = scales[base]
+-                lo, hi = _lookup(fx.Uint32(first))
+-                lo2, hi2 = _lookup(fx.Uint32(second))
+-                block_scale = _scale_value(fx.Int32(byte) & 255)
++                group = wave * 32 + source
++                if fx.const_expr(k % (width * 32)):
++                    # Padded activations are zero. Redirect their weight loads.
++                    group = (group < k // width).select(group, fx.Int32(0))
++                base = (
++                    ((col // 64) * (k // 64) + group // 4) * 256
++                    + column * 4
++                    + group % 4
++                )
++                lo, hi = _lookup(fx.Uint32(weights[base * 2]))
++                lo2, hi2 = _lookup(fx.Uint32(weights[base * 2 + 1]))
++                block_scale = _scale_value(fx.Int32(scales[base]) & 255)
+                 p = fx.Float32(0.0)
+                 for i, word in enumerate((lo, hi, lo2, hi2)):
+                     value = packed[i]
+@@ -625,7 +585,6 @@
+     columns: fx.Constexpr,
+     stream_input: fx.Constexpr,
+     clear_counters: fx.Constexpr,
+-    prefetch: fx.Constexpr,
+     paired: fx.Constexpr,
+     small_rows: fx.Constexpr,
+     stream: fx.Stream,
+@@ -662,7 +621,6 @@
+             columns,
+             stream_input,
+             clear_counters,
+-            prefetch,
+         ).launch(
+             grid=(fx.get_scalar(a.shape[0]), n // columns if columns else 1, 1),
+             block=((k // width + 31) // 32 * 32, 1, 1),
+@@ -671,8 +629,7 @@
+ 
+ 
+ _compiled: dict[
+-    tuple[torch.device, int, int, int, int, bool, bool, bool, bool, int],
+-    Callable[..., None],
++    tuple[torch.device, int, int, int, int, bool, bool, bool, int], Callable[..., None]
+ ] = {}
+ 
+ 
+@@ -722,7 +679,6 @@
+         columns,
+         stream_input,
+         counters is not None,
+-        width == 16 and prefetch_dot(m, n, k, columns),
+         pair_partials(m, columns),
+         small_wmma_rows(m, n, k),
+     )
+--- a/config.py
++++ b/config.py
+@@ -464,17 +464,6 @@
+     return (first,) + (1792,) * count + (last,)
+ 
+ 
+-def prefetch_dot(m: int, n: int, k: int, columns: int) -> bool:
+-    """Read the dot tile's weight groups together on small, full-wave grids."""
+-    if k % 512:
+-        return False
+-    if columns == 1:
+-        return k <= (4096 if m > 2 else 6144)
+-    # The K64 panels keep 32 weight words live per lane. Limit the
+-    # grid to 20,480 threads to keep the benefit of reading ahead.
+-    return columns == 16 and n <= 160 and k <= 6144 and m * n * k <= 5 * 1024**2
+-
+-
+ def pair_partials(m: int, columns: int) -> bool:
+     """Pair the two N16 tiles per pass for long, fully fused projections."""
+     return columns == 96 and m > 512
+--- a/wmma.py
++++ b/wmma.py
+@@ -1049,19 +1049,10 @@
+     # Stripe the partials in four-float vectors, so neighboring lanes
+     # access adjacent vectors in both LDS and device memory.
+     partial_shape = (4, ACCUMULATOR_VALUES // 4)
+-    # On three-fragment row tiles, keep each wave's six vectors
+-    # contiguous in the global split-K workspace.
+-    wave_planes = GROUP_TILE_M == 48 and SPLIT_K > 1
+-    stripe = 32 if wave_planes else THREADS_PER_GROUP
+-    plane = fx.make_layout(partial_shape, (1, 4 * stripe))
++    plane = fx.make_layout(partial_shape, (1, 4 * THREADS_PER_GROUP))
+     copy_partial = fx.make_copy_atom(fx.UniversalCopy128b(), fx.Float32)
+     tile_values = GROUP_TILE_M * GROUP_TILE_N
+     thread_offset = thread_id_in_wave_group * 4
+-    if fx.const_expr(wave_planes):
+-        wave = thread_id_in_wave_group // 32
+-        thread_offset = (
+-            wave * 32 * ACCUMULATOR_VALUES + thread_id_in_wave_group % 32 * 4
+-        )
+ 
+     def publish_partial(ptr):
+         values = fx.make_rmem_tensor(partial_shape, fx.Float32)

@@ -1,0 +1,74 @@
+--- a/wmma.py
++++ b/wmma.py
+@@ -944,7 +944,13 @@
+         relative_tile = full_groups * K_UNROLL + tail + 1
+         advance(relative_tile, relative_tile)
+ 
+-    def output_scale_view():
++    # Drain the last published stage.
++    compute_stage(_lds_slot(tiles_per_split - 1, LDS_BUFFERS))
++    lds_barrier()
++
++    def store_output():
++        factor = _load_multiplier(tensor_factor)
++
+         coordinates = fx.make_view(
+             fx.make_int_tuple((0, 0)),
+             fx.make_identity_layout((GROUP_TILE_M, GROUP_TILE_N)),
+@@ -952,48 +958,16 @@
+         rows = thread_mma.partition_C(coordinates)
+         # The bounded descriptor supplies zero for lanes past the last token.
+         row_buffer = fx.rocdl.make_buffer_tensor(token_scales, max_size=False)
+-        return rows, row_buffer
+-
+-    # Striped partitions can overlap the token reads with the last stage.
+-    # A lane owns eight contiguous rows in each WMMA output fragment.
+-    if fx.const_expr(striped):
+-        early_factor = _load_multiplier(tensor_factor)
+-        rows, row_buffer = output_scale_view()
+-        scale_iter = fx.get_iter(row_buffer)
+-        load_scale = fx.make_copy_atom(fx.rocdl.BufferCopy64b(), fx.Float32)
+-        scale = fx.make_rmem_tensor(2, fx.Float32)
+-        row_values = fx.make_rmem_tensor(ACCUMULATOR_VALUES, fx.Float32)
+-        for group in fx.range_constexpr(ACCUMULATOR_VALUES // 2):
+-            row = output_group_row * GROUP_TILE_M + fx.get_scalar(rows[group * 2][0])
+-            src = fx.make_view(scale_iter + row, fx.make_layout(2, 1))
+-            fx.copy(load_scale, src, scale)
+-            for j in fx.range_constexpr(2):
+-                row_values[group * 2 + j] = scale[j]
+-
+-    # Drain the last published stage.
+-    compute_stage(_lds_slot(tiles_per_split - 1, LDS_BUFFERS))
+-    lds_barrier()
+-
+-    def store_output():
+-        if fx.const_expr(striped):
+-            factor = early_factor
+-        else:
+-            factor = _load_multiplier(tensor_factor)
+-            rows, row_buffer = output_scale_view()
+-            scales_by_row = fx.flat_divide(
+-                fx.make_view(fx.get_iter(row_buffer), fx.make_layout(m, 1)), (1,)
+-            )
+-            load_scale = fx.make_copy_atom(fx.rocdl.BufferCopy32b(), fx.Float32)
+-            scale = fx.make_rmem_tensor(1, fx.Float32)
++        scales_by_row = fx.flat_divide(
++            fx.make_view(fx.get_iter(row_buffer), fx.make_layout(m, 1)), (1,)
++        )
++        load_scale = fx.make_copy_atom(fx.rocdl.BufferCopy32b(), fx.Float32)
++        scale = fx.make_rmem_tensor(1, fx.Float32)
+         c_registers = fx.make_rmem_tensor(c_accum.layout, c.element_type)
+         for slot in fx.range_constexpr(ACCUMULATOR_VALUES):
+-            if fx.const_expr(striped):
+-                value = row_values[slot]
+-            else:
+-                row = output_group_row * GROUP_TILE_M + fx.get_scalar(rows[slot][0])
+-                fx.copy(load_scale, fx.slice(scales_by_row, (None, row)), scale)
+-                value = scale[0]
+-            c_registers[slot] = (c_accum[slot] * factor * value).to(c.element_type)
++            row = output_group_row * GROUP_TILE_M + fx.get_scalar(rows[slot][0])
++            fx.copy(load_scale, fx.slice(scales_by_row, (None, row)), scale)
++            c_registers[slot] = (c_accum[slot] * factor * scale[0]).to(c.element_type)
+         # The MMA C plan stores into this group's selected output view.
+         gmem_store_16b = fx.make_copy_atom(fx.rocdl.BufferCopy16b(), c.element_type)
+         reg2gmem_copy_plan = fx.make_tiled_copy_C(gmem_store_16b, mma)

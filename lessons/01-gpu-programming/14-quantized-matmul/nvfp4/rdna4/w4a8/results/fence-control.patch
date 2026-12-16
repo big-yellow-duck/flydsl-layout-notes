@@ -1,0 +1,70 @@
+--- a/wmma.py
++++ b/wmma.py
+@@ -208,26 +208,6 @@
+     return a_group_staging_view, b_group_staging_view
+ 
+ 
+-def _fence_wmma(config, n, k):
+-    """Choose the scheduling boundary within a K16 step at compile time."""
+-    if config.right_cache_modifier != 1 or config.split_k != 1:
+-        return None
+-    rows = config.group_tile_m
+-    if rows == 64 and config.workgroup_split_k == 2:
+-        return "scale"
+-    if config.stage_k != 128 or config.group_tile_n != 64:
+-        return None
+-    if rows in (32, 48) and 5120 <= n <= 8192 and 3840 <= k <= 8192:
+-        return "wmma"
+-    if rows == 64:
+-        if n == 8192 and config.waves_per_group_m == 2:
+-            if k % 2048 or (k >= 14336 and k % 8192):
+-                return "pair"
+-        elif 5120 < n <= 12288 and 4096 <= k <= 8192 and k % 1024 == 0:
+-            return "read"
+-    return None
+-
+-
+ def _paired_tile(rows, cols, depth, waves_m, waves_n, unroll, reg_a, buffers):
+     """Choose the global-to-LDS copy width before lowering the kernel."""
+     # A pair spans K32 and stays within one column. Require full copy rounds.
+@@ -894,9 +874,6 @@
+     # One K16 group contributes to one 16-column fragment at a time.
+     slots_per_column = ACCUMULATOR_VALUES // B_COLUMNS_PER_THREAD
+ 
+-    # These compiler fences leave wave synchronization to the LDS barriers.
+-    fence = _fence_wmma(config, n, k)
+-
+     def compute_stage(buffer):
+         for inner_k in fx.range_constexpr(STAGE_K // MMA_K):
+             if fx.const_expr(LEFT_IN_REGISTERS):
+@@ -920,11 +897,6 @@
+                 b_source = b_lds2reg_thread_copy.partition_S(b_mma_view)
+             fx.copy(read_a, a_source, a_r_destination)
+             fx.copy(read_b, b_source, b_r_destination)
+-            if fx.const_expr(
+-                (fence == "pair" and inner_k % 2 == 1)
+-                or (fence == "read" and inner_k + 1 < STAGE_K // MMA_K)
+-            ):
+-                fx.rocdl.sched_barrier(0)
+             for col in fx.range_constexpr(B_COLUMNS_PER_THREAD):
+                 if fx.const_expr(RIGHT_IN_REGISTERS):
+                     byte = current_scales[col * REPACKED_K_GROUPS + inner_k]
+@@ -940,8 +912,6 @@
+                 for i in fx.range_constexpr(8):
+                     b_piece[i] = b_r_tile[8 * col + i]
+                 fx.gemm(mma_atom, piece, a_r_tile, b_piece, piece)
+-                if fx.const_expr(fence == "wmma"):
+-                    fx.rocdl.sched_barrier(0)
+                 for item in fx.range_constexpr(slots_per_column):
+                     slot = col * slots_per_column + item
+                     c_accum[slot] = fx.Float32(
+@@ -952,9 +922,6 @@
+                         )
+                     )
+ 
+-            if fx.const_expr(fence == "scale"):
+-                fx.rocdl.sched_barrier(0)
+-
+     # Prime one stage, then prefetch the next stage before consuming the current one.
+     # Equal ceiling-counted slots cover K once. Surplus stages load zeros.
+     tiles_per_split = fx.ceildiv(k, STAGE_K * SPLIT_K * WORKGROUP_SPLIT_K).value

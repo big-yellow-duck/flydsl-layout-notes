@@ -1,0 +1,49 @@
+--- a/activation.py
++++ b/activation.py
+@@ -802,7 +802,7 @@
+         )
+         values = fx.make_rmem_tensor(width, fx.BFloat16)
+         src = fx.get_iter(fx.rocdl.make_buffer_tensor(x, max_size=False))
+-        load = fx.make_copy_atom(fx.rocdl.BufferCopy128b(3), fx.BFloat16)
++        load = fx.make_copy_atom(fx.rocdl.BufferCopy128b(6), fx.BFloat16)
+         for j in fx.range_constexpr(vectors):
+             offset = row * 7168 + (lane + j * threads) * 8
+             vec = fx.make_view(src + offset, fx.make_layout(8, 1))
+@@ -814,7 +814,7 @@
+             offset = row * 7168 + ((vectors * 2 + j) * threads + lane) * 4
+             vec = fx.make_view(src + offset, fx.make_layout(4, 1))
+             part = fx.make_fragment_like(vec)
+-            small = fx.make_copy_atom(fx.rocdl.BufferCopy64b(3), fx.BFloat16)
++            small = fx.make_copy_atom(fx.rocdl.BufferCopy64b(6), fx.BFloat16)
+             fx.copy(small, vec, part)
+             for i in fx.range_constexpr(4):
+                 values[vectors * 8 + j * 4 + i] = part[i]
+--- a/config.py
++++ b/config.py
+@@ -137,10 +137,6 @@
+         if chunk:
+             return m == 1024 or m >= 1280
+         return 320 <= m <= 448 or 576 < m <= 960 or m > 1024
+-    if (n, k) == (96, 5120):
+-        return 448 <= m <= 1280 or 2048 < m < 2688
+-    if 512 <= m <= 2048 and 2048 <= n <= 8192 and k <= 8192:
+-        return True
+     if not 33 <= m <= 64 or n % 64:
+         return False
+     if _short_stage(n, k):
+@@ -168,14 +164,7 @@
+             lds_mode="lanes",
+         )
+     if n <= 1024 and (n <= 256 or m <= 1024):
+-        tile = _narrow(m, n, k)
+-        if bf16_conversion and (n, k) == (576, 7168) and 16 < m <= 128:
+-            # Only the first two KV-A grids benefit from the same hint
+-            # for FP8 rows and packed weights.
+-            return replace(
+-                tile, left_cache_modifier=5 if m < 48 else 0, right_cache_modifier=5
+-            )
+-        return tile
++        return _narrow(m, n, k)
+     if m <= 16:
+         if n <= 2048:
+             tile = _register_tile(16, 8)

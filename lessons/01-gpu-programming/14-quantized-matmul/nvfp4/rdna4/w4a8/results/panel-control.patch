@@ -1,0 +1,49 @@
+--- a/config.py
++++ b/config.py
+@@ -392,17 +392,6 @@
+         tile = _aligned(m, n, k, bf16_conversion)
+         if not bf16_conversion or n < 2048 or n % 64:
+             return tile
+-        # Cover five row fragments per wave, keeping the 96-row grid's
+-        # K partitions intact. Each partition must have full K128 stages.
+-        if 64 < m <= 80 and k % (128 * tile.split_k) == 0:
+-            return replace(
+-                tile,
+-                group_tile_m=80,
+-                stage_k=128,
+-                waves_per_group_m=1,
+-                waves_per_group_n=4,
+-                right_cache_modifier=1 if n <= 8192 and k <= 8192 else 5,
+-            )
+         # Use non-temporal reads for a single row tile. Wider grids and
+         # deep reductions favor mixed temporal and non-temporal reads.
+         if 16 < m <= 64:
+--- a/wmma.py
++++ b/wmma.py
+@@ -222,12 +222,7 @@
+     # K128 keeps both operands in LDS and needs one full round per pair.
+     return (
+         (rows, cols, depth, waves_m, waves_n)
+-        in (
+-            (80, 64, 128, 1, 4),
+-            (96, 64, 128, 2, 2),
+-            (128, 64, 128, 2, 2),
+-            (256, 64, 128, 4, 2),
+-        )
++        in ((96, 64, 128, 2, 2), (128, 64, 128, 2, 2), (256, 64, 128, 4, 2))
+         and unroll == 1
+         and not reg_a
+         and buffers == 1
+@@ -982,9 +977,9 @@
+ 
+     # Drain the last published stage.
+     compute_stage(_lds_slot(tiles_per_split - 1, LDS_BUFFERS))
+-    # No later stage writes to LDS. Skip the final scheduling barrier
+-    # on the five-fragment wave and selected four-fragment grids.
+-    skip_barrier = GROUP_TILE_M == 80 or (
++    # No later stage writes to LDS. Keep the scheduling barrier on
++    # narrow grids and when K does not cover full groups of four stages.
++    skip_barrier = (
+         (GROUP_TILE_M, STAGE_K, WAVES_M, WAVES_N, SPLIT_K) == (64, 128, 1, 4, 1)
+         and 5120 < n <= 12288
+         and k >= 4096

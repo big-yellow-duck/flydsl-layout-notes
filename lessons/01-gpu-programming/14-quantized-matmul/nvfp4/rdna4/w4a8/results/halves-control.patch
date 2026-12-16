@@ -1,0 +1,71 @@
+--- a/activation.py
++++ b/activation.py
+@@ -395,9 +395,7 @@
+     packed_scales = k != 2048 or columns >= 32
+     groups = width // 8
+     stride = 16 // rows
+-    ba_tile = n == 96 and columns == 16
+-    short_ba = ba_tile and rows == 8
+-    spread = short_ba or (rows == 8 and columns == 32 and (k != 7168 or n <= 640))
++    spread = rows == 8 and columns == 32 and (k != 7168 or n <= 640)
+     slots = rows // 2 if spread else min(rows, 8)
+     t = fx.thread_idx.x
+     wave, lane = t // 32, t % 32
+@@ -411,7 +409,7 @@
+     first_col = fx.block_idx.x * columns
+     shared = fx.SharedAllocator()
+     lds = ir.ArrayAttr.get([ir.Attribute.parse("#gpu.address_space<workgroup>")])
+-    compact = short_ba or (rows == 16 and waves == 28) or (spread and width == 112)
++    compact = (rows == 16 and waves == 28) or (spread and width == 112)
+     peak_type = fx.BFloat16 if compact else fx.Float32
+     peaks = (
+         shared.allocate(fx.Array[peak_type, waves * rows, 16])
+@@ -421,16 +419,13 @@
+     tokens = (
+         shared.allocate(fx.Array[fx.Float32, 16, 16]).peek().view(fx.make_layout(16, 1))
+     )
+-    # The BA tile packs four partial rows per half-wave into LDS.
+-    partial_rows = rows if short_ba else 16
+     partials = (
+-        shared.allocate(fx.Array[fx.Float32, waves * partial_rows * band, 16])
++        shared.allocate(fx.Array[fx.Float32, waves * 16 * band, 16])
+         .peek()
+-        .view(
+-            fx.make_layout((waves, partial_rows, band), (partial_rows * band, band, 1))
+-        )
++        .view(fx.make_layout((waves, 16, band), (16 * band, band, 1)))
+     )
+ 
++    ba_tile = n == 96 and columns == 16
+     # Map eight rows to WMMA rows 0-3 and 8-11. Each half-wave now
+     # accumulates four slots and the lanes four apart exchange K16 groups.
+     if fx.const_expr(spread):
+@@ -445,7 +440,7 @@
+     x.fill(0)
+     if row < m:
+         first = wave * groups * stride + first_group
+-        if fx.const_expr(ba_tile and rows == 16):
++        if fx.const_expr(ba_tile):
+             src_iter = fx.get_iter(fx.rocdl.make_buffer_tensor(a, max_size=False))
+             load_op = fx.rocdl.BufferCopy128b(6)
+         else:
+@@ -473,8 +468,8 @@
+         or (n >= 4096 and 3072 <= k <= 6144)
+         or (columns in (32, 48) and k in (5120, 7168))
+     )
+-    # Stream BA weights and full batches of 32 groups. Preserve the scale hint.
+-    stream_weights = short_ba or (
++    # Stream weights on full batches of 32 workgroups. Preserve the scale hint.
++    stream_weights = (
+         3840 <= k <= 6144
+         and n % 1024 == 0
+         and 12 * 1024**2 <= n * k // 2 < 18 * 1024**2
+@@ -526,7 +521,7 @@
+         width,
+         rows,
+         8 if narrow else 1,
+-        rows == 2 or packed_max,
++        packed_max,
+         spread,
+         compact,
+     )

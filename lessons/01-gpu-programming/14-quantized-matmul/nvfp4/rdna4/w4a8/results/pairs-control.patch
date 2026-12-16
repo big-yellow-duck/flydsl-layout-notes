@@ -1,0 +1,166 @@
+--- a/activation.py
++++ b/activation.py
+@@ -11,7 +11,7 @@
+ from flydsl._mlir import ir
+ from flydsl._mlir.dialects import arith, gpu, llvm, math
+ 
+-from .config import pair_partials, stream_activation
++from .config import stream_activation
+ from .wmma import _decode_word, _load_multiplier, _lookup, _scale_value
+ 
+ 
+@@ -233,7 +233,6 @@
+     rows: fx.Constexpr,
+     waves: fx.Constexpr,
+     columns: fx.Constexpr,
+-    paired: fx.Constexpr,
+ ):
+     # A 96-column block reuses the packed input and LDS across three passes.
+     band = 32 if columns == 96 else columns
+@@ -376,64 +375,24 @@
+                     idx = 8 * j + i
+                     total[idx] = fx.Float32(total[idx]) + piece[i] * block_scale
+ 
+-        if fx.const_expr(paired):
+-            # Store columns j and j+16 side by side, in WMMA fragment order.
++        for j in fx.range_constexpr(tiles):
+             for i in fx.range_constexpr(8):
+-                dest = fx.make_view(
+-                    fx.get_iter(partials) + (((wave * 8 + i) * 32 + lane) * 2),
+-                    fx.make_layout(2, 1),
+-                )
+-                pair = fx.make_rmem_tensor(2, fx.Float32)
+-                pair[0] = total[i]
+-                pair[1] = total[8 + i]
+-                dest.store(pair.load())
+-            fx.barrier(address_spaces=lds, scope=gpu.BarrierScope.Workgroup)
+-            # Wave i reduces slot i of every wave. Each half covers one row.
+-            if wave < 8:
+-                result = fx.make_rmem_tensor(2, fx.Float32)
+-                result.fill(0)
++                partials[wave, fx.get_scalar(coords[i][0]), pos + 16 * j] = total[
++                    8 * j + i
++                ]
++        fx.barrier(address_spaces=lds, scope=gpu.BarrierScope.Workgroup)
++        # A pass can end partway through a row with 48 columns.
++        threads = waves * 32
++        for part in fx.range_constexpr((rows * band + threads - 1) // threads):
++            index = t + part * threads
++            row = index // band
++            output_col = index % band
++            if row < m:
++                result = fx.Float32(0.0)
+                 for w in fx.range_constexpr(waves):
+-                    src = fx.make_view(
+-                        fx.get_iter(partials) + ((w * 256 + t) * 2),
+-                        fx.make_layout(2, 1),
+-                    )
+-                    pair = fx.make_rmem_tensor(2, fx.Float32)
+-                    pair.store(src.load())
+-                    for j in fx.range_constexpr(2):
+-                        result[j] = fx.Float32(result[j]) + fx.Float32(pair[j])
+-                for j in fx.range_constexpr(2):
+-                    row = half * 8 + wave
+-                    output_col = pos + j * 16
+-                    if row < m:
+-                        value = (
+-                            fx.Float32(result[j])
+-                            * _load_multiplier(factor)
+-                            * fx.Float32(tokens[row])
+-                        )
+-                        out[(first_row + row) * n + col + output_col] = value.to(
+-                            fx.BFloat16
+-                        )
+-        else:
+-            for j in fx.range_constexpr(tiles):
+-                for i in fx.range_constexpr(8):
+-                    partials[wave, fx.get_scalar(coords[i][0]), pos + 16 * j] = total[
+-                        8 * j + i
+-                    ]
+-            fx.barrier(address_spaces=lds, scope=gpu.BarrierScope.Workgroup)
+-            # A pass can end partway through a row with 48 columns.
+-            threads = waves * 32
+-            for part in fx.range_constexpr((rows * band + threads - 1) // threads):
+-                index = t + part * threads
+-                row = index // band
+-                output_col = index % band
+-                if row < m:
+-                    result = fx.Float32(0.0)
+-                    for w in fx.range_constexpr(waves):
+-                        result += partials[w, row, output_col]
+-                    result = result * _load_multiplier(factor) * fx.Float32(tokens[row])
+-                    out[(first_row + row) * n + col + output_col] = result.to(
+-                        fx.BFloat16
+-                    )
++                    result += partials[w, row, output_col]
++                result = result * _load_multiplier(factor) * fx.Float32(tokens[row])
++                out[(first_row + row) * n + col + output_col] = result.to(fx.BFloat16)
+ 
+ 
+ @flyc.jit
+@@ -451,7 +410,6 @@
+     columns: fx.Constexpr,
+     stream_input: fx.Constexpr,
+     clear_counters: fx.Constexpr,
+-    paired: fx.Constexpr,
+     stream: fx.Stream,
+ ):
+     if fx.const_expr(columns >= 16 and width > 16):
+@@ -463,7 +421,7 @@
+             else 1
+         )
+         _short_wmma(
+-            a, out, weights, scales, factor, n, k, width, rows, waves, columns, paired
++            a, out, weights, scales, factor, n, k, width, rows, waves, columns
+         ).launch(
+             grid=(n // columns, blocks_m, 1), block=(waves * 32, 1, 1), stream=stream
+         )
+@@ -490,7 +448,7 @@
+ 
+ 
+ _compiled: dict[
+-    tuple[torch.device, int, int, int, int, bool, bool, bool], Callable[..., None]
++    tuple[torch.device, int, int, int, int, bool, bool], Callable[..., None]
+ ] = {}
+ 
+ 
+@@ -526,15 +484,7 @@
+         args = (x, a.view(torch.int32).flatten(), tokens, counters, None, None, None)
+         result = a, tokens
+     stream = fx.Stream(torch.cuda.current_stream(x.device))
+-    params = (
+-        n,
+-        k,
+-        width,
+-        columns,
+-        stream_input,
+-        counters is not None,
+-        pair_partials(m, columns),
+-    )
++    params = (n, k, width, columns, stream_input, counters is not None)
+     key = (x.device, *params)
+     compiled = _compiled.get(key)
+     if compiled is None:
+--- a/config.py
++++ b/config.py
+@@ -317,11 +317,6 @@
+     )
+ 
+ 
+-def pair_partials(m: int, columns: int) -> bool:
+-    """Pair the two N16 tiles per pass for long, fully fused projections."""
+-    return columns == 96 and m > 512
+-
+-
+ def select_activation(m: int, n: int, k: int) -> tuple[int, int] | None:
+     """BF16 values per thread and fused output columns (zero for separate WMMA)."""
+     if not 2048 <= k <= 32768 or k % 256 or m * k >= 2**31:
+@@ -349,7 +344,7 @@
+             return 128, 48
+         # Fuse the full projection near 32 full blocks and when the
+         # separate converter and WMMA stop reusing cached activations.
+-        if 456 <= m <= 512 or m >= 2688:
++        if 480 <= m <= 512 or m >= 2816:
+             return 128, 96
+     if k == 7168 and 9 <= m <= 16 and 320 <= n <= 1024 and n % 32 == 0:
+         return 128, 32

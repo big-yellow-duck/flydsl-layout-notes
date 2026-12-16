@@ -1,0 +1,150 @@
+--- a/activation.py
++++ b/activation.py
+@@ -11,13 +11,7 @@
+ from flydsl._mlir import ir
+ from flydsl._mlir.dialects import arith, gpu, llvm, math
+ 
+-from .config import (
+-    NvFp4GemmConfig,
+-    overlap_tile,
+-    pair_partials,
+-    small_wmma_rows,
+-    stream_activation,
+-)
++from .config import NvFp4GemmConfig, overlap_tile, pair_partials, stream_activation
+ from .wmma import (
+     _decode_word,
+     _load_multiplier,
+@@ -54,8 +48,8 @@
+     mx = fx.Float32(maxima[0])
+     for i in fx.range_constexpr(parts - 1):
+         mx = _maximum(mx, fx.Float32(maxima[i + 1]))
+-    # Reduce across the 32 / rows lanes that convert the same row.
+-    for step in fx.range_constexpr((32 // rows).bit_length() - 1):
++    # WMMA converts one row with two or four lanes. Dot uses all 32.
++    for step in fx.range_constexpr(5 if rows == 1 else 2 if rows == 8 else 1):
+         mx = _maximum(mx, fx.Float32(fx.gpu.shuffle_xor(mx, rows << step, 32)))
+     row = fx.thread_idx.x % rows
+     if fx.thread_idx.x % 32 < rows:
+@@ -305,7 +299,6 @@
+     packed_scales = k != 2048 or columns == 64
+     groups = width // 8
+     stride = 16 // rows
+-    slots = rows if rows < 8 else 8
+     t = fx.thread_idx.x
+     wave, lane = t // 32, t % 32
+     pos, half = lane % 16, lane // 16
+@@ -333,7 +326,7 @@
+     )
+ 
+     ba_tile = n == 96 and columns == 16
+-    # Lanes spaced rows apart convert successive K16 groups.
++    # With eight rows, lanes r and r+8 convert alternating K16 groups.
+     # Lanes 16..31 handle the second K8 half of the same groups.
+     row = pos % rows
+     x = fx.make_rmem_tensor(width, fx.BFloat16)
+@@ -411,7 +404,7 @@
+         left = fx.make_rmem_tensor((8, 1, 1), fx.Float8E4M3FN)
+         right = fx.make_fragment_like(left)
+         pair = fx.make_rmem_tensor(2, fx.Uint32)
+-        total = fx.make_rmem_tensor(slots * tiles, fx.Float32)
++        total = fx.make_rmem_tensor(8 * tiles, fx.Float32)
+         total.fill(0)
+         for part in fx.range_constexpr(groups * stride):
+             group = wave * groups * stride + part
+@@ -423,9 +416,7 @@
+             for i in fx.range_constexpr(2):
+                 value = fx.Uint32(packed[part // stride * 2 + i])
+                 if fx.const_expr(part % stride):
+-                    value = fx.Uint32(
+-                        fx.gpu.shuffle_xor(value, (part % stride) * rows, 32)
+-                    )
++                    value = fx.Uint32(fx.gpu.shuffle_xor(value, 8, 32))
+                 pair[i] = value
+             left.store(pair.load().bitcast(fx.Float8E4M3FN))
+             for j in fx.range_constexpr(tiles):
+@@ -450,8 +441,8 @@
+                 piece = fx.make_rmem_tensor((8, 1, 1), fx.Float32)
+                 piece.fill(0)
+                 fx.gemm(atom, piece, left, right, piece)
+-                for i in fx.range_constexpr(slots):
+-                    idx = slots * j + i
++                for i in fx.range_constexpr(8):
++                    idx = 8 * j + i
+                     total[idx] = fx.Float32(total[idx]) + piece[i] * block_scale
+ 
+         if fx.const_expr(paired):
+@@ -493,9 +484,9 @@
+                         )
+         else:
+             for j in fx.range_constexpr(tiles):
+-                for i in fx.range_constexpr(slots):
++                for i in fx.range_constexpr(8):
+                     partials[wave, fx.get_scalar(coords[i][0]), pos + 16 * j] = total[
+-                        slots * j + i
++                        8 * j + i
+                     ]
+             fx.barrier(address_spaces=lds, scope=gpu.BarrierScope.Workgroup)
+             # A pass can end partway through a row with 48 columns.
+@@ -530,11 +521,10 @@
+     stream_input: fx.Constexpr,
+     clear_counters: fx.Constexpr,
+     paired: fx.Constexpr,
+-    small_rows: fx.Constexpr,
+     stream: fx.Stream,
+ ):
+     if fx.const_expr(columns >= 16 and width > 16):
+-        rows = small_rows or (
++        rows = (
+             16
+             if k == 2048 or columns in (32, 48, 96) or (n == 96 and width == 160)
+             else 8
+@@ -573,7 +563,7 @@
+ 
+ 
+ _compiled: dict[
+-    tuple[torch.device, int, int, int, int, bool, bool, bool, int], Callable[..., None]
++    tuple[torch.device, int, int, int, int, bool, bool, bool], Callable[..., None]
+ ] = {}
+ 
+ 
+@@ -622,7 +612,6 @@
+         stream_input,
+         counters is not None,
+         pair_partials(m, columns),
+-        small_wmma_rows(m, n, k),
+     )
+     key = (x.device, *params)
+     compiled = _compiled.get(key)
+--- a/config.py
++++ b/config.py
+@@ -466,17 +466,6 @@
+     return columns == 96 and m > 512
+ 
+ 
+-def small_wmma_rows(m: int, n: int, k: int) -> int:
+-    """Rows per fused WMMA block for short batches on deep projections."""
+-    if not (2 <= m <= 4 and 384 <= n <= 2048 and n % 16 == 0 and k in (7168, 8192)):
+-        return 0
+-    if m == 2:
+-        if k == 7168:
+-            return 2 if n > 512 else 0
+-        return 4 if n >= 768 else 0
+-    return 4
+-
+-
+ def select_activation(m: int, n: int, k: int) -> tuple[int, int] | None:
+     """BF16 values per thread and fused output columns (zero for separate WMMA)."""
+     if not 2048 <= k <= 32768 or k % 256 or m * k >= 2**31:
+@@ -510,11 +499,6 @@
+             return 128, 96
+     if k == 7168 and 9 <= m <= 16 and 320 <= n <= 1024 and n % 32 == 0:
+         return 128, 32
+-    rows = small_wmma_rows(m, n, k)
+-    if rows:
+-        if rows == 4 and 512 < n <= 704 and n % 32 == 0:
+-            return k // 128, 32
+-        return k * rows // 256, 16
+     # Four lanes per row feed an eight-row WMMA. On narrow grids,
+     # wait for enough outputs to amortize the full eight-row reduction.
+     if n % 16 == 0 and 3 <= m <= 8:

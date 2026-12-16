@@ -1,0 +1,71 @@
+--- a/wmma.py
++++ b/wmma.py
+@@ -720,16 +720,6 @@
+             fx.rocdl.BufferCopy32b(RIGHT_CACHE_MODIFIER), fx.Uint8
+         )
+ 
+-    # Each K64 panel has four contiguous scale bytes for a column.
+-    packed_scale = (
+-        GROUP_TILE_M == 32
+-        and STAGE_K == 64
+-        and RIGHT_CACHE_MODIFIER == 1
+-        and k == 2048
+-        and 4608 <= n <= 12288
+-        and not HAS_N_TAIL
+-    )
+-
+     def load_repacked_registers(tile_k):
+         half = thread_id_in_wave_group % 32 // 16
+         for column_slot in fx.range_constexpr(B_COLUMNS_PER_THREAD):
+@@ -738,12 +728,6 @@
+                 + b_first_column
+                 + column_slot * MMA_N * WAVES_N
+             )
+-            if fx.const_expr(packed_scale):
+-                vec = fx.slice(scale_global_view, (column, (None, tile_k), 0))
+-                four = fx.make_fragment_like(vec)
+-                fx.copy(half_load, vec, four)
+-                for r in fx.range_constexpr(4):
+-                    b_register_scale_bytes[column_slot * 4 + r] = four[r]
+             for scale_slot in fx.range_constexpr(B_REGISTER_SCALE_SLOTS):
+                 group = tile_k * REPACKED_K_GROUPS + scale_slot
+                 slot = column_slot * B_REGISTER_SCALE_SLOTS + scale_slot
+@@ -759,11 +743,9 @@
+                         fx.copy(scale_atom, scale_source, scale)
+                 else:
+                     fx.copy(half_load, source, word)
+-                    if fx.const_expr(not packed_scale):
+-                        fx.copy(scale_atom, scale_source, scale)
++                    fx.copy(scale_atom, scale_source, scale)
+                 b_register_codes[slot] = word.load().bitcast(fx.Uint32)[0]
+-                if fx.const_expr(not packed_scale):
+-                    b_register_scale_bytes[slot] = scale[0]
++                b_register_scale_bytes[slot] = scale[0]
+ 
+     b_lane = thread_id_in_wave_group
+     if fx.const_expr(LDS_MODE == "lanes" and STAGE_K == 64 and groups_per_load == 2):
+@@ -914,14 +896,6 @@
+ 
+     # These compiler fences leave wave synchronization to the LDS barriers.
+     fence = _fence_wmma(config, n, k)
+-    # On the unrolled K64 tile, schedule the eight independent scale
+-    # updates in each WMMA fragment from the last register to the first.
+-    reverse_fragment = RIGHT_CACHE_MODIFIER == 1 and (
+-        GROUP_TILE_M,
+-        STAGE_K,
+-        WAVES_N,
+-        K_UNROLL,
+-    ) == (64, 64, 4, 2)
+ 
+     def compute_stage(buffer):
+         for inner_k in fx.range_constexpr(STAGE_K // MMA_K):
+@@ -968,8 +942,7 @@
+                 fx.gemm(mma_atom, piece, a_r_tile, b_piece, piece)
+                 if fx.const_expr(fence == "wmma"):
+                     fx.rocdl.sched_barrier(0)
+-                for index in fx.range_constexpr(slots_per_column):
+-                    item = index ^ 7 if reverse_fragment else index
++                for item in fx.range_constexpr(slots_per_column):
+                     slot = col * slots_per_column + item
+                     c_accum[slot] = fx.Float32(
+                         llvm.intr_fma(

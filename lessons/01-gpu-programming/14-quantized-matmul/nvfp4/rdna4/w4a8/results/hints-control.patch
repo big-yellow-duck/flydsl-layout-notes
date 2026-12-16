@@ -1,0 +1,36 @@
+--- a/config.py
++++ b/config.py
+@@ -204,15 +204,11 @@
+     # Aim for at least 128 workgroups on a single row tile. Global
+     # reduction pays off when K is deep enough to amortize the scratch.
+     split_k = 1
+-    split_cache = 6
+     if m <= 64:
+         if n <= 2048:
+             split_k = 4
+         elif n <= 5120 and k >= 6144:
+             split_k = 2
+-            # Use the same weight and scale hint across both split-K row tiles.
+-            if bf16_conversion and n % 64 == 0 and n >= 4096 and 13312 <= k <= 17408:
+-                split_cache = 4
+     if m <= 64 and n % 64 == 0:
+         mid = 4608 <= n <= 5120
+         # Global split-K pays off here when conversion covers the clear.
+@@ -256,7 +252,7 @@
+                 k_unroll=1,
+                 left_in_registers=False,
+                 lds_mode="swizzle",
+-                right_cache_modifier=split_cache,
++                right_cache_modifier=6,
+             )
+         # Near 256 workgroups, let each wave cover all rows and 16
+         # columns. Unroll two K64 stages to limit LDS usage.
+@@ -306,7 +302,7 @@
+             k_unroll=1,
+             left_in_registers=False,
+             lds_mode="swizzle",
+-            right_cache_modifier=split_cache if cache else 0,
++            right_cache_modifier=6 if cache else 0,
+         )
+     rows = 64 if m <= 64 else 128
+     depth = 64 if m <= 64 and k <= 3072 else 128

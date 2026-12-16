@@ -1,0 +1,142 @@
+--- a/config.py
++++ b/config.py
+@@ -292,24 +292,12 @@
+                 return 128, 32
+             if k == 3840:
+                 return 96, 32
+-    # Two eight-row groups share one launch on the 96-column BA grid.
+-    if n == 96 and k == 5120 and 11 <= m <= 16:
+-        return 80, 16
+-    # Four lanes per row feed an eight-row WMMA. On narrow grids,
+-    # wait for enough outputs to amortize the full eight-row reduction.
+-    if n % 16 == 0 and 3 <= m <= 8:
+-        wide = n >= 1024
+-        if wide or (n >= 256 and m >= 4 and m * n >= 1280):
++        # Four lanes convert each of eight rows. Use 8 to 16 waves
++        # to cover the entire reduction without a separate FP8 launch.
++        if 3 <= m <= 8:
+             if k == 6144:
+-                return (128 if not wide or (n >= 4096 and m <= 5) else 96), 16
+-            width = {
+-                3072: 96,
+-                3840: 80,
+-                4096: 128,
+-                5120: 160 if wide else 80,
+-                7168: 112,
+-                8192: 128 if wide else None,
+-            }.get(k)
++                return (128 if n >= 4096 and m <= 5 else 96), 16
++            width = {3072: 96, 3840: 80, 4096: 128, 5120: 160, 8192: 128}.get(k)
+             if width is not None:
+                 return width, 16
+     # A dot workgroup converts the whole row. Keep this replicated work
+--- a/activation.py
++++ b/activation.py
+@@ -196,18 +196,6 @@
+             out[row * n + col + t] = (result * multiplier * scale).to(fx.BFloat16)
+ 
+ 
+-def _word_buffer(tensor, count):
+-    buf = fx.rocdl.make_buffer_tensor(tensor, max_size=False)
+-    return fx.make_view(fx.get_iter(buf), fx.make_layout((1, count), (1, 1)))
+-
+-
+-def _load_word(view, index):
+-    word = fx.make_rmem_tensor(1, fx.Int32)
+-    load = fx.make_copy_atom(fx.rocdl.BufferCopy32b(6), fx.Int32)
+-    fx.copy(load, fx.slice(view, (None, index)), word)
+-    return fx.Int32(word[0])
+-
+-
+ @flyc.kernel
+ def _short_wmma(
+     a: fx.Tensor,
+@@ -231,11 +219,6 @@
+     wave, lane = t // 32, t % 32
+     pos, half = lane % 16, lane // 16
+     m = fx.get_scalar(a.shape[0])
+-    # On very narrow grids a second workgroup covers the remaining rows.
+-    first_row = fx.block_idx.y * rows if n < 256 else 0
+-    if fx.const_expr(n < 256):
+-        remaining = m - first_row
+-        m = (remaining < rows).select(remaining, fx.Int32(rows))
+     col = fx.block_idx.x * columns
+     shared = fx.SharedAllocator()
+     lds = ir.ArrayAttr.get([ir.Attribute.parse("#gpu.address_space<workgroup>")])
+@@ -260,7 +243,7 @@
+     x.fill(0)
+     if row < m:
+         first = wave * groups * stride + pos // rows
+-        start = fx.get_iter(a) + (row + first_row) * k + first * 16 + half * 8
++        start = fx.get_iter(a) + row * k + first * 16 + half * 8
+         load = fx.make_copy_atom(fx.UniversalCopy(128), fx.BFloat16)
+         for part in fx.range_constexpr(groups):
+             src = fx.make_view(start + part * 16 * stride, fx.make_layout(8, 1))
+@@ -268,12 +251,6 @@
+             fx.copy(load, src, values)
+             for i in fx.range_constexpr(8):
+                 x[part * 8 + i] = values[i]
+-    # Wide projections stream each packed weight and scale word once.
+-    stream_words = n >= 4096 and 3072 <= k <= 6144
+-    if fx.const_expr(stream_words):
+-        padded_n = (n + 63) // 64 * 64
+-        weight_view = _word_buffer(weights, padded_n * k // 8)
+-        scale_view = _word_buffer(scales, padded_n * k // 64)
+     if fx.const_expr(packed_scales):
+         # Each K64 panel stores four adjacent FP8 scales per column.
+         # Fetch them before the workgroup reduces activation maxima.
+@@ -282,11 +259,9 @@
+         for p in fx.range_constexpr(panels):
+             panel = (col // 64) * (k // 64) + wave * panels + p
+             for j in fx.range_constexpr(tiles):
+-                idx = panel * 64 + col % 64 + pos + j * 16
+-                if fx.const_expr(stream_words):
+-                    scale_words[p * tiles + j] = _load_word(scale_view, idx)
+-                else:
+-                    scale_words[p * tiles + j] = scales[idx]
++                scale_words[p * tiles + j] = scales[
++                    panel * 64 + col % 64 + pos + j * 16
++                ]
+ 
+     scale = _row_scale(x, waves, peaks, lds, width, rows)
+     if t < rows:
+@@ -318,11 +293,7 @@
+             pair[i] = value
+         left.store(pair.load().bitcast(fx.Float8E4M3FN))
+         for j in fx.range_constexpr(tiles):
+-            idx = (index + j * 64) * 2 + half
+-            if fx.const_expr(stream_words):
+-                word = fx.Uint32(_load_word(weight_view, idx))
+-            else:
+-                word = fx.Uint32(weights[idx])
++            word = fx.Uint32(weights[(index + j * 64) * 2 + half])
+             right.store(_decode_word(word).load())
+             if fx.const_expr(packed_scales):
+                 scale_word = fx.Int32(scale_words[part // 4 * tiles + j])
+@@ -349,7 +320,7 @@
+             for w in fx.range_constexpr(waves):
+                 result += partials[w, row, t % columns]
+             result = result * _load_multiplier(factor) * fx.Float32(tokens[row])
+-            out[(first_row + row) * n + col + t % columns] = result.to(fx.BFloat16)
++            out[row * n + col + t % columns] = result.to(fx.BFloat16)
+ 
+ 
+ @flyc.jit
+@@ -369,16 +340,9 @@
+     if fx.const_expr(columns >= 16 and width > 16):
+         rows = 16 if k == 2048 or columns == 32 else 8
+         waves = k // (width * (32 // rows))
+-        blocks_m = (
+-            fx.get_scalar(fx.ceil_div(fx.get_scalar(a.shape[0]), rows))
+-            if n < 256
+-            else 1
+-        )
+         _short_wmma(
+             a, out, weights, scales, factor, n, k, width, rows, waves, columns
+-        ).launch(
+-            grid=(n // columns, blocks_m, 1), block=(waves * 32, 1, 1), stream=stream
+-        )
++        ).launch(grid=(n // columns, 1, 1), block=(waves * 32, 1, 1), stream=stream)
+     else:
+         _activation(
+             a, out, token_scales, weights, scales, factor, n, k, width, columns

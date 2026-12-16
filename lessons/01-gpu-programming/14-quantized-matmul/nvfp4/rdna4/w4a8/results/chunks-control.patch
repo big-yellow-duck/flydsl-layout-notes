@@ -1,0 +1,152 @@
+--- a/activation.py
++++ b/activation.py
+@@ -571,8 +571,8 @@
+     next_tokens: fx.Tensor,
+     params: fx.Constexpr,
+ ):
+-    # Queue the projection tiles first. The remaining groups prepare
+-    # disjoint rows for the next launch.
++    # One 128-thread WMMA group for every two conversion groups, followed
++    # by the remaining conversions. The two sets of rows are disjoint.
+     shared = fx.SharedAllocator()
+ 
+     def project(tile):
+@@ -626,10 +626,12 @@
+ 
+     index = fx.block_idx.x
+     tiles = fx.get_scalar(a.shape[0]) // 128 * 9
+-    if index < tiles:
+-        project(index)
++    tile = index // 3
++    if (index % 3 == 0) & (tile < tiles):
++        project(tile)
+     else:
+-        convert(index - tiles)
++        row = index - (tile < tiles).select(tile + 1, tiles)
++        convert(row)
+ 
+ 
+ @flyc.jit
+@@ -662,59 +664,41 @@
+     factor: torch.Tensor,
+     out: torch.Tensor,
+     config: NvFp4GemmConfig,
+-    rows: tuple[int, ...],
++    rows: int,
+ ) -> None:
+-    """Project each prepared chunk while converting the next chunk."""
+-    assert sum(rows) == x.shape[0] and all(r % 128 == 0 for r in rows[:-1])
+-    first = rows[0]
+-    prepared = quantize_or_dot(x[:first], weight, scales, factor, out[:first], 16, 0)
++    """Convert the first rows, overlap their WMMA with conversion, then finish."""
++    prepared = quantize_or_dot(x[:rows], weight, scales, factor, out[:rows], 16, 0)
+     assert prepared is not None
+     a, tokens = prepared
+-
+-    # Only adjacent chunks are live. Reuse each buffer two launches later.
+-    buffers = [
+-        (
+-            x.new_empty((max(chunk_sizes), x.shape[1]), dtype=torch.float8_e4m3fn),
+-            x.new_empty(max(chunk_sizes), dtype=torch.float32),
+-        )
+-        for chunk_sizes in (rows[1::2], rows[2::2])
+-        if chunk_sizes
+-    ]
++    tail = x[rows:]
++    packed = torch.empty_like(tail, dtype=torch.float8_e4m3fn)
++    next_tokens = x.new_empty(tail.shape[0], dtype=torch.float32)
++    args = (
++        a,
++        weight,
++        scales,
++        factor,
++        tokens,
++        out[:rows],
++        tail,
++        packed.view(torch.int32).flatten(),
++        next_tokens,
++    )
+     params = _tile_params(config)
+     stream = fx.Stream(torch.cuda.current_stream(x.device))
+     key = (x.device, config)
+     compiled = _overlap_cache.get(key)
+-    start = 0
+-    for i, size in enumerate(rows[1:]):
+-        end = start + rows[i]
+-        packed, next_tokens = buffers[i % 2]
+-        packed = packed[:size]
+-        next_tokens = next_tokens[:size]
+-        args = (
+-            a,
+-            weight,
+-            scales,
+-            factor,
+-            tokens,
+-            out[start:end],
+-            x[end : end + size],
+-            packed.view(torch.int32).flatten(),
+-            next_tokens,
+-        )
+-        if compiled is None:
+-            # The mixed grid assigns one unsplit 128×64 tile to 128 threads.
+-            assert (config.group_tile_m, config.group_tile_n) == (128, 64)
+-            assert config.group_threads == 128
+-            assert config.wave_groups_m == config.wave_groups_n == 1
+-            assert config.workgroup_split_k == config.split_k == 1
+-            tensors = [
+-                flyc.from_torch_tensor(v, use_32bit_stride=True).mark_shape_dynamic(0)
+-                for v in args
+-            ]
+-            compiled = flyc.compile(_launch_overlap, *tensors, params, stream)
+-            _overlap_cache[key] = compiled
+-        else:
+-            compiled(*args, params, stream)
+-        a, tokens = packed, next_tokens
+-        start = end
+-    packed_wmma(a, weight, scales, factor, tokens, out[start:], config)
++    if compiled is None:
++        # The mixed grid assigns one unsplit 128×64 tile to 128 threads.
++        assert (config.group_tile_m, config.group_tile_n) == (128, 64)
++        assert config.group_threads == 128
++        assert config.wave_groups_m == config.wave_groups_n == 1
++        assert config.workgroup_split_k == config.split_k == 1
++        tensors = [
++            flyc.from_torch_tensor(v, use_32bit_stride=True).mark_shape_dynamic(0)
++            for v in args
++        ]
++        _overlap_cache[key] = flyc.compile(_launch_overlap, *tensors, params, stream)
++    else:
++        compiled(*args, params, stream)
++    packed_wmma(packed, weight, scales, factor, next_tokens, out[rows:], config)
+--- a/config.py
++++ b/config.py
+@@ -317,23 +317,12 @@
+     )
+ 
+ 
+-def overlap_rows(m: int, n: int, k: int) -> tuple[int, ...]:
+-    """Sizes of consecutive row ranges in the KV-A prefill pipeline."""
+-    if (n, k) != (576, 7168) or m < 1696:
+-        return ()
+-
+-    # Each 128-row tile needs nine column groups. Leave the last grid
+-    # close to a multiple of 32 groups while priming seven to nine tiles.
+-    tiles = (m + 127) // 128
+-    if tiles < 32:
+-        groups = ((tiles - 9) * 9 + 31) // 32 * 32
+-        first = 128 * max(7, tiles - groups // 9)
+-        return first, m - first
+-
+-    # Bound the FP8 working set and leave enough work in the final grid.
+-    first, step = 1024, 3072
+-    count = max(0, (m - first - 1280) // step)
+-    return (first,) + (step,) * count + (m - first - count * step,)
++def overlap_rows(m: int, n: int, k: int) -> int:
++    """First row range for overlapping conversion with the KV-A projection."""
++    if n == 576 and k == 7168 and m >= 3840:
++        # Use full M128 tiles and enough work for at least 162 workgroups.
++        return max(2304, (m // 256) * 128)
++    return 0
+ 
+ 
+ def pair_partials(m: int, columns: int) -> bool:

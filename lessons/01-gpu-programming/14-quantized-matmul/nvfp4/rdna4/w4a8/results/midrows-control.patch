@@ -1,0 +1,87 @@
+--- a/config.py
++++ b/config.py
+@@ -201,14 +201,6 @@
+                 32, 32, 64, 1, 2, workgroup_split_k=2, lds_mode="lanes"
+             )
+         return NvFp4GemmConfig(32, 64, 64, 1, 4)
+-    # Aim for at least 128 workgroups on a single row tile. Global
+-    # reduction pays off when K is deep enough to amortize the scratch.
+-    split_k = 1
+-    if m <= 64:
+-        if n <= 2048:
+-            split_k = 4
+-        elif n <= 5120 and k >= 6144:
+-            split_k = 2
+     if m <= 64 and n % 64 == 0:
+         mid = 4608 <= n <= 5120
+         # Global split-K pays off here when conversion covers the clear.
+@@ -234,42 +226,14 @@
+                 lds_buffers=2,
+                 right_cache_modifier=6,
+             )
+-        # Three WMMA row fragments cover 33–48 tokens. On wide
+-        # grids, shorten K to increase the number of resident groups.
+-        if (
+-            bf16_conversion
+-            and m <= 48
+-            and n <= 22528
+-            and (split or n > 5120 or k >= 6144)
+-        ):
+-            return NvFp4GemmConfig(
+-                48,
+-                64,
+-                64 if n > 14336 else 128,
+-                1,
+-                4,
+-                split_k=2 if split else split_k,
+-                k_unroll=1,
+-                left_in_registers=False,
+-                lds_mode="swizzle",
+-                right_cache_modifier=6,
+-            )
+         # Near 256 workgroups, let each wave cover all rows and 16
+         # columns. Unroll two K64 stages to limit LDS usage.
+         short_stage = _short_stage(n, k)
+         narrow = (mid and not split and k in (2048, 3072, 5120)) or (
+             n == 3072 and k == 5120
+         )
+-        # At these widths a single row wave reuses each weight
+-        # fragment across all 64 rows and produces 16 columns.
+-        full_height = bf16_conversion and (
+-            8192 < n <= 12288
+-            or (n == 8192 and k < 3072)
+-            or (16896 < n <= 22528 and 3072 < k <= 4096)
+-        )
+         if (
+-            full_height
+-            or short_stage
++            short_stage
+             or narrow
+             or (k == 2048 and 2048 <= n <= 12288)
+             or (k == 3072 and 4096 <= n <= 8192)
+@@ -286,6 +250,14 @@
+                 lds_mode="swizzle",
+                 right_cache_modifier=6,
+             )
++    # Aim for at least 128 workgroups on a single row tile. Global
++    # reduction pays off when K is deep enough to amortize the scratch.
++    split_k = 1
++    if m <= 64:
++        if n <= 2048:
++            split_k = 4
++        elif n <= 5120 and k >= 6144:
++            split_k = 2
+     # Use one full-height tile to avoid decoding weights twice. For deep
+     # reductions two K partitions supply the missing parallelism.
+     tall = 64 < m <= 128 and 2048 < n <= 8192 and n % 64 == 0 and k >= 4096
+--- a/wmma.py
++++ b/wmma.py
+@@ -918,7 +918,7 @@
+     tiles_per_split = fx.ceildiv(k, STAGE_K * SPLIT_K * WORKGROUP_SPLIT_K).value
+     # Interleaved splits read adjacent K stages. LDS slots always advance
+     # by one local stage, independently of the distance between reads.
+-    striped = SPLIT_K == 2 and GROUP_TILE_M in (48, 64) and WORKGROUP_SPLIT_K == 1
++    striped = SPLIT_K == 2 and GROUP_TILE_M == 64 and WORKGROUP_SPLIT_K == 1
+     interleaved = striped or interleave_local_k(n, k, config)
+     stage_stride = SPLIT_K * WORKGROUP_SPLIT_K if interleaved else 1
+     partition = split_id * WORKGROUP_SPLIT_K + workgroup_split

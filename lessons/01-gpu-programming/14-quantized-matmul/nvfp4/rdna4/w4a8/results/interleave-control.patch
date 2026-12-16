@@ -1,0 +1,59 @@
+--- a/config.py
++++ b/config.py
+@@ -54,27 +54,6 @@
+     tail: NvFp4GemmConfig
+ 
+ 
+-def interleave_local_k(n: int, k: int, config: NvFp4GemmConfig) -> bool:
+-    """Assign adjacent K stages to cooperating waves on small output tiles."""
+-    if (
+-        config.split_k != 1
+-        or config.workgroup_split_k == 1
+-        or k % (config.stage_k * config.workgroup_split_k)
+-        or config.group_tile_m > 32
+-    ):
+-        return False
+-    if 512 < n <= 1024:
+-        return (
+-            config.group_tile_m == 32
+-            and config.stage_k == 64
+-            and config.workgroup_split_k == 4
+-            and 3072 <= k <= 7168
+-        )
+-    if k == 32768:
+-        return 2048 <= n <= 8192
+-    return 2048 < n <= 8192 and 6144 <= k <= 14336
+-
+-
+ def activation_counter_count(
+     config: NvFp4GemmConfig | NvFp4RowSplitConfig, m: int, n: int, k: int, width: int
+ ) -> int:
+--- a/wmma.py
++++ b/wmma.py
+@@ -13,7 +13,7 @@
+ from flydsl._mlir import ir
+ from flydsl._mlir.dialects import gpu, llvm, scf
+ 
+-from .config import NVFP4_GROUP_SIZE, NvFp4GemmConfig, interleave_local_k
++from .config import NVFP4_GROUP_SIZE, NvFp4GemmConfig
+ 
+ 
+ def _lookup(word):
+@@ -916,13 +916,12 @@
+     # Prime one stage, then prefetch the next stage before consuming the current one.
+     # Equal ceiling-counted slots cover K once. Surplus stages load zeros.
+     tiles_per_split = fx.ceildiv(k, STAGE_K * SPLIT_K * WORKGROUP_SPLIT_K).value
+-    # Interleaved splits read adjacent K stages. LDS slots always advance
+-    # by one local stage, independently of the distance between reads.
++    # Let each pair of K partitions read adjacent stages on 64-row tiles.
++    # The LDS pipeline still advances by one local stage on each iteration.
+     striped = SPLIT_K == 2 and GROUP_TILE_M == 64 and WORKGROUP_SPLIT_K == 1
+-    interleaved = striped or interleave_local_k(n, k, config)
+-    stage_stride = SPLIT_K * WORKGROUP_SPLIT_K if interleaved else 1
++    stage_stride = SPLIT_K if striped else 1
+     partition = split_id * WORKGROUP_SPLIT_K + workgroup_split
+-    initial_tile_k = partition if interleaved else partition * tiles_per_split
++    initial_tile_k = partition if striped else partition * tiles_per_split
+     load_stage(initial_tile_k)
+     publish_stage(0)
+ 

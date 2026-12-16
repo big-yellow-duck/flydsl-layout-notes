@@ -1,0 +1,99 @@
+--- a/rdna4/config.py
++++ b/rdna4/config.py
+@@ -124,7 +124,7 @@
+     return 4096 <= n <= 5120 and (k >= 14336 or (m >= 48 and n >= 4608 and k >= 6144))
+ 
+ 
+-def _aligned(m: int, n: int, k: int, bf16_conversion: bool) -> NvFp4GemmConfig:
++def _aligned(m: int, n: int, k: int) -> NvFp4GemmConfig:
+     if n <= 1024 and (n <= 256 or m <= 1024):
+         return _narrow(m, n, k)
+     if m <= 16:
+@@ -173,7 +173,7 @@
+         short_stage = _short_stage(n, k)
+         # Above 200 column tiles, reduce two K partitions locally. Four
+         # row waves reuse each decoded weight tile across all 64 rows.
+-        if bf16_conversion and k == 5120 and 6656 <= n <= 7168:
++        if k == 5120 and 6656 <= n <= 7168:
+             return NvFp4GemmConfig(
+                 64,
+                 32,
+@@ -186,11 +186,7 @@
+                 right_cache_modifier=6,
+             )
+         mid = 4608 <= n <= 5120
+-        # Two partitions pay off here only when conversion covers the clear.
+-        split = bf16_conversion and mid and k == 2048
+-        narrow = (mid and not split and k in (2048, 3072, 5120)) or (
+-            n == 3072 and k == 5120
+-        )
++        narrow = (mid and k in (3072, 5120)) or (n == 3072 and k == 5120)
+         if (
+             short_stage
+             or narrow
+@@ -203,7 +199,8 @@
+                 64 if short_stage else 128,
+                 4 if narrow else 1,
+                 1 if narrow else 4,
+-                split_k=2 if split else 1,
++                # Two global partitions bring 72–80 output tiles to 144–160 blocks.
++                split_k=2 if mid and k == 2048 else 1,
+                 k_unroll=2 if short_stage else 1,
+                 left_in_registers=False,
+                 lds_mode="swizzle",
+@@ -253,9 +250,7 @@
+ 
+ 
+ @lru_cache(maxsize=512)
+-def select_schedule(
+-    m: int, n: int, k: int, *, bf16_conversion: bool = True
+-) -> NvFp4GemmConfig | NvFp4RowSplitConfig:
++def select_schedule(m: int, n: int, k: int) -> NvFp4GemmConfig | NvFp4RowSplitConfig:
+     """Use register tiles for decode and share decoded panels during prefill."""
+     if k <= 64 and m > 16:
+         return NvFp4GemmConfig(
+@@ -270,15 +265,15 @@
+         )
+     if m == 8196 and (n, k) in ((5120, 17408), (17408, 5120)):
+         return NvFp4RowSplitConfig(8192, _tile(8192, n, k), _tile(16, n, k))
+-    return _tile(m, n, k, bf16_conversion)
++    return _tile(m, n, k)
+ 
+ 
+-def _tile(m: int, n: int, k: int, bf16_conversion: bool = False) -> NvFp4GemmConfig:
++def _tile(m: int, n: int, k: int) -> NvFp4GemmConfig:
+     # The unmerged gate has its own row traversal. Merged gate/up uses the
+     # actual output width and follows the same grid rules as other MLPs.
+     gate = (n, k) == (17408, 5120)
+     if not gate and k >= 2048 and k % 256 == 0 and n % 32 == 0:
+-        return _aligned(m, n, k, bf16_conversion)
++        return _aligned(m, n, k)
+ 
+     if m <= 16:
+         return NvFp4GemmConfig(
+--- a/rdna4_flydsl.py
++++ b/rdna4_flydsl.py
+@@ -54,16 +54,14 @@
+     with torch.accelerator.device_index(x.device.index):
+         if input_scale is not None:
+             x = ref_nvfp4_quant_dequant(x, input_scale, NVFP4_GROUP_SIZE)
+-        activation = (
+-            select_activation(m, out_features, k)
+-            if x.dtype == torch.bfloat16 and x.storage_offset() % 8 == 0
+-            else None
+-        )
+-        config = select_schedule(
+-            m, out_features, k, bf16_conversion=activation is not None
+-        )
++        config = select_schedule(m, out_features, k)
+         counters = None
+-        if activation is not None:
++        activation = select_activation(m, out_features, k)
++        if (
++            activation is not None
++            and x.dtype == torch.bfloat16
++            and x.storage_offset() % 8 == 0
++        ):
+             from .rdna4.activation import quantize_or_dot
+ 
+             width, columns = activation

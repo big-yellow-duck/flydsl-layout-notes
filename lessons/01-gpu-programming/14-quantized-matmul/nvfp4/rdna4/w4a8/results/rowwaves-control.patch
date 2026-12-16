@@ -1,0 +1,48 @@
+--- a/config.py
++++ b/config.py
+@@ -202,33 +202,26 @@
+             )
+         return NvFp4GemmConfig(32, 64, 64, 1, 4)
+     if m <= 64 and n % 64 == 0:
+-        mid = 4608 <= n <= 5120
+-        # Global split-K pays off here when conversion covers the clear.
+-        split = bf16_conversion and mid and k == 2048
+-        # With one row tile, split K locally across two pairs of waves.
+-        # Each wave covers 32 rows and reuses two K64 buffers for weights.
+-        if (
+-            bf16_conversion
+-            and not split
+-            and (
+-                (4096 < n <= 5120 and k < 6144)
+-                or (6144 < n <= 7168 and k <= 16384 and k != 8192)
+-            )
+-        ):
++        # Near 256 workgroups, let each wave cover all rows and 16
++        # columns. Unroll two K64 stages to limit LDS usage.
++        short_stage = _short_stage(n, k)
++        # Above 200 column tiles, reduce two K partitions locally. Four
++        # row waves reuse each decoded weight tile across all 64 rows.
++        if bf16_conversion and k == 5120 and 6656 <= n <= 7168:
+             return NvFp4GemmConfig(
+                 64,
+                 32,
+-                64,
+-                2,
++                128,
++                4,
+                 1,
+                 workgroup_split_k=2,
++                k_unroll=1,
+                 lds_mode="swizzle",
+-                lds_buffers=2,
+                 right_cache_modifier=6,
+             )
+-        # Near 256 workgroups, let each wave cover all rows and 16
+-        # columns. Unroll two K64 stages to limit LDS usage.
+-        short_stage = _short_stage(n, k)
++        mid = 4608 <= n <= 5120
++        # Two partitions pay off here only when conversion covers the clear.
++        split = bf16_conversion and mid and k == 2048
+         narrow = (mid and not split and k in (2048, 3072, 5120)) or (
+             n == 3072 and k == 5120
+         )

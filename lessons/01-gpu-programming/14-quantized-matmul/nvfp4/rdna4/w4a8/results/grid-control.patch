@@ -1,0 +1,39 @@
+--- a/config.py
++++ b/config.py
+@@ -356,26 +356,18 @@
+     if (n, k) != (576, 7168) or m < 1696:
+         return ()
+ 
+-    # Each 128-row tile needs nine column groups. Repeat 14 tiles
+-    # (126 groups) between the initial conversion and the final WMMA.
++    # Each 128-row tile needs nine column groups. Leave the last grid
++    # close to a multiple of 32 groups while priming seven to nine tiles.
+     tiles = (m + 127) // 128
+-    count, step = tiles // 14 - 1, 14
+-    # For shorter sequences, keep a well-filled final grid or
+-    # use a single larger intermediate chunk.
+-    if tiles <= 32 or tiles == 36:
+-        count = 0
+-    elif 39 <= tiles <= 41:
+-        step = 21
+-    elif tiles in (46, 53):
+-        count, step = 1, 24
++    if tiles < 32:
++        groups = ((tiles - 9) * 9 + 31) // 32 * 32
++        first = 128 * max(7, tiles - groups // 9)
++        return first, m - first
+ 
+-    # Prime seven to ten tiles. Leave the final grid close to a
+-    # multiple of 32 groups and put any partial row tile there.
+-    edges = tiles - count * step
+-    groups = ((edges - 10) * 9 + 31) // 32 * 32
+-    first = 128 * max(7, edges - groups // 9)
+-    last = m - first - count * step * 128
+-    return (first,) + (step * 128,) * count + (last,)
++    # Bound the FP8 working set and leave enough work in the final grid.
++    first, step = 1024, 3072
++    count = max(0, (m - first - 1280) // step)
++    return (first,) + (step,) * count + (m - first - count * step,)
+ 
+ 
+ def pair_partials(m: int, columns: int) -> bool:

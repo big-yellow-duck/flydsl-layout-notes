@@ -1,0 +1,56 @@
+--- a/config.py
++++ b/config.py
+@@ -63,14 +63,7 @@
+     )
+ 
+ 
+-def _narrow(m: int, n: int, k: int) -> NvFp4GemmConfig:
+-    if (n, k) == (576, 7168):
+-        # Four waves cover fourteen K128 stages each. For larger batches
+-        # use 64 rows only when the last pair of tiles is nearly full.
+-        if 48 <= m <= 64:
+-            return replace(_register_tile(32, 4, 128), k_unroll=2)
+-        if 224 < m <= 512 and (-m) % 128 < 32:
+-            return _register_tile(64, 4, 128)
++def _narrow(m: int, n: int) -> NvFp4GemmConfig:
+     # Small grids need more K workers per output tile. As M grows, spend
+     # those waves on independent rows instead and reuse weights across them.
+     if n <= 256:
+@@ -98,7 +91,7 @@
+ 
+ def _aligned(m: int, n: int, k: int) -> NvFp4GemmConfig:
+     if n <= 1024 and (n <= 256 or m <= 1024):
+-        return _narrow(m, n, k)
++        return _narrow(m, n)
+     if m <= 16:
+         if n <= 2048:
+             tile = _register_tile(16, 8)
+@@ -139,28 +132,6 @@
+                 32, 32, 64, 1, 2, workgroup_split_k=2, lds_mode="lanes"
+             )
+         return NvFp4GemmConfig(32, 64, 64, 1, 4)
+-    if m <= 64 and n % 64 == 0:
+-        # For short reductions keep K local. At intermediate widths
+-        # four row waves share each 32-column weight tile.
+-        narrow = (4608 <= n <= 5120 and k in (2048, 3072, 5120)) or (
+-            n == 3072 and k == 5120
+-        )
+-        if (
+-            narrow
+-            or (k == 2048 and 2048 <= n <= 12288)
+-            or (k == 3072 and 4096 <= n <= 8192)
+-        ):
+-            return NvFp4GemmConfig(
+-                64,
+-                32 if narrow else 64,
+-                128,
+-                4 if narrow else 1,
+-                1 if narrow else 4,
+-                k_unroll=1,
+-                left_in_registers=False,
+-                lds_mode="swizzle",
+-                right_cache_modifier=6,
+-            )
+     # Aim for at least 128 workgroups on a single row tile. Global
+     # reduction pays off when K is deep enough to amortize the scratch.
+     split_k = 1

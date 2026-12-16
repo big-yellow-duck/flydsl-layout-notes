@@ -1,0 +1,25 @@
+--- a/rdna4_flydsl.py
++++ b/rdna4_flydsl.py
+@@ -24,7 +24,6 @@
+     NVFP4_GROUP_SIZE,
+     NvFp4RowSplitConfig,
+     activation_counter_count,
+-    overlap_rows,
+     select_activation,
+     select_schedule,
+ )
+@@ -65,13 +64,8 @@
+         )
+         counters = None
+         if activation is not None:
+-            from .rdna4.activation import overlap_prefill, quantize_or_dot
++            from .rdna4.activation import quantize_or_dot
+ 
+-            rows = overlap_rows(m, out_features, k)
+-            if rows:
+-                assert not isinstance(config, NvFp4RowSplitConfig)
+-                overlap_prefill(x, weight, scales, weight_scale, out, config, rows)
+-                return out
+             width, columns = activation
+             if not columns:
+                 count = activation_counter_count(config, m, out_features, k, width)

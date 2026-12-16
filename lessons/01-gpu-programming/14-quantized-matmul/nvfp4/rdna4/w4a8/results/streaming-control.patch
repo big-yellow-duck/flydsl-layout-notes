@@ -1,0 +1,164 @@
+--- a/config.py
++++ b/config.py
+@@ -96,19 +96,6 @@
+     return NvFp4GemmConfig(64, 32, 64, 2, 1, workgroup_split_k=2, lds_mode="lanes")
+ 
+ 
+-def _short_stage(n: int, k: int) -> bool:
+-    return 14848 <= n <= 16896 and 3072 <= k <= 8192
+-
+-
+-def stream_activation(m: int, n: int, k: int) -> bool:
+-    """Stream BF16 reads before a single 64-row tile reuses the FP8 rows."""
+-    if not 33 <= m <= 64 or n % 64:
+-        return False
+-    if _short_stage(n, k):
+-        return m >= 56
+-    return 4096 <= n <= 5120 and (k >= 14336 or (m >= 48 and n >= 4608 and k >= 6144))
+-
+-
+ def _aligned(m: int, n: int, k: int) -> NvFp4GemmConfig:
+     if n <= 1024 and (n <= 256 or m <= 1024):
+         return _narrow(m, n, k)
+@@ -155,7 +142,7 @@
+     if m <= 64 and n % 64 == 0:
+         # Near 256 workgroups, let each wave cover all rows and 16
+         # columns. Unroll two K64 stages to limit LDS usage.
+-        short_stage = _short_stage(n, k)
++        short_stage = 14848 <= n <= 16896 and 3072 <= k <= 8192
+         # For short reductions keep K local. At intermediate widths
+         # four row waves share each 32-column weight tile.
+         narrow = (4608 <= n <= 5120 and k in (2048, 3072, 5120)) or (
+@@ -191,7 +178,7 @@
+     tall = 64 < m <= 128 and 2048 < n <= 8192 and n % 64 == 0 and k >= 4096
+     small_grid = m <= 128 and (n <= 2048 or 4096 < n < 8192)
+     if split_k > 1 or (small_grid and not tall) or (m <= 64 and n >= 24576):
+-        cache = split_k > 1 or (small_grid and m <= 64 and 4096 <= k <= 8192)
++        cache = split_k > 1 or (small_grid and m <= 64 and k == 4096)
+         return NvFp4GemmConfig(
+             64,
+             64,
+--- a/activation.py
++++ b/activation.py
+@@ -11,7 +11,6 @@
+ from flydsl._mlir import ir
+ from flydsl._mlir.dialects import arith, gpu, llvm, math
+ 
+-from .config import stream_activation
+ from .wmma import _decode_word, _load_multiplier, _lookup, _scale_value
+ 
+ 
+@@ -100,7 +99,6 @@
+     k: fx.Constexpr,
+     width: fx.Constexpr,
+     columns: fx.Constexpr,
+-    stream_input: fx.Constexpr,
+ ):
+     t = fx.thread_idx.x
+     row = fx.block_idx.x
+@@ -112,32 +110,16 @@
+         .peek()
+         .view(fx.make_layout(waves, 1))
+     )
+-    if fx.const_expr(stream_input):
+-        # Each buffer copy reads exactly eight BF16 values.
+-        buf = fx.rocdl.make_buffer_tensor(a, max_size=False)
+-        layout = fx.make_layout((8, k // 8, fx.get_scalar(a.shape[0])), (1, 8, k))
+-        view = fx.make_view(fx.get_iter(buf), layout)
+-        load = fx.make_copy_atom(fx.rocdl.BufferCopy128b(6), fx.BFloat16)
+-        x = fx.make_rmem_tensor(width, fx.BFloat16)
+-        for part in fx.range_constexpr(width // 8):
+-            src = fx.slice(view, (None, t * (width // 8) + part, row))
+-            values = fx.make_fragment_like(src)
+-            fx.copy(load, src, values)
+-            for i in fx.range_constexpr(8):
+-                x[part * 8 + i] = values[i]
+-    else:
+-        vec = fx.make_view(
+-            fx.get_iter(a) + row * k + t * width, fx.make_layout(width, 1)
+-        )
+-        load = fx.make_copy_atom(fx.UniversalCopy(128), fx.BFloat16)
+-        x = fx.make_fragment_like(vec)
+-        if fx.const_expr(k % (width * 32)):
+-            # Keep a full wave for the shuffles without reading the next row.
+-            x.fill(0)
+-            if t < k // width:
+-                fx.copy(load, vec, x)
+-        else:
++    vec = fx.make_view(fx.get_iter(a) + row * k + t * width, fx.make_layout(width, 1))
++    load = fx.make_copy_atom(fx.UniversalCopy(128), fx.BFloat16)
++    x = fx.make_fragment_like(vec)
++    if fx.const_expr(k % (width * 32)):
++        # Keep a full wave for the shuffles without reading the next row.
++        x.fill(0)
++        if t < k // width:
+             fx.copy(load, vec, x)
++    else:
++        fx.copy(load, vec, x)
+     scale = _row_scale(x, waves, scratch, lds, width, 1)
+     packed = _pack(x, scale, width)
+     if fx.const_expr(columns == 0):
+@@ -397,7 +379,6 @@
+     k: fx.Constexpr,
+     width: fx.Constexpr,
+     columns: fx.Constexpr,
+-    stream_input: fx.Constexpr,
+     stream: fx.Stream,
+ ):
+     if fx.const_expr(columns >= 16 and width > 16):
+@@ -415,17 +396,7 @@
+         )
+     else:
+         _activation(
+-            a,
+-            out,
+-            token_scales,
+-            weights,
+-            scales,
+-            factor,
+-            n,
+-            k,
+-            width,
+-            columns,
+-            stream_input,
++            a, out, token_scales, weights, scales, factor, n, k, width, columns
+         ).launch(
+             grid=(fx.get_scalar(a.shape[0]), n // columns if columns else 1, 1),
+             block=((k // width + 31) // 32 * 32, 1, 1),
+@@ -433,7 +404,7 @@
+         )
+ 
+ 
+-_compiled: dict[tuple[torch.device, int, int, int, int, bool], Callable[..., None]] = {}
++_compiled: dict[tuple[torch.device, int, int, int, int], Callable[..., None]] = {}
+ 
+ 
+ def quantize_or_dot(
+@@ -448,7 +419,6 @@
+     """Write a fused projection directly or return packed inputs for WMMA."""
+     m, k = x.shape
+     n = out.shape[1] if columns else 0
+-    stream_input = not columns and stream_activation(m, out.shape[1], k)
+     if columns:
+         packed_scales = width > 16 and (k != 2048 or columns == 64)
+         args = (
+@@ -466,8 +436,7 @@
+         args = (x, a.view(torch.int32).flatten(), tokens, None, None, None)
+         result = a, tokens
+     stream = fx.Stream(torch.cuda.current_stream(x.device))
+-    params = (n, k, width, columns, stream_input)
+-    key = (x.device, *params)
++    key = (x.device, n, k, width, columns)
+     compiled = _compiled.get(key)
+     if compiled is None:
+         tensors = [
+@@ -476,7 +445,7 @@
+             else flyc.from_torch_tensor(v, use_32bit_stride=True).mark_shape_dynamic(0)
+             for v in args
+         ]
+-        _compiled[key] = flyc.compile(_launch, *tensors, *params, stream)
++        _compiled[key] = flyc.compile(_launch, *tensors, n, k, width, columns, stream)
+     else:
+-        compiled(*args, *params, stream)
++        compiled(*args, n, k, width, columns, stream)
+     return result

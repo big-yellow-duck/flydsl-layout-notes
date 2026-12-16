@@ -86,7 +86,7 @@ def schedules(n, k):
     return schedules, choices
 
 
-def init(folder, n, k):
+def init(folder, n, k, factory=schedules):
     global DUMP, PROBE, CONFIGS
     DUMP = folder / str(os.getpid())
     DUMP.mkdir()
@@ -100,7 +100,7 @@ def init(folder, n, k):
     with torch.inference_mode(), contextlib.redirect_stdout(io.StringIO()):
         (a, p, _), out, _ = fixture(1, n, k, 5513)
         PROBE = a, p, out
-    CONFIGS, _ = schedules(n, k)
+    CONFIGS, _ = factory(n, k)
 
 
 def compile_one(key):

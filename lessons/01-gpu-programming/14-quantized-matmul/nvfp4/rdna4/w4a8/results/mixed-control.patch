@@ -1,0 +1,259 @@
+--- a/config.py
++++ b/config.py
+@@ -386,48 +386,31 @@
+     )
+ 
+ 
+-# Seven 256-row tiles give 63 workgroups of 64 columns on KV-A.
+-_KV_MIXED = NvFp4GemmConfig(
+-    256,
+-    64,
+-    128,
+-    4,
+-    2,
+-    k_unroll=1,
+-    left_in_registers=False,
+-    lds_mode="swizzle",
+-    right_cache_modifier=6,
+-)
+-_KV_SHORT = replace(_KV_MIXED, traversal_group_m=8)
+-
+-
+-def overlap_tile(m: int) -> NvFp4GemmConfig | None:
+-    """Use eight waves when the final 128-row grid can stay well filled."""
+-    tiles = (m + 127) // 128
+-    if tiles in (15, 16, 20):
+-        return _KV_SHORT
+-    return _KV_MIXED if tiles >= 24 or tiles in (21, 22) else None
+-
+-
+ def overlap_rows(m: int, n: int, k: int) -> tuple[int, ...]:
+     """Sizes of consecutive row ranges in the KV-A prefill pipeline."""
+     if (n, k) != (576, 7168) or m < 1696:
+         return ()
+ 
++    # Each 128-row tile needs nine column groups. Repeat 14 tiles
++    # (126 groups) between the initial conversion and the final WMMA.
+     tiles = (m + 127) // 128
+-    if overlap_tile(m) is None:
+-        # Four waves project the first chunk. End with 7, 10 or 14 tiles.
+-        tail = 7 if tiles <= 17 else 10 if tiles <= 19 else 14
+-        first = (tiles - tail) * 128
+-        return first, m - first
+-
+-    # Index the initial conversion by the number of 128-row tiles left
+-    # over after full 1792-row chunks. Keep at least seven for the tail.
+-    prime = (7, 3, 3, 5, 4, 3, 3, 7, 6, 7, 7, 6, 6, 7)
+-    first = 256 * prime[tiles % 14]
+-    count = (tiles - first // 128 - 7) // 14
+-    last = m - first - count * 1792
+-    return (first,) + (1792,) * count + (last,)
++    count, step = tiles // 14 - 1, 14
++    # For shorter sequences, keep a well-filled final grid or
++    # use a single larger intermediate chunk.
++    if tiles <= 32 or tiles == 36:
++        count = 0
++    elif 39 <= tiles <= 41:
++        step = 21
++    elif tiles in (46, 53):
++        count, step = 1, 24
++
++    # Prime seven to ten tiles. Leave the final grid close to a
++    # multiple of 32 groups and put any partial row tile there.
++    edges = tiles - count * step
++    groups = ((edges - 10) * 9 + 31) // 32 * 32
++    first = 128 * max(7, edges - groups // 9)
++    last = m - first - count * step * 128
++    return (first,) + (step * 128,) * count + (last,)
+ 
+ 
+ def pair_partials(m: int, columns: int) -> bool:
+--- a/wmma.py
++++ b/wmma.py
+@@ -221,8 +221,8 @@
+         return True
+     # K128 keeps both operands in LDS and needs one full round per pair.
+     return (
+-        (rows, cols, depth, waves_m, waves_n)
+-        in ((128, 64, 128, 2, 2), (256, 64, 128, 4, 2))
++        (rows, cols, depth) == (128, 64, 128)
++        and (waves_m, waves_n) == (2, 2)
+         and unroll == 1
+         and not reg_a
+         and buffers == 1
+@@ -457,20 +457,16 @@
+         LDS_BUFFERS,
+     )
+ 
+-    # KV-A shares the K128 stage across four row waves during conversion.
++    # Two row waves share the K128 tile. Keep the 8-byte path for tails
++    # and tall tiles on narrow or 4096-aligned output grids.
+     wide_a = (
+         not LEFT_IN_REGISTERS
+         and LDS_MODE == "swizzle"
+         and STAGE_K == 128
++        and (WAVES_M, WAVES_N) == (2, 2)
+         and not HAS_K_TAIL
+         and not HAS_N_TAIL
+-        and (
+-            (GROUP_TILE_M, WAVES_M, WAVES_N) == (256, 4, 2)
+-            or (
+-                (WAVES_M, WAVES_N) == (2, 2)
+-                and (GROUP_TILE_M == 64 or (n >= 4096 and n % 4096 != 0))
+-            )
+-        )
++        and (GROUP_TILE_M == 64 or (n >= 4096 and n % 4096 != 0))
+     )
+     a_width = 16 if wide_a else 8
+     if fx.const_expr(not LEFT_IN_REGISTERS):
+--- a/activation.py
++++ b/activation.py
+@@ -11,7 +11,7 @@
+ from flydsl._mlir import ir
+ from flydsl._mlir.dialects import arith, gpu, llvm, math
+ 
+-from .config import NvFp4GemmConfig, overlap_tile, pair_partials, stream_activation
++from .config import NvFp4GemmConfig, pair_partials, stream_activation
+ from .wmma import (
+     _decode_word,
+     _load_multiplier,
+@@ -640,10 +640,7 @@
+     # disjoint rows for the next launch.
+     shared = fx.SharedAllocator()
+ 
+-    tile = NvFp4GemmConfig(*params)
+-    threads = tile.group_threads
+-
+-    def project(index):
++    def project(tile):
+         _wmma_tile(
+             a,
+             weights,
+@@ -656,61 +653,44 @@
+             576,
+             7168,
+             params,
+-            index,
++            tile,
+             shared,
+         )
+ 
+     def convert(row):
+-        # Short grids traverse a column at a time with K4 copies.
+-        # Otherwise use K8 copies and finish any remaining K4 vector.
+-        width = 7168 // threads
+-        short = threads == 256 and tile.traversal_group_m > 1
+-        vectors = 0 if short else width // 8
+-        singles = width // 4 - vectors * 2
+-        waves = threads // 32
++        # A row has 7,168 BF16 values. Each lane handles seven K8 vectors.
+         lane = fx.thread_idx.x
+         lds = ir.ArrayAttr.get([ir.Attribute.parse("#gpu.address_space<workgroup>")])
+         scratch = (
+-            shared.allocate(fx.Array[fx.Float32, waves, 16])
++            shared.allocate(fx.Array[fx.Float32, 4, 16])
+             .peek()
+-            .view(fx.make_layout(waves, 1))
++            .view(fx.make_layout(4, 1))
+         )
+-        values = fx.make_rmem_tensor(width, fx.BFloat16)
++        values = fx.make_rmem_tensor(56, fx.BFloat16)
+         src = fx.get_iter(fx.rocdl.make_buffer_tensor(x, max_size=False))
+         load = fx.make_copy_atom(fx.rocdl.BufferCopy128b(6), fx.BFloat16)
+-        for j in fx.range_constexpr(vectors):
+-            offset = row * 7168 + (lane + j * threads) * 8
++        for j in fx.range_constexpr(7):
++            offset = row * 7168 + (lane + j * 128) * 8
+             vec = fx.make_view(src + offset, fx.make_layout(8, 1))
+             part = fx.make_fragment_like(vec)
+             fx.copy(load, vec, part)
+             for i in fx.range_constexpr(8):
+                 values[j * 8 + i] = part[i]
+-        for j in fx.range_constexpr(singles):
+-            offset = row * 7168 + ((vectors * 2 + j) * threads + lane) * 4
+-            vec = fx.make_view(src + offset, fx.make_layout(4, 1))
+-            part = fx.make_fragment_like(vec)
+-            small = fx.make_copy_atom(fx.rocdl.BufferCopy64b(6), fx.BFloat16)
+-            fx.copy(small, vec, part)
+-            for i in fx.range_constexpr(4):
+-                values[vectors * 8 + j * 4 + i] = part[i]
+-        scale = _row_scale(values, waves, scratch, lds, width, 1, 1)
+-        packed = _pack(values, scale, width)
+-        for j in fx.range_constexpr(vectors):
+-            offset = row * (7168 // 4) + (lane + j * threads) * 2
++        scale = _row_scale(values, 4, scratch, lds, 56, 1, 1)
++        packed = _pack(values, scale, 56)
++        for j in fx.range_constexpr(7):
++            offset = row * (7168 // 4) + (lane + j * 128) * 2
+             dst = fx.make_view(fx.get_iter(packed_out) + offset, fx.make_layout(2, 1))
+             pair = fx.make_rmem_tensor(2, fx.Int32)
+             pair[0] = fx.Int32(packed[j * 2])
+             pair[1] = fx.Int32(packed[j * 2 + 1])
+             dst.store(pair.load())
+-        for j in fx.range_constexpr(singles):
+-            offset = row * (7168 // 4) + (vectors * 2 + j) * threads + lane
+-            packed_out[offset] = fx.Int32(packed[vectors * 2 + j])
+         token_dst = next_tokens
+         if lane == 0:
+             token_dst[row] = scale
+ 
+     index = fx.block_idx.x
+-    tiles = fx.get_scalar(a.shape[0]) // tile.group_tile_m * 9
++    tiles = fx.get_scalar(a.shape[0]) // 128 * 9
+     if index < tiles:
+         project(index)
+     else:
+@@ -731,13 +711,10 @@
+     params: fx.Constexpr,
+     stream: fx.Stream,
+ ):
+-    tile = NvFp4GemmConfig(*params)
+-    blocks = fx.get_scalar(a.shape[0]) // tile.group_tile_m * 9 + fx.get_scalar(
+-        x.shape[0]
+-    )
++    blocks = fx.get_scalar(a.shape[0]) // 128 * 9 + fx.get_scalar(x.shape[0])
+     _project_and_convert(
+         a, weights, scales, factor, tokens, out, x, packed, next_tokens, params
+-    ).launch(grid=(blocks, 1, 1), block=(tile.group_threads, 1, 1), stream=stream)
++    ).launch(grid=(blocks, 1, 1), block=(128, 1, 1), stream=stream)
+ 
+ 
+ _overlap_cache: dict[tuple[torch.device, NvFp4GemmConfig], Callable[..., None]] = {}
+@@ -753,9 +730,7 @@
+     rows: tuple[int, ...],
+ ) -> None:
+     """Project each prepared chunk while converting the next chunk."""
+-    mixed = overlap_tile(x.shape[0]) or config
+-    assert sum(rows) == x.shape[0]
+-    assert all(r % mixed.group_tile_m == 0 for r in rows[:-1])
++    assert sum(rows) == x.shape[0] and all(r % 128 == 0 for r in rows[:-1])
+     first = rows[0]
+     prepared = quantize_or_dot(x[:first], weight, scales, factor, out[:first], 16, 0)
+     assert prepared is not None
+@@ -770,9 +745,9 @@
+         for chunk_sizes in (rows[1::2], rows[2::2])
+         if chunk_sizes
+     ]
+-    params = _tile_params(mixed)
++    params = _tile_params(config)
+     stream = fx.Stream(torch.cuda.current_stream(x.device))
+-    key = (x.device, mixed)
++    key = (x.device, config)
+     compiled = _overlap_cache.get(key)
+     start = 0
+     for i, size in enumerate(rows[1:]):
+@@ -792,9 +767,11 @@
+             next_tokens,
+         )
+         if compiled is None:
+-            assert mixed.group_tile_n == 64 and mixed.group_threads in (128, 256)
+-            assert mixed.wave_groups_m == mixed.wave_groups_n == 1
+-            assert mixed.workgroup_split_k == mixed.split_k == 1
++            # The mixed grid assigns one unsplit 128×64 tile to 128 threads.
++            assert (config.group_tile_m, config.group_tile_n) == (128, 64)
++            assert config.group_threads == 128
++            assert config.wave_groups_m == config.wave_groups_n == 1
++            assert config.workgroup_split_k == config.split_k == 1
+             tensors = [
+                 flyc.from_torch_tensor(v, use_32bit_stride=True).mark_shape_dynamic(0)
+                 for v in args

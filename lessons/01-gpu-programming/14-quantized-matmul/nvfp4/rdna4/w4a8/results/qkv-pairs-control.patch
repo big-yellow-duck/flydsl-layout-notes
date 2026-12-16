@@ -1,0 +1,18 @@
+--- a/activation.py
++++ b/activation.py
+@@ -420,14 +420,8 @@
+     if fx.const_expr(packed_scales and columns != 96):
+         prefetched = load_scales(first_col)
+     narrow = n <= 640
+-    # At K=4096 partially filled batches of 32 workgroups between
+-    # 5K and 8K columns can lose more than the packed reduction saves.
+     packed_max = columns == 32 and (
+-        rows == 8
+-        or width == 256
+-        or (k == 3840 and n >= 6144)
+-        or (k == 4096 and n >= 4352 and (n <= 5120 or n >= 8192 or (-n) % 1024 <= 256))
+-        or (k in (5120, 6144) and n >= 1024)
++        rows == 8 or width == 256 or (k in (5120, 6144) and n >= 1024)
+     )
+     scale = _row_scale(
+         x, waves, peaks, lds, width, rows, 8 if narrow else 1, packed_max

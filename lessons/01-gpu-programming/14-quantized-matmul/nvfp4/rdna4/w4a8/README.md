@@ -6,9 +6,11 @@ This path ports the [RDNA 3 repacked WMMA kernel](../../rdna3/w4a16/06-repacked-
 
 [Large batches](01-fused-matmul/results/large/README.md) compare tuned WMMA and BF16 torch.mm through M=8196, including activation conversion and checkpoint preparation.
 
+[vLLM selector tuning](results/selector.md) compares the [initial selector](results/README.md) with the tuned schedules on 19 model projections at 21 token counts. It measures the FP8 core and the complete BF16-input layer separately. The [KV-A prefill comparison](results/mixed.md) includes the [full BF16 layer results](results/mixed-tables.md) for both FlyDSL versions. The [two-buffer follow-up](results/reuse.md) retests the 21 KV-A cases after reducing temporary storage. The [split-K read comparison](results/hints.md) measures three MLP down projections at every M from 32 through 65. The [96-row comparison](results/medium.md) fills in every M from 65 through 96 for 17 projections and follows SmolLM2 down through M=129. The [two- and four-row comparison](results/short.md) measures fused WMMA at M=2–4 on DeepSeek KV-A and SmolLM2 down. The [packed BF16 comparison](results/packed-max.md) extends 32-column fusion to M=5–16 on seven catalog projections.
+
 Continue to [02 · Packed FP8 dot GEMV](02-packed-dot-gemv/README.md) to split K across lanes and [compare the two kernels at M=1–16](02-packed-dot-gemv/results/README.md).
 
-On gfx1201, lessons 04–07 use [two WMMA launches at M=8196](../../../../../../experiments/nvfp4-rdna4/README.md#row-splitting-at-m8196) for down and gate. The main grid handles 8192 rows and a skinny tile handles the last four. Both launches share the prepared panels. [Lesson 07](07-single-pass-repack/README.md#count-the-launches) shows how to request the tuned single-launch alternative.
+On gfx1201, lessons 04–08 use [two WMMA launches at M=8196](../../../../../../experiments/nvfp4-rdna4/README.md#row-splitting-at-m8196) for down and gate. The main grid handles 8192 rows and a skinny tile handles the last four. Both launches share the prepared panels. [Lesson 07](07-single-pass-repack/README.md#count-the-launches) shows how to request the tuned single-launch alternative.
 
 ## Optimize the fused WMMA path
 
@@ -21,8 +23,9 @@ Resume from lesson 01 for the following experiments. Lesson 02 remains the small
 | [05 · Double-buffered LDS](05-double-buffered-lds/README.md) | Two slots reduced down projection time at M=512 with K32. Use `lds_buffers` to compare one and two slots. |
 | [06 · Tune stage depth](06-tune-stages/README.md) | One K64 slot with paired loads beat both K32 options at M=512. |
 | [07 · Single-pass repack](07-single-pass-repack/README.md) | Writing both panels in one GPU pass cut raw checkpoint to output time by about 6× at M=128. |
+| [08 · LDS tuning](08-lds-tuning/README.md) | Compact XOR reduced end-to-end down latency by 5.20% at M=256 on the same tile. Retuning the tile saved 5.68% at M=512. |
 
-All five WMMA lessons [derive weight load width from the schedule](01-fused-matmul/README.md#automatic-weight-loads). The [per-lesson R9700 sweeps](../../../../../../experiments/nvfp4-rdna4/auto-width/course/README.md) compare each kernel with its earlier presets. The [thread-count comparison](../../../../../../experiments/nvfp4-rdna4/auto-width/README.md) and [width search](../../../../../../experiments/nvfp4-rdna4/auto-width/retune/README.md) explain the 64-bit LDS fallback.
+All six WMMA lessons [derive weight load width from the schedule](01-fused-matmul/README.md#automatic-weight-loads). The [per-lesson R9700 sweeps](../../../../../../experiments/nvfp4-rdna4/auto-width/course/README.md) compare each kernel with its earlier presets. The [thread-count comparison](../../../../../../experiments/nvfp4-rdna4/auto-width/README.md) and [width search](../../../../../../experiments/nvfp4-rdna4/auto-width/retune/README.md) explain the 64-bit LDS fallback.
 
 [Wider direct weight loads](../../../../../../experiments/nvfp4-rdna4/lanes/README.md) matched small-M throughput after tuning and slowed large gate projections. All WMMA lessons keep the original panel layout.
 

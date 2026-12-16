@@ -1,0 +1,36 @@
+--- a/config.py
++++ b/config.py
+@@ -231,6 +231,11 @@
+     # The unmerged gate has its own row traversal. Merged gate/up uses the
+     # actual output width and follows the same grid rules as other MLPs.
+     gate = (n, k) == (17408, 5120)
++    if (n, k) == (5120, 17408):
++        if m == 48:
++            return NvFp4GemmConfig(32, 64, 64, 1, 4, lds_mode="lanes")
++        if m == 96:
++            return NvFp4GemmConfig(96, 64, 64, 2, 2)
+     if not gate and k >= 2048 and k % 256 == 0 and n % 32 == 0:
+         return _aligned(m, n, k)
+ 
+--- a/wmma.py
++++ b/wmma.py
+@@ -914,17 +914,12 @@
+     # Prime one stage, then prefetch the next stage before consuming the current one.
+     # Equal ceiling-counted slots cover K once. Surplus stages load zeros.
+     tiles_per_split = fx.ceildiv(k, STAGE_K * SPLIT_K * WORKGROUP_SPLIT_K).value
+-    # Let each pair of K partitions read adjacent stages on 64-row tiles.
+-    # The LDS pipeline still advances by one local stage on each iteration.
+-    striped = SPLIT_K == 2 and GROUP_TILE_M == 64 and WORKGROUP_SPLIT_K == 1
+-    stage_stride = SPLIT_K if striped else 1
+-    partition = split_id * WORKGROUP_SPLIT_K + workgroup_split
+-    initial_tile_k = partition if striped else partition * tiles_per_split
++    initial_tile_k = (split_id * WORKGROUP_SPLIT_K + workgroup_split) * tiles_per_split
+     load_stage(initial_tile_k)
+     publish_stage(0)
+ 
+     def advance(relative_tile, slot_tile):
+-        load_stage(initial_tile_k + relative_tile * stage_stride)
++        load_stage(initial_tile_k + relative_tile)
+         compute_stage(_lds_slot(slot_tile - 1, LDS_BUFFERS))
+         if fx.const_expr(LDS_BUFFERS == 1):
+             lds_barrier()

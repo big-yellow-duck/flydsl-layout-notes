@@ -1,0 +1,131 @@
+--- a/activation.py
++++ b/activation.py
+@@ -225,16 +225,7 @@
+             column = col % 64 + offset
+             total = fx.Float32(0.0)
+             for part in fx.range_constexpr(lanes):
+-                if fx.const_expr(
+-                    columns == 16
+-                    and n <= 1024
+-                    and k % 512 == 0
+-                    and k <= (6144 if n < 256 else 8192)
+-                ):
+-                    # Four consecutive K16 groups occupy one packed K64 panel.
+-                    source = lane // lanes * lanes + part
+-                else:
+-                    source = lane // lanes + part * groups
++                source = lane // lanes + part * groups
+                 group = wave * 32 + source
+                 if fx.const_expr(k % (width * 32)):
+                     # Padded activations are zero. Redirect their weight loads.
+@@ -271,9 +262,9 @@
+     return fx.make_view(fx.get_iter(buf), fx.make_layout((1, count), (1, 1)))
+ 
+ 
+-def _load_word(view, index, cache):
++def _load_word(view, index):
+     word = fx.make_rmem_tensor(1, fx.Int32)
+-    load = fx.make_copy_atom(fx.rocdl.BufferCopy32b(cache), fx.Int32)
++    load = fx.make_copy_atom(fx.rocdl.BufferCopy32b(6), fx.Int32)
+     fx.copy(load, fx.slice(view, (None, index)), word)
+     return fx.Int32(word[0])
+ 
+@@ -325,7 +316,6 @@
+         .view(fx.make_layout((waves, 16, band), (16 * band, band, 1)))
+     )
+ 
+-    ba_tile = n == 96 and columns == 16
+     # With eight rows, lanes r and r+8 convert alternating K16 groups.
+     # Lanes 16..31 handle the second K8 half of the same groups.
+     row = pos % rows
+@@ -333,28 +323,19 @@
+     x.fill(0)
+     if row < m:
+         first = wave * groups * stride + pos // rows
+-        if fx.const_expr(ba_tile):
+-            src_iter = fx.get_iter(fx.rocdl.make_buffer_tensor(a, max_size=False))
+-            load_op = fx.rocdl.BufferCopy128b(6)
+-        else:
+-            src_iter = fx.get_iter(a)
+-            load_op = fx.UniversalCopy(128)
+-        start = src_iter + (row + first_row) * k + first * 16 + half * 8
+-        load = fx.make_copy_atom(load_op, fx.BFloat16)
++        start = fx.get_iter(a) + (row + first_row) * k + first * 16 + half * 8
++        load = fx.make_copy_atom(fx.UniversalCopy(128), fx.BFloat16)
+         for part in fx.range_constexpr(groups):
+             src = fx.make_view(start + part * 16 * stride, fx.make_layout(8, 1))
+             values = fx.make_fragment_like(src)
+             fx.copy(load, src, values)
+             for i in fx.range_constexpr(8):
+                 x[part * 8 + i] = values[i]
+-    # Retain the 48-column panels in cache for reuse across row tiles.
+-    cache = 0 if columns == 48 else 6
+-    buffer_words = (
+-        ba_tile
+-        or (n >= 4096 and 3072 <= k <= 6144)
+-        or (columns in (32, 48) and k in (5120, 7168))
++    # Stream words that are consumed once per workgroup.
++    stream_words = (n >= 4096 and 3072 <= k <= 6144) or (
++        columns in (32, 48) and k in (5120, 7168)
+     )
+-    if fx.const_expr(buffer_words):
++    if fx.const_expr(stream_words):
+         padded_n = (n + 63) // 64 * 64
+         weight_view = _word_buffer(weights, padded_n * k // 8)
+         scale_view = _word_buffer(scales, padded_n * k // 64)
+@@ -373,8 +354,8 @@
+                     idx = tile_panel * 64 + column % 64 + pos
+                 else:
+                     idx = panel * 64 + col % 64 + pos + j * 16
+-                if fx.const_expr(buffer_words):
+-                    scale_words[p * tiles + j] = _load_word(scale_view, idx, cache)
++                if fx.const_expr(stream_words):
++                    scale_words[p * tiles + j] = _load_word(scale_view, idx)
+                 else:
+                     scale_words[p * tiles + j] = scales[idx]
+         return scale_words
+@@ -427,8 +408,8 @@
+                     idx = (panel * 256 + (column % 64 + pos) * 4 + group % 4) * 2 + half
+                 else:
+                     idx = (index + j * 64) * 2 + half
+-                if fx.const_expr(buffer_words):
+-                    word = fx.Uint32(_load_word(weight_view, idx, cache))
++                if fx.const_expr(stream_words):
++                    word = fx.Uint32(_load_word(weight_view, idx))
+                 else:
+                     word = fx.Uint32(weights[idx])
+                 right.store(_decode_word(word).load())
+@@ -524,11 +505,7 @@
+     stream: fx.Stream,
+ ):
+     if fx.const_expr(columns >= 16 and width > 16):
+-        rows = (
+-            16
+-            if k == 2048 or columns in (32, 48, 96) or (n == 96 and width == 160)
+-            else 8
+-        )
++        rows = 16 if k == 2048 or columns in (32, 48, 96) else 8
+         waves = k // (width * (32 // rows))
+         blocks_m = (
+             fx.get_scalar(fx.ceil_div(fx.get_scalar(a.shape[0]), rows))
+--- a/config.py
++++ b/config.py
+@@ -392,13 +392,11 @@
+             if k == 3840:
+                 return 96, 32
+     if n == 96 and k == 5120:
+-        # Six N16 workgroups per row tile. Double the rows per tile
+-        # after five eight-row tiles, then cover more columns.
+-        if 11 <= m <= 40:
+-            return 64, 16
+-        if 41 <= m <= 80:
+-            return 160, 16
+-        if 81 <= m <= 160:
++        if 11 <= m <= 16:
++            return 80, 16
++        # As the number of row blocks grows, use fewer column blocks
++        # to avoid converting each activation three times.
++        if 33 <= m <= 160:
+             return 128, 32
+         if 161 <= m <= 256:
+             return 128, 48

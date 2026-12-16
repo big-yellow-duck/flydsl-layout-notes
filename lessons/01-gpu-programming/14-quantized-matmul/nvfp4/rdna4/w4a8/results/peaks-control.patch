@@ -1,0 +1,67 @@
+--- a/activation.py
++++ b/activation.py
+@@ -71,7 +71,6 @@
+     parts: fx.Constexpr,
+     packed_max: fx.Constexpr,
+     spread: fx.Constexpr,
+-    compact: fx.Constexpr = False,
+ ):
+     if fx.const_expr(packed_max):
+         mx = _packed_max(x, width)
+@@ -99,23 +98,12 @@
+         row = fx.thread_idx.x % rows
+         leader = lane < rows
+     if leader:
+-        wave = fx.thread_idx.x // 32
+-        if fx.const_expr(compact):
+-            # The largest magnitude is itself a BF16 input magnitude.
+-            scratch[row * waves + wave] = mx.to(fx.BFloat16)
+-        else:
+-            scratch[wave * rows + row] = mx
++        scratch[fx.thread_idx.x // 32 * rows + row] = mx
+     fx.barrier(address_spaces=lds_spaces, scope=gpu.BarrierScope.Workgroup)
+     # Match the E4M3 scaling floor in dynamic_per_token_scaled_fp8_quant.
+     peak = fx.Float32(1.0 / 512.0)
+-    if fx.const_expr(compact):
+-        values = fx.make_view(
+-            fx.get_iter(scratch) + row * waves, fx.make_layout(waves, 1)
+-        )
+-        peak = _maximum(peak, _packed_max(values, waves))
+-    else:
+-        for i in fx.range_constexpr(waves):
+-            peak = _maximum(peak, fx.Float32(scratch[i * rows + row]))
++    for i in fx.range_constexpr(waves):
++        peak = _maximum(peak, fx.Float32(scratch[i * rows + row]))
+     return peak / fx.Float32(448.0)
+ 
+ 
+@@ -409,10 +397,8 @@
+     first_col = fx.block_idx.x * columns
+     shared = fx.SharedAllocator()
+     lds = ir.ArrayAttr.get([ir.Attribute.parse("#gpu.address_space<workgroup>")])
+-    compact = (rows == 16 and waves == 28) or (spread and width == 112)
+-    peak_type = fx.BFloat16 if compact else fx.Float32
+     peaks = (
+-        shared.allocate(fx.Array[peak_type, waves * rows, 16])
++        shared.allocate(fx.Array[fx.Float32, waves * rows, 16])
+         .peek()
+         .view(fx.make_layout(waves * rows, 1))
+     )
+@@ -507,16 +493,7 @@
+         or (k in (5120, 6144) and n >= 1024)
+     )
+     scale = _row_scale(
+-        x,
+-        waves,
+-        peaks,
+-        lds,
+-        width,
+-        rows,
+-        8 if narrow else 1,
+-        packed_max,
+-        spread,
+-        compact,
++        x, waves, peaks, lds, width, rows, 8 if narrow else 1, packed_max, spread
+     )
+     if leader:
+         tokens[row] = scale

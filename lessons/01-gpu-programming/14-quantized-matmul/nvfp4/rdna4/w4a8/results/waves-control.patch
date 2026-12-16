@@ -1,0 +1,140 @@
+--- a/activation.py
++++ b/activation.py
+@@ -69,7 +69,6 @@
+     rows: fx.Constexpr,
+     parts: fx.Constexpr,
+     packed_max: fx.Constexpr,
+-    spread: fx.Constexpr,
+ ):
+     if fx.const_expr(packed_max):
+         mx = _packed_max(x, width)
+@@ -85,18 +84,11 @@
+         mx = fx.Float32(maxima[0])
+         for i in fx.range_constexpr(parts - 1):
+             mx = _maximum(mx, fx.Float32(maxima[i + 1]))
+-    lane = fx.thread_idx.x % 32
+-    if fx.const_expr(spread):
+-        mx = _maximum(mx, fx.Float32(fx.gpu.shuffle_xor(mx, 4, 32)))
+-        mx = _maximum(mx, fx.Float32(fx.gpu.shuffle_xor(mx, 16, 32)))
+-        row = lane % 4 + lane % 16 // 8 * 4
+-        leader = (lane < 16) & (lane % 8 < 4)
+-    else:
+-        for step in fx.range_constexpr((32 // rows).bit_length() - 1):
+-            mx = _maximum(mx, fx.Float32(fx.gpu.shuffle_xor(mx, rows << step, 32)))
+-        row = fx.thread_idx.x % rows
+-        leader = lane < rows
+-    if leader:
++    # Reduce across the 32 / rows lanes that convert the same row.
++    for step in fx.range_constexpr((32 // rows).bit_length() - 1):
++        mx = _maximum(mx, fx.Float32(fx.gpu.shuffle_xor(mx, rows << step, 32)))
++    row = fx.thread_idx.x % rows
++    if fx.thread_idx.x % 32 < rows:
+         scratch[fx.thread_idx.x // 32 * rows + row] = mx
+     fx.barrier(address_spaces=lds_spaces, scope=gpu.BarrierScope.Workgroup)
+     # Match the E4M3 scaling floor in dynamic_per_token_scaled_fp8_quant.
+@@ -241,7 +233,7 @@
+             zeros.fill(0)
+             dst = fx.make_view(fx.get_iter(counters) + first, fx.make_layout(4, 1))
+             dst.store(zeros.load())
+-    scale = _row_scale(x, waves, scratch, lds, width, 1, 1, False, False)
++    scale = _row_scale(x, waves, scratch, lds, width, 1, 1, False)
+     packed = _pack(x, scale, width)
+     if fx.const_expr(columns == 0):
+         dst = fx.make_view(
+@@ -343,8 +335,7 @@
+     packed_scales = k != 2048 or columns >= 32
+     groups = width // 8
+     stride = 16 // rows
+-    spread = rows == 8 and columns == 32 and (k != 7168 or n <= 640)
+-    slots = rows // 2 if spread else min(rows, 8)
++    slots = rows if rows < 8 else 8
+     t = fx.thread_idx.x
+     wave, lane = t // 32, t % 32
+     pos, half = lane % 16, lane // 16
+@@ -372,20 +363,13 @@
+     )
+ 
+     ba_tile = n == 96 and columns == 16
+-    # Map eight rows to WMMA rows 0-3 and 8-11. Each half-wave now
+-    # accumulates four slots and the lanes four apart exchange K16 groups.
+-    if fx.const_expr(spread):
+-        row = pos % 4 + pos // 8 * 4
+-        first_group = pos % 8 // 4
+-        leader = (t < 16) & (pos % 8 < 4)
+-    else:
+-        row = pos % rows
+-        first_group = pos // rows
+-        leader = t < rows
++    # Lanes spaced rows apart convert successive K16 groups.
++    # Lanes 16..31 handle the second K8 half of the same groups.
++    row = pos % rows
+     x = fx.make_rmem_tensor(width, fx.BFloat16)
+     x.fill(0)
+     if row < m:
+-        first = wave * groups * stride + first_group
++        first = wave * groups * stride + pos // rows
+         if fx.const_expr(ba_tile):
+             src_iter = fx.get_iter(fx.rocdl.make_buffer_tensor(a, max_size=False))
+             load_op = fx.rocdl.BufferCopy128b(6)
+@@ -446,9 +430,9 @@
+         or (k in (5120, 6144) and n >= 1024)
+     )
+     scale = _row_scale(
+-        x, waves, peaks, lds, width, rows, 8 if narrow else 1, packed_max, spread
++        x, waves, peaks, lds, width, rows, 8 if narrow else 1, packed_max
+     )
+-    if leader:
++    if t < rows:
+         tokens[row] = scale
+     packed = _pack(x, scale, width, narrow or (k == 8192 and width == 256))
+ 
+@@ -481,7 +465,7 @@
+                 value = fx.Uint32(packed[part // stride * 2 + i])
+                 if fx.const_expr(part % stride):
+                     value = fx.Uint32(
+-                        fx.gpu.shuffle_xor(value, (part % stride) * slots, 32)
++                        fx.gpu.shuffle_xor(value, (part % stride) * rows, 32)
+                     )
+                 pair[i] = value
+             left.store(pair.load().bitcast(fx.Float8E4M3FN))
+@@ -551,8 +535,9 @@
+         else:
+             for j in fx.range_constexpr(tiles):
+                 for i in fx.range_constexpr(slots):
+-                    target = half * slots + i if spread else fx.get_scalar(coords[i][0])
+-                    partials[wave, target, pos + 16 * j] = total[slots * j + i]
++                    partials[wave, fx.get_scalar(coords[i][0]), pos + 16 * j] = total[
++                        slots * j + i
++                    ]
+             fx.barrier(address_spaces=lds, scope=gpu.BarrierScope.Workgroup)
+             # A pass can end partway through a row with 48 columns.
+             threads = waves * 32
+@@ -767,7 +752,7 @@
+             fx.copy(small, vec, part)
+             for i in fx.range_constexpr(4):
+                 values[vectors * 8 + j * 4 + i] = part[i]
+-        scale = _row_scale(values, waves, scratch, lds, width, 1, 1, False, False)
++        scale = _row_scale(values, waves, scratch, lds, width, 1, 1, False)
+         packed = _pack(values, scale, width)
+         for j in fx.range_constexpr(vectors):
+             offset = row * (7168 // 4) + (lane + j * threads) * 2
+--- a/wmma.py
++++ b/wmma.py
+@@ -977,16 +977,7 @@
+ 
+     # Drain the last published stage.
+     compute_stage(_lds_slot(tiles_per_split - 1, LDS_BUFFERS))
+-    # No later stage writes to LDS. Keep the scheduling barrier on
+-    # narrow grids and when K does not cover full groups of four stages.
+-    skip_barrier = (
+-        (GROUP_TILE_M, STAGE_K, WAVES_M, WAVES_N, SPLIT_K) == (64, 128, 1, 4, 1)
+-        and 5120 < n <= 12288
+-        and k >= 4096
+-        and k % 512 == 0
+-    )
+-    if fx.const_expr(not skip_barrier):
+-        lds_barrier()
++    lds_barrier()
+ 
+     def store_output():
+         if fx.const_expr(striped):

@@ -1,0 +1,88 @@
+--- a/wmma.py
++++ b/wmma.py
+@@ -208,22 +208,8 @@
+     return a_group_staging_view, b_group_staging_view
+ 
+ 
+-def _short_qkv(config, n, k):
+-    return (
+-        config.group_tile_m == 64
+-        and config.group_tile_n == 64
+-        and config.stage_k == 128
+-        and config.waves_per_group_n == 4
+-        and config.right_cache_modifier == 5
+-        and 4096 < n < 8192
+-        and k == 2048
+-    )
+-
+-
+ def _packed_lds_scales(config, n, k, fence):
+-    """Use aligned words for four K16 scales on selected WMMA tiles."""
+-    if config.group_tile_m == 128:
+-        return fence == "pair"
++    """Use aligned words for four K16 scales on selected 64-row tiles."""
+     if config.group_tile_m != 64 or config.right_in_registers:
+         return False
+     if config.workgroup_split_k == 2:
+@@ -235,8 +221,6 @@
+     if config.waves_per_group_n == 2:
+         return fence == "pair"
+     # Match the cache policies for a single row tile.
+-    if _short_qkv(config, n, k):
+-        return True
+     if config.right_cache_modifier != (5 if n >= 24576 else 1):
+         return False
+     if config.split_k == 2:
+@@ -246,19 +230,6 @@
+ 
+ def _fence_wmma(config, n, k):
+     """Choose the scheduling boundary within a K16 step at compile time."""
+-    # Keep two K16 steps together on full-height, unsplit QKV and MLP tiles.
+-    if (
+-        config.group_tile_m == 128
+-        and config.group_tile_n == 64
+-        and config.stage_k == 128
+-        and config.split_k == 1
+-        and config.right_cache_modifier == 5
+-        and (
+-            (6144 <= n <= 8192 and 3840 <= k <= 4352)
+-            or (n > 8192 and 3072 <= k <= 5120)
+-        )
+-    ):
+-        return "pair"
+     if config.right_cache_modifier != 1 or config.split_k != 1:
+         return None
+     rows = config.group_tile_m
+@@ -963,21 +934,19 @@
+ 
+     # These compiler fences leave wave synchronization to the LDS barriers.
+     fence = _fence_wmma(config, n, k)
+-    # Reverse independent updates within each eight-register fragment.
+-    reverse_fragment = _short_qkv(config, n, k) or (
+-        RIGHT_CACHE_MODIFIER == 1
+-        and (
+-            GROUP_TILE_M,
+-            STAGE_K,
+-            WAVES_N,
+-            K_UNROLL,
+-        )
+-        == (64, 64, 4, 2)
+-    )
++    # On the unrolled K64 tile, schedule the eight independent scale
++    # updates in each WMMA fragment from the last register to the first.
++    reverse_fragment = RIGHT_CACHE_MODIFIER == 1 and (
++        GROUP_TILE_M,
++        STAGE_K,
++        WAVES_N,
++        K_UNROLL,
++    ) == (64, 64, 4, 2)
+ 
+-    # On 128-row tiles, read each word on demand to shorten its lifetime.
++    # With multiple columns per lane, preload their scales together.
++    # Otherwise read a word as needed and select its byte during conversion.
+     packed_lds = _packed_lds_scales(config, n, k, fence)
+-    preload = packed_lds and GROUP_TILE_M == 64 and B_COLUMNS_PER_THREAD > 1
++    preload = packed_lds and B_COLUMNS_PER_THREAD > 1
+     words_per_column = REPACKED_K_GROUPS // 4
+ 
+     def compute_stage(buffer):

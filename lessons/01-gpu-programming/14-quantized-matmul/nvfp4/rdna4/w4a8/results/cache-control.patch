@@ -1,0 +1,80 @@
+--- a/activation.py
++++ b/activation.py
+@@ -442,15 +442,8 @@
+                 x[part * 8 + i] = values[i]
+     # Retain the 48-column panels in cache for reuse across row tiles.
+     cache = 0 if columns == 48 else 6
+-    # These narrow grids read each K64 panel in just one row tile.
+-    short = (k == 8192 and rows == 4 and n >= 1024) or (k == 2048 and rows == 8)
+-    if fx.const_expr(short):
+-        cache = 1
+-    if fx.const_expr(k == 7168 and columns == 32 and n <= 1024):
+-        cache = 5
+     buffer_words = (
+-        short
+-        or ba_tile
++        ba_tile
+         or (n >= 4096 and 3072 <= k <= 6144)
+         or (columns in (32, 48) and k in (5120, 7168))
+     )
+--- a/config.py
++++ b/config.py
+@@ -208,11 +208,15 @@
+     # Aim for at least 128 workgroups on a single row tile. Global
+     # reduction pays off when K is deep enough to amortize the scratch.
+     split_k = 1
++    split_cache = 6
+     if m <= 64:
+         if n <= 2048:
+             split_k = 4
+         elif n <= 5120 and k >= 6144:
+             split_k = 2
++            # Use the same weight and scale hint across both split-K row tiles.
++            if bf16_conversion and n % 64 == 0 and n >= 4096 and 13312 <= k <= 17408:
++                split_cache = 4
+     if m <= 64 and n % 64 == 0:
+         mid = 4608 <= n <= 5120
+         # Global split-K pays off here when conversion covers the clear.
+@@ -256,7 +260,7 @@
+                 k_unroll=1,
+                 left_in_registers=False,
+                 lds_mode="swizzle",
+-                right_cache_modifier=6,
++                right_cache_modifier=split_cache,
+             )
+         # Near 256 workgroups, let each wave cover all rows and 16
+         # columns. Unroll two K64 stages to limit LDS usage.
+@@ -333,7 +337,7 @@
+             k_unroll=1,
+             left_in_registers=False,
+             lds_mode="swizzle",
+-            right_cache_modifier=6 if cache else 0,
++            right_cache_modifier=split_cache if cache else 0,
+         )
+     rows = 64 if m <= 64 else 128
+     depth = 64 if m <= 64 and k <= 3072 else 128
+@@ -378,23 +382,7 @@
+     # actual output width and follows the same grid rules as other MLPs.
+     gate = (n, k) == (17408, 5120)
+     if not gate and k >= 2048 and k % 256 == 0 and n % 32 == 0:
+-        tile = _aligned(m, n, k, bf16_conversion)
+-        if not bf16_conversion or n < 2048 or n % 64:
+-            return tile
+-        # Use non-temporal reads for a single row tile. Wider grids and
+-        # deep reductions favor mixed temporal and non-temporal reads.
+-        if 16 < m <= 64:
+-            wide = n >= (30720 if m <= 32 else 20480)
+-            return replace(tile, right_cache_modifier=5 if wide else 1)
+-        if 64 < m <= 96 and tile.right_cache_modifier == 6:
+-            return replace(tile, right_cache_modifier=1)
+-        if (
+-            m <= 128
+-            or (m <= 512 and 12288 <= k <= 17408)
+-            or (1024 <= m <= 1280 and n <= 8192 and k <= 8192)
+-        ):
+-            return replace(tile, right_cache_modifier=5)
+-        return tile
++        return _aligned(m, n, k, bf16_conversion)
+ 
+     if m <= 16:
+         return NvFp4GemmConfig(

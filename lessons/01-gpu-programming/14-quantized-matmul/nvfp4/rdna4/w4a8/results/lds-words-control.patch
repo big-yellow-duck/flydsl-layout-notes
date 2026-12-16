@@ -1,0 +1,107 @@
+--- a/wmma.py
++++ b/wmma.py
+@@ -45,12 +45,12 @@
+     return decoded
+ 
+ 
+-def _scale_value(word, byte=0):
++def _scale_value(byte):
+     return fx.Float32(
+         llvm.call_intrinsic(
+             fx.Float32.ir_type,
+             "llvm.amdgcn.cvt.f32.fp8",
+-            [word.ir_value(), fx.Int32(byte).ir_value()],
++            [byte.ir_value(), fx.Int32(0).ir_value()],
+             [],
+             [],
+         )
+@@ -208,26 +208,6 @@
+     return a_group_staging_view, b_group_staging_view
+ 
+ 
+-def _packed_lds_scales(config, n, k, fence):
+-    """Use aligned words for four K16 scales on selected 64-row tiles."""
+-    if config.group_tile_m != 64 or config.right_in_registers:
+-        return False
+-    if config.workgroup_split_k == 2:
+-        return (
+-            fence == "scale" and config.stage_k == 64 and 6144 < n <= 7168 and k >= 3072
+-        )
+-    if config.stage_k != 128 or config.group_tile_n != 64:
+-        return False
+-    if config.waves_per_group_n == 2:
+-        return fence == "pair"
+-    # Match the cache policies for a single row tile.
+-    if config.right_cache_modifier != (5 if n >= 24576 else 1):
+-        return False
+-    if config.split_k == 2:
+-        return k >= 6144
+-    return 3072 <= k <= 8192 and (5120 < n <= 12288 or n >= 24576)
+-
+-
+ def _fence_wmma(config, n, k):
+     """Choose the scheduling boundary within a K16 step at compile time."""
+     if config.right_cache_modifier != 1 or config.split_k != 1:
+@@ -943,31 +923,7 @@
+         K_UNROLL,
+     ) == (64, 64, 4, 2)
+ 
+-    # With multiple columns per lane, preload their scales together.
+-    # Otherwise read a word as needed and select its byte during conversion.
+-    packed_lds = _packed_lds_scales(config, n, k, fence)
+-    preload = packed_lds and B_COLUMNS_PER_THREAD > 1
+-    words_per_column = REPACKED_K_GROUPS // 4
+-
+     def compute_stage(buffer):
+-        if fx.const_expr(packed_lds):
+-            scale_base = (
+-                fx.get_iter(scale_stage)
+-                + (staging_group + buffer * groups_per_slot) * scale_count
+-            )
+-        if fx.const_expr(preload):
+-            scale_words = fx.make_rmem_tensor(
+-                B_COLUMNS_PER_THREAD * words_per_column, fx.Int32
+-            )
+-            for col in fx.range_constexpr(B_COLUMNS_PER_THREAD):
+-                column = b_first_column + col * MMA_N * WAVES_N
+-                view = fx.make_view(
+-                    scale_base + column * REPACKED_K_GROUPS,
+-                    fx.make_layout(REPACKED_K_GROUPS, 1),
+-                )
+-                packed = view.load().bitcast(fx.Int32)
+-                for w in fx.range_constexpr(words_per_column):
+-                    scale_words[col * words_per_column + w] = packed[w]
+         for inner_k in fx.range_constexpr(STAGE_K // MMA_K):
+             if fx.const_expr(LEFT_IN_REGISTERS):
+                 # Keep the three inner axes that match a_r_tile. The outer
+@@ -996,23 +952,14 @@
+             ):
+                 fx.rocdl.sched_barrier(0)
+             for col in fx.range_constexpr(B_COLUMNS_PER_THREAD):
+-                column = b_first_column + col * MMA_N * WAVES_N
+-                if fx.const_expr(packed_lds):
+-                    if fx.const_expr(preload):
+-                        word = scale_words[col * words_per_column + inner_k // 4]
+-                    else:
+-                        offset = column * REPACKED_K_GROUPS + (inner_k // 4) * 4
+-                        view = fx.make_view(scale_base + offset, fx.make_layout(4, 1))
+-                        word = view.load().bitcast(fx.Int32)[0]
+-                    block_scale = _scale_value(fx.Int32(word), inner_k % 4)
++                if fx.const_expr(RIGHT_IN_REGISTERS):
++                    byte = current_scales[col * REPACKED_K_GROUPS + inner_k]
+                 else:
+-                    if fx.const_expr(RIGHT_IN_REGISTERS):
+-                        byte = current_scales[col * REPACKED_K_GROUPS + inner_k]
+-                    else:
+-                        byte = scale_stage[
+-                            staging_group + buffer * groups_per_slot, column, inner_k
+-                        ]
+-                    block_scale = _scale_value(fx.Uint8(byte).to(fx.Int32))
++                    column = b_first_column + col * MMA_N * WAVES_N
++                    byte = scale_stage[
++                        staging_group + buffer * groups_per_slot, column, inner_k
++                    ]
++                block_scale = _scale_value(fx.Uint8(byte).to(fx.Int32))
+                 piece = fx.make_rmem_tensor((8, slots_per_column // 8, 1), fx.Float32)
+                 piece.fill(0)
+                 b_piece = fx.make_rmem_tensor((8, 1, 1), fx.Float8E4M3FN)

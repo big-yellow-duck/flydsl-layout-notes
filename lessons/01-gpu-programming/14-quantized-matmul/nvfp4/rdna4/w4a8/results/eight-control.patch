@@ -1,0 +1,177 @@
+--- a/activation.py
++++ b/activation.py
+@@ -26,8 +26,8 @@
+     for i in fx.range_constexpr(width):
+         v = x[i].to(fx.Float32)
+         mx = _maximum(mx, fx.Float32(math.absf(v.ir_value())))
+-    # WMMA converts one row with two or four lanes. Dot uses all 32.
+-    for step in fx.range_constexpr(5 if rows == 1 else 2 if rows == 8 else 1):
++    # WMMA assigns one row to a pair of lanes. Dot uses all 32 lanes.
++    for step in fx.range_constexpr(5 if rows == 1 else 1):
+         mx = _maximum(mx, fx.Float32(fx.gpu.shuffle_xor(mx, rows << step, 32)))
+     row = fx.thread_idx.x % rows
+     if fx.thread_idx.x % 32 < rows:
+@@ -181,21 +181,8 @@
+ 
+ 
+ @flyc.kernel
+-def _short_wmma(
+-    a: fx.Tensor,
+-    out: fx.Tensor,
+-    weights,
+-    scales,
+-    factor,
+-    n: fx.Constexpr,
+-    k: fx.Constexpr,
+-    width: fx.Constexpr,
+-    rows: fx.Constexpr,
+-    waves: fx.Constexpr,
+-):
+-    # One block covers K and all active rows of a 16-column tile.
+-    groups = width // 8
+-    stride = 16 // rows
++def _short_wmma(a: fx.Tensor, out: fx.Tensor, weights, scales, factor, n: fx.Constexpr):
++    # Eight waves split K2048. One block owns all rows of a 16-column tile.
+     t = fx.thread_idx.x
+     wave, lane = t // 32, t % 32
+     pos, half = lane % 16, lane // 16
+@@ -204,64 +191,54 @@
+     shared = fx.SharedAllocator()
+     lds = ir.ArrayAttr.get([ir.Attribute.parse("#gpu.address_space<workgroup>")])
+     peaks = (
+-        shared.allocate(fx.Array[fx.Float32, waves * rows, 16])
++        shared.allocate(fx.Array[fx.Float32, 128, 16])
+         .peek()
+-        .view(fx.make_layout(waves * rows, 1))
++        .view(fx.make_layout(128, 1))
+     )
+     tokens = (
+         shared.allocate(fx.Array[fx.Float32, 16, 16]).peek().view(fx.make_layout(16, 1))
+     )
+     partials = (
+-        shared.allocate(fx.Array[fx.Float32, waves * 256, 16])
++        shared.allocate(fx.Array[fx.Float32, 2048, 16])
+         .peek()
+-        .view(fx.make_layout((waves, 16, 16), (256, 16, 1)))
+-    )
+-
+-    # With eight rows, lanes r and r+8 convert alternating K16 groups.
+-    # Lanes 16..31 handle the second K8 half of the same groups.
+-    row = pos % rows
+-    x = fx.make_rmem_tensor(width, fx.BFloat16)
++        .view(fx.make_layout((8, 16, 16), (256, 16, 1)))
++    )
++
++    # Load the K8 half of each K16 fragment owned by this lane.
++    x = fx.make_rmem_tensor(128, fx.BFloat16)
+     x.fill(0)
+-    if row < m:
+-        first = wave * groups * stride + pos // rows
+-        start = fx.get_iter(a) + row * k + first * 16 + half * 8
++    if pos < m:
++        start = fx.get_iter(a) + pos * 2048 + wave * 256 + half * 8
+         load = fx.make_copy_atom(fx.UniversalCopy(128), fx.BFloat16)
+-        for part in fx.range_constexpr(groups):
+-            src = fx.make_view(start + part * 16 * stride, fx.make_layout(8, 1))
++        for part in fx.range_constexpr(16):
++            src = fx.make_view(start + part * 16, fx.make_layout(8, 1))
+             values = fx.make_fragment_like(src)
+             fx.copy(load, src, values)
+             for i in fx.range_constexpr(8):
+                 x[part * 8 + i] = values[i]
+-    scale = _row_scale(x, waves, peaks, lds, width, rows)
+-    if t < rows:
+-        tokens[row] = scale
+-    packed = _pack(x, scale, width)
++    scale = _row_scale(x, 8, peaks, lds, 128, 16)
++    if t < 16:
++        tokens[pos] = scale
++    packed = _pack(x, scale, 128)
+ 
+     atom = fx.make_mma_atom(fx.rocdl.WMMA(16, 16, 16, fx.Float8E4M3FN, fx.Float32))
+     mma = fx.make_tiled_mma(atom, fx.make_layout((1, 1, 1), (1, 1, 0)))
+     coordinates = fx.make_view(
+         fx.make_int_tuple((0, 0)), fx.make_identity_layout((16, 16))
+     )
+-    coords = mma.thr_slice(lane).partition_C(coordinates)
++    rows = mma.thr_slice(lane).partition_C(coordinates)
+     left = fx.make_rmem_tensor((8, 1, 1), fx.Float8E4M3FN)
+     right = fx.make_fragment_like(left)
+     pair = fx.make_rmem_tensor(2, fx.Uint32)
+     total = fx.make_rmem_tensor((8, 1, 1), fx.Float32)
+     total.fill(0)
+-    for part in fx.range_constexpr(groups * stride):
+-        group = wave * groups * stride + part
+-        index = (
+-            ((col // 64) * (k // 64) + group // 4) * 256
+-            + (col % 64 + pos) * 4
+-            + group % 4
+-        )
++    for part in fx.range_constexpr(16):
++        group = wave * 16 + part
++        index = ((col // 64) * 32 + group // 4) * 256 + (col % 64 + pos) * 4 + group % 4
+         word = fx.Uint32(weights[index * 2 + half])
+         right.store(_decode_word(word).load())
+-        for i in fx.range_constexpr(2):
+-            value = fx.Uint32(packed[part // stride * 2 + i])
+-            if fx.const_expr(part % stride):
+-                value = fx.Uint32(fx.gpu.shuffle_xor(value, 8, 32))
+-            pair[i] = value
++        pair[0] = packed[part * 2]
++        pair[1] = packed[part * 2 + 1]
+         left.store(pair.load().bitcast(fx.Float8E4M3FN))
+         block_scale = _scale_value(fx.Int32(scales[index]) & 255)
+         piece = fx.make_fragment_like(total)
+@@ -271,12 +248,12 @@
+             total[i] = fx.Float32(total[i]) + piece[i] * block_scale
+ 
+     for i in fx.range_constexpr(8):
+-        partials[wave, fx.get_scalar(coords[i][0]), pos] = total[i]
++        partials[wave, fx.get_scalar(rows[i][0]), pos] = total[i]
+     fx.barrier(address_spaces=lds, scope=gpu.BarrierScope.Workgroup)
+     row = t // 16
+     if row < m:
+         result = fx.Float32(0.0)
+-        for w in fx.range_constexpr(waves):
++        for w in fx.range_constexpr(8):
+             result += partials[w, row, pos]
+         result = result * _load_multiplier(factor) * fx.Float32(tokens[row])
+         out[row * n + col + pos] = result.to(fx.BFloat16)
+@@ -296,11 +273,9 @@
+     columns: fx.Constexpr,
+     stream: fx.Stream,
+ ):
+-    if fx.const_expr(columns == 16 and width > 16):
+-        rows = 16 if k == 2048 else 8
+-        waves = k // (width * (32 // rows))
+-        _short_wmma(a, out, weights, scales, factor, n, k, width, rows, waves).launch(
+-            grid=(n // 16, 1, 1), block=(waves * 32, 1, 1), stream=stream
++    if fx.const_expr(width == 128):
++        _short_wmma(a, out, weights, scales, factor, n).launch(
++            grid=(n // 16, 1, 1), block=(256, 1, 1), stream=stream
+         )
+     else:
+         _activation(
+--- a/config.py
++++ b/config.py
+@@ -247,17 +247,9 @@
+     """BF16 values per thread and fused output columns (zero for separate WMMA)."""
+     if not 2048 <= k <= 32768 or k % 256 or m * k >= 2**31:
+         return None
+-    if n >= 1024 and n % 16 == 0:
+-        if k == 2048 and 4 <= m <= 16:
+-            return 128, 16
+-        # Four lanes convert each of eight rows. Use 8 to 16 waves
+-        # to cover the entire reduction without a separate FP8 launch.
+-        if 3 <= m <= 8:
+-            if k == 6144:
+-                return (128 if n >= 4096 and m <= 5 else 96), 16
+-            width = {3072: 96, 3840: 80, 4096: 128, 5120: 160}.get(k)
+-            if width is not None:
+-                return width, 16
++    # At K2048 a 16-column WMMA block can quantize the entire tile in registers.
++    if k == 2048 and 4 <= m <= 16 and n >= 1024 and n % 16 == 0:
++        return 128, 16
+     # A dot workgroup converts the whole row. Keep this replicated work
+     # small on wide grids and use larger column tiles as the grid grows.
+     full_waves = k % 512 == 0

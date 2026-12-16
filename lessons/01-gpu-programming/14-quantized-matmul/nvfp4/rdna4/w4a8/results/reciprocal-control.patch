@@ -1,0 +1,110 @@
+--- a/activation.py
++++ b/activation.py
+@@ -29,25 +29,12 @@
+ 
+ @flyc.jit
+ def _row_scale(
+-    x,
+-    waves: fx.Constexpr,
+-    scratch,
+-    lds_spaces,
+-    width: fx.Constexpr,
+-    rows: fx.Constexpr,
+-    parts: fx.Constexpr,
++    x, waves: fx.Constexpr, scratch, lds_spaces, width: fx.Constexpr, rows: fx.Constexpr
+ ):
+-    # Independent maxima shorten the dependency chain on narrow WMMA grids.
+-    maxima = fx.make_rmem_tensor(parts, fx.Float32)
+-    maxima.fill(0)
++    mx = fx.Float32(0.0)
+     for i in fx.range_constexpr(width):
+         v = x[i].to(fx.Float32)
+-        maxima[i % parts] = _maximum(
+-            fx.Float32(maxima[i % parts]), fx.Float32(math.absf(v.ir_value()))
+-        )
+-    mx = fx.Float32(maxima[0])
+-    for i in fx.range_constexpr(parts - 1):
+-        mx = _maximum(mx, fx.Float32(maxima[i + 1]))
++        mx = _maximum(mx, fx.Float32(math.absf(v.ir_value())))
+     # WMMA converts one row with two or four lanes. Dot uses all 32.
+     for step in fx.range_constexpr(5 if rows == 1 else 2 if rows == 8 else 1):
+         mx = _maximum(mx, fx.Float32(fx.gpu.shuffle_xor(mx, rows << step, 32)))
+@@ -71,42 +58,14 @@
+     )
+ 
+ 
+-def _pack(x, scale, width, split=False):
+-    if split:
+-        inverse = fx.Float32(
+-            llvm.call_intrinsic(
+-                fx.Float32.ir_type, "llvm.amdgcn.rcp.f32", [scale.ir_value()], [], []
+-            )
+-        )
+-        # Keep 16 significant bits so BF16 times hi is exact in FP32.
+-        # Round down strictly to keep both products the same sign at zero.
+-        bits = fx.Int32(arith.bitcast(fx.Int32.ir_type, inverse.ir_value()))
+-        hi = fx.Float32(
+-            arith.bitcast(fx.Float32.ir_type, ((bits - 1) & -256).ir_value())
+-        )
+-        error = fx.Float32(
+-            llvm.intr_fma(
+-                (-hi).ir_value(), scale.ir_value(), fx.Float32(1.0).ir_value()
+-            )
+-        )
+-        lo = error * inverse
+-    else:
+-        inverse = fx.Float32(1.0) / scale
+-
+-    def convert(value):
+-        x32 = value.to(fx.Float32)
+-        if split:
+-            return fx.Float32(
+-                llvm.intr_fma(x32.ir_value(), lo.ir_value(), (x32 * hi).ir_value())
+-            )
+-        return _rescale(x32, scale, inverse)
+-
++def _pack(x, scale, width):
++    inverse = fx.Float32(1.0) / scale
+     packed = fx.make_rmem_tensor(width // 4, fx.Uint32)
+     for i in fx.range_constexpr(width // 4):
+         bits = fx.Int32(0)
+         for j in fx.range_constexpr(2):
+-            low = convert(x[i * 4 + j * 2])
+-            high = convert(x[i * 4 + j * 2 + 1])
++            low = _rescale(x[i * 4 + j * 2].to(fx.Float32), scale, inverse)
++            high = _rescale(x[i * 4 + j * 2 + 1].to(fx.Float32), scale, inverse)
+             bits = fx.Int32(
+                 llvm.call_intrinsic(
+                     fx.Int32.ir_type,
+@@ -197,7 +156,7 @@
+             zeros.fill(0)
+             dst = fx.make_view(fx.get_iter(counters) + first, fx.make_layout(4, 1))
+             dst.store(zeros.load())
+-    scale = _row_scale(x, waves, scratch, lds, width, 1, 1)
++    scale = _row_scale(x, waves, scratch, lds, width, 1)
+     packed = _pack(x, scale, width)
+     if fx.const_expr(columns == 0):
+         dst = fx.make_view(
+@@ -363,11 +322,10 @@
+     # Keep only one pass of scales live for a full 96-column block.
+     if fx.const_expr(packed_scales and columns != 96):
+         prefetched = load_scales(first_col)
+-    narrow = n <= 640
+-    scale = _row_scale(x, waves, peaks, lds, width, rows, 8 if narrow else 1)
++    scale = _row_scale(x, waves, peaks, lds, width, rows)
+     if t < rows:
+         tokens[row] = scale
+-    packed = _pack(x, scale, width, narrow)
++    packed = _pack(x, scale, width)
+ 
+     for step in fx.range_constexpr(columns // band):
+         col = first_col + step * band
+@@ -653,7 +611,7 @@
+             fx.copy(load, vec, part)
+             for i in fx.range_constexpr(8):
+                 values[j * 8 + i] = part[i]
+-        scale = _row_scale(values, 4, scratch, lds, 56, 1, 1)
++        scale = _row_scale(values, 4, scratch, lds, 56, 1)
+         packed = _pack(values, scale, 56)
+         for j in fx.range_constexpr(7):
+             offset = row * (7168 // 4) + (lane + j * 128) * 2

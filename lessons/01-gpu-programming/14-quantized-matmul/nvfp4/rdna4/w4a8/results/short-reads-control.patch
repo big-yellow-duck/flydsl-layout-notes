@@ -1,0 +1,26 @@
+--- a/activation.py
++++ b/activation.py
+@@ -468,14 +468,7 @@
+         or (n >= 4096 and 3072 <= k <= 6144)
+         or (columns in (32, 48) and k in (5120, 7168))
+     )
+-    # Stream weights on full batches of 32 workgroups. Preserve the scale hint.
+-    stream_weights = (
+-        3840 <= k <= 6144
+-        and n % 1024 == 0
+-        and 12 * 1024**2 <= n * k // 2 < 18 * 1024**2
+-    )
+     if fx.const_expr(buffer_words):
+-        weight_cache = 1 if stream_weights else cache
+         padded_n = (n + 63) // 64 * 64
+         weight_view = _word_buffer(weights, padded_n * k // 8)
+         scale_view = _word_buffer(scales, padded_n * k // 64)
+@@ -581,7 +574,7 @@
+                 else:
+                     idx = (index + j * 64) * 2 + half
+                 if fx.const_expr(buffer_words):
+-                    word = fx.Uint32(_load_word(weight_view, idx, weight_cache))
++                    word = fx.Uint32(_load_word(weight_view, idx, cache))
+                 else:
+                     word = fx.Uint32(weights[idx])
+                 right.store(_decode_word(word).load())

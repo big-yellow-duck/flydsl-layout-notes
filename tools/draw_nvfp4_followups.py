@@ -110,6 +110,62 @@ def copy_width():
     save(fig, 1, "load-width")
 
 
+def lds_layout():
+    """Show each K8 start in units of eight bytes, relative to the slot."""
+    fig, ax = plt.subplots(figsize=(11.6, 3.65))
+    fig.subplots_adjust(left=0, right=1, bottom=0, top=1)
+    ax.set(xlim=(-4, 16.6), ylim=(-1.35, 4.65))
+    ax.axis("off")
+    ax.text(
+        -3.6,
+        3.98,
+        "K64   /   One K8 read at column 16 across sixteen FP8 rows",
+        weight="bold",
+        size=15,
+    )
+    ax.text(-3.6, 3.27, "Logical row", color=INK, weight="bold")
+    for r in range(16):
+        ax.text(r + 0.5, 3.27, str(r), ha="center", weight="bold", color=INK)
+    for y, label, pitch, color in (
+        (2, "Plain   ·   64 B", 64, ORANGE),
+        (1, "Padded   ·   72 B", 72, BLUE),
+        (0, "XOR   ·   64 B", 64, TEAL),
+    ):
+        ax.text(-3.6, y + 0.45, label, color=color, va="center", weight="bold")
+        for r in range(16):
+            pos = pitch * r + 16
+            if y == 0:
+                pos ^= ((pos >> 7) & 7) << 3
+            pair = pos % 128 // 8
+            highlight = y == 0 and r == 6
+            ax.add_patch(
+                FancyBboxPatch(
+                    (r + 0.08, y + 0.08),
+                    0.84,
+                    0.74,
+                    boxstyle="round,pad=0.02,rounding_size=0.09",
+                    facecolor=color if highlight else color + "16",
+                    edgecolor="none",
+                )
+            )
+            ax.text(
+                r + 0.5,
+                y + 0.45,
+                str(pair),
+                va="center",
+                ha="center",
+                color="white" if highlight else color,
+                weight="bold",
+            )
+    ax.text(
+        -3.6,
+        -0.54,
+        "Cells show (byte offset mod 128) ÷ 8.   Row 6 with XOR starts at byte 392, so its K8 starts in position 1.",
+        size=11,
+    )
+    save(fig, 8)
+
+
 def main():
     plt.rcParams.update(
         {"svg.hashsalt": "nvfp4-k16", "text.color": INK, "font.size": 10}
@@ -172,6 +228,7 @@ def main():
         "Hex bytes in increasing address order. Byte 0 pairs K0 and K4. Byte 3 pairs K3 and K7.",
     )
     copy_width()
+    lds_layout()
 
 
 if __name__ == "__main__":

@@ -115,6 +115,7 @@ The main skinny path is **09 → 10 → 10a → 10b → 10c → 11 → 12 → 13
 | [05 · Double-buffered LDS](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/05-double-buffered-lds/README.md) | Two slots reduced down projection time at M=512 with K32. Use `lds_buffers` to compare one and two slots. |
 | [06 · Tune stage depth](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/06-tune-stages/README.md) | One K64 slot with paired loads beat both K32 options at M=512. |
 | [07 · Single-pass repack](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/07-single-pass-repack/README.md) | Writing both panels in one GPU pass cut raw checkpoint to output time by about 6× at M=128. |
+| [08 · LDS tuning](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/08-lds-tuning/README.md) | Compact XOR reduced end-to-end down latency by 5.20% at M=256 on the same tile. Retuning the tile saved 5.68% at M=512. |
 
 The [experiment log](experiments/nvfp4-rdna4/README.md) preserves explicit FP32 pairs, early decode, runtime LDS offsets, explicit packed addressing and separate scale cache policies. These trials either spilled registers or lacked a repeatable advantage over the selected schedules. In the [large-M rerun](experiments/nvfp4-rdna4/README.md#bf16-comparison-after-single-pass-packing), fused WMMA beat BF16 decode plus torch.mm on both projections through M=8196, including preparation.
 

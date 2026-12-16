@@ -183,3 +183,5 @@ For direct GEMV, decode a thread with `idx2crd` on the `(wave, K lane, column)` 
 [Attention examples](lessons/01-gpu-programming/16-attention/README.md)
 
 For the RDNA 4 W4A8 prefetch pipeline, `lds_buffers=2` alternates the slot for every shared operand using the K tile index within the split. Keep the publication barrier and omit the overwrite barrier between tiles. [Double-buffered LDS](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna4/w4a8/13-double-buffered-lds/README.md)
+
+For [RDNA 4 NVFP4 LDS tuning](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/08-lds-tuning/README.md), use `lds_mode="swizzle"` to keep each FP8 K8 contiguous. Compose `fx.SwizzleType.get(bits, 3, 4)` with the slot-local layout before partitioning producer and WMMA copies. Use three bits for K64 and four for K128. K32 uses padded row permutations. Compare against `padding` and test `lanes` for paired K64 producers.

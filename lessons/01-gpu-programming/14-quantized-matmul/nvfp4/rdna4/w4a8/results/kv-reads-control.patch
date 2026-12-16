@@ -1,0 +1,57 @@
+--- a/activation.py
++++ b/activation.py
+@@ -627,9 +627,7 @@
+     """Write a fused projection directly or return packed inputs for WMMA."""
+     m, k = x.shape
+     n = out.shape[1] if columns else 0
+-    stream_input = not columns and stream_activation(
+-        m, out.shape[1], k, chunk=workspace is not None
+-    )
++    stream_input = not columns and stream_activation(m, out.shape[1], k)
+     if columns:
+         packed_scales = width > 16 and (k != 2048 or columns >= 32)
+         args = (
+--- a/config.py
++++ b/config.py
+@@ -131,12 +131,8 @@
+     return 14848 <= n <= 16896 and 3072 <= k <= 8192
+ 
+ 
+-def stream_activation(m: int, n: int, k: int, *, chunk: bool = False) -> bool:
+-    """Stream BF16 reads to favor reuse of the converted FP8 rows."""
+-    if (n, k) == (576, 7168):
+-        if chunk:
+-            return m == 1024 or m >= 1280
+-        return 320 <= m <= 448 or 576 < m <= 960 or m > 1024
++def stream_activation(m: int, n: int, k: int) -> bool:
++    """Stream BF16 reads before a single 64-row tile reuses the FP8 rows."""
+     if not 33 <= m <= 64 or n % 64:
+         return False
+     if _short_stage(n, k):
+@@ -446,13 +442,14 @@
+ 
+ def overlap_rows(m: int, n: int, k: int) -> tuple[int, ...]:
+     """Sizes of consecutive row ranges in the KV-A prefill pipeline."""
+-    if (n, k) != (576, 7168) or m <= 1792:
++    if (n, k) != (576, 7168) or m < 1696:
+         return ()
+ 
+     tiles = (m + 127) // 128
+     if overlap_tile(m) is None:
+-        # Four waves project nine or ten 128-row tiles in the first chunk.
+-        first = 1152 if tiles in (18, 19) else 1280
++        # Four waves project the first chunk. End with 7, 10 or 14 tiles.
++        tail = 7 if tiles <= 17 else 10 if tiles <= 19 else 14
++        first = (tiles - tail) * 128
+         return first, m - first
+ 
+     # Index the initial conversion by the number of 128-row tiles left
+@@ -588,8 +585,6 @@
+         return 128, 0
+     if 253 <= m <= 256 and k in (2048, 4096, 8192):
+         return k // 128, 0
+-    if (n, k) == (576, 7168) and 960 < m <= 1024:
+-        return 32, 0
+     if k == 7168 and 448 <= m <= 576:
+         return 32, 0
+     if k == 2048:

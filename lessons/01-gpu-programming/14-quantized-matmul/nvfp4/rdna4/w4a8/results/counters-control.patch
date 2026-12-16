@@ -1,0 +1,259 @@
+--- a/activation.py
++++ b/activation.py
+@@ -93,7 +93,6 @@
+     a: fx.Tensor,
+     out: fx.Tensor,
+     token_scales,
+-    counters,
+     weights,
+     scales,
+     factor,
+@@ -102,7 +101,6 @@
+     width: fx.Constexpr,
+     columns: fx.Constexpr,
+     stream_input: fx.Constexpr,
+-    clear_counters: fx.Constexpr,
+ ):
+     t = fx.thread_idx.x
+     row = fx.block_idx.x
+@@ -140,14 +138,6 @@
+                 fx.copy(load, vec, x)
+         else:
+             fx.copy(load, vec, x)
+-    if fx.const_expr(clear_counters):
+-        # Each output group has a whole number of waves, so no partial store.
+-        first = (row * (waves * 32) + t) * 4
+-        if first < fx.get_scalar(counters.shape):
+-            zeros = fx.make_rmem_tensor(4, fx.Int32)
+-            zeros.fill(0)
+-            dst = fx.make_view(fx.get_iter(counters) + first, fx.make_layout(4, 1))
+-            dst.store(zeros.load())
+     scale = _row_scale(x, waves, scratch, lds, width, 1)
+     packed = _pack(x, scale, width)
+     if fx.const_expr(columns == 0):
+@@ -400,7 +390,6 @@
+     a: fx.Tensor,
+     out: fx.Tensor,
+     token_scales,
+-    counters,
+     weights,
+     scales,
+     factor,
+@@ -409,7 +398,6 @@
+     width: fx.Constexpr,
+     columns: fx.Constexpr,
+     stream_input: fx.Constexpr,
+-    clear_counters: fx.Constexpr,
+     stream: fx.Stream,
+ ):
+     if fx.const_expr(columns >= 16 and width > 16):
+@@ -430,7 +418,6 @@
+             a,
+             out,
+             token_scales,
+-            counters,
+             weights,
+             scales,
+             factor,
+@@ -439,7 +426,6 @@
+             width,
+             columns,
+             stream_input,
+-            clear_counters,
+         ).launch(
+             grid=(fx.get_scalar(a.shape[0]), n // columns if columns else 1, 1),
+             block=((k // width + 31) // 32 * 32, 1, 1),
+@@ -447,9 +433,7 @@
+         )
+ 
+ 
+-_compiled: dict[
+-    tuple[torch.device, int, int, int, int, bool, bool], Callable[..., None]
+-] = {}
++_compiled: dict[tuple[torch.device, int, int, int, int, bool], Callable[..., None]] = {}
+ 
+ 
+ def quantize_or_dot(
+@@ -460,7 +444,6 @@
+     out: torch.Tensor,
+     width: int,
+     columns: int,
+-    counters: torch.Tensor | None = None,
+ ) -> tuple[torch.Tensor, torch.Tensor] | None:
+     """Write a fused projection directly or return packed inputs for WMMA."""
+     m, k = x.shape
+@@ -472,7 +455,6 @@
+             x,
+             out.flatten(),
+             None,
+-            None,
+             weight.view(torch.int32).flatten(),
+             scales.view(torch.int32 if packed_scales else torch.uint8).flatten(),
+             factor,
+@@ -481,10 +463,10 @@
+     else:
+         a = torch.empty_like(x, dtype=torch.float8_e4m3fn)
+         tokens = torch.empty(m, device=x.device, dtype=torch.float32)
+-        args = (x, a.view(torch.int32).flatten(), tokens, counters, None, None, None)
++        args = (x, a.view(torch.int32).flatten(), tokens, None, None, None)
+         result = a, tokens
+     stream = fx.Stream(torch.cuda.current_stream(x.device))
+-    params = (n, k, width, columns, stream_input, counters is not None)
++    params = (n, k, width, columns, stream_input)
+     key = (x.device, *params)
+     compiled = _compiled.get(key)
+     if compiled is None:
+--- a/config.py
++++ b/config.py
+@@ -41,11 +41,6 @@
+     def block_n(self) -> int:
+         return self.group_tile_n * self.wave_groups_n
+ 
+-    def output_groups(self, m: int, n: int) -> int:
+-        blocks_m = (m + self.block_m - 1) // self.block_m
+-        blocks_n = (n + self.block_n - 1) // self.block_n
+-        return blocks_m * blocks_n * self.wave_groups_m * self.wave_groups_n
+-
+ 
+ @dataclass(frozen=True)
+ class NvFp4RowSplitConfig:
+@@ -54,16 +49,6 @@
+     tail: NvFp4GemmConfig
+ 
+ 
+-def activation_counter_count(
+-    config: NvFp4GemmConfig | NvFp4RowSplitConfig, m: int, n: int, k: int, width: int
+-) -> int:
+-    """Clear four split-K counters per lane when one conversion grid covers them."""
+-    if isinstance(config, NvFp4RowSplitConfig) or config.split_k == 1:
+-        return 0
+-    count = config.output_groups(m, n) * config.group_threads
+-    return count if count <= 4 * m * (k // width) else 0
+-
+-
+ def _register_tile(rows: int, slices: int, depth: int = 64) -> NvFp4GemmConfig:
+     # Each wave handles the same 16 columns and reduces a different K slice.
+     return NvFp4GemmConfig(
+@@ -124,7 +109,7 @@
+     return 4096 <= n <= 5120 and (k >= 14336 or (m >= 48 and n >= 4608 and k >= 6144))
+ 
+ 
+-def _aligned(m: int, n: int, k: int, bf16_conversion: bool) -> NvFp4GemmConfig:
++def _aligned(m: int, n: int, k: int) -> NvFp4GemmConfig:
+     if n <= 1024 and (n <= 256 or m <= 1024):
+         return _narrow(m, n, k)
+     if m <= 16:
+@@ -171,24 +156,9 @@
+         # Near 256 workgroups, let each wave cover all rows and 16
+         # columns. Unroll two K64 stages to limit LDS usage.
+         short_stage = _short_stage(n, k)
+-        # Above 200 column tiles, reduce two K partitions locally. Four
+-        # row waves reuse each decoded weight tile across all 64 rows.
+-        if bf16_conversion and k == 5120 and 6656 <= n <= 7168:
+-            return NvFp4GemmConfig(
+-                64,
+-                32,
+-                128,
+-                4,
+-                1,
+-                workgroup_split_k=2,
+-                k_unroll=1,
+-                lds_mode="swizzle",
+-                right_cache_modifier=6,
+-            )
+-        mid = 4608 <= n <= 5120
+-        # Two partitions pay off here only when conversion covers the clear.
+-        split = bf16_conversion and mid and k == 2048
+-        narrow = (mid and not split and k in (2048, 3072, 5120)) or (
++        # For short reductions keep K local. At intermediate widths
++        # four row waves share each 32-column weight tile.
++        narrow = (4608 <= n <= 5120 and k in (2048, 3072, 5120)) or (
+             n == 3072 and k == 5120
+         )
+         if (
+@@ -203,7 +173,6 @@
+                 64 if short_stage else 128,
+                 4 if narrow else 1,
+                 1 if narrow else 4,
+-                split_k=2 if split else 1,
+                 k_unroll=2 if short_stage else 1,
+                 left_in_registers=False,
+                 lds_mode="swizzle",
+@@ -253,9 +222,7 @@
+ 
+ 
+ @lru_cache(maxsize=512)
+-def select_schedule(
+-    m: int, n: int, k: int, *, bf16_conversion: bool = True
+-) -> NvFp4GemmConfig | NvFp4RowSplitConfig:
++def select_schedule(m: int, n: int, k: int) -> NvFp4GemmConfig | NvFp4RowSplitConfig:
+     """Use register tiles for decode and share decoded panels during prefill."""
+     if k <= 64 and m > 16:
+         return NvFp4GemmConfig(
+@@ -270,15 +237,15 @@
+         )
+     if m == 8196 and (n, k) in ((5120, 17408), (17408, 5120)):
+         return NvFp4RowSplitConfig(8192, _tile(8192, n, k), _tile(16, n, k))
+-    return _tile(m, n, k, bf16_conversion)
++    return _tile(m, n, k)
+ 
+ 
+-def _tile(m: int, n: int, k: int, bf16_conversion: bool = False) -> NvFp4GemmConfig:
++def _tile(m: int, n: int, k: int) -> NvFp4GemmConfig:
+     # The unmerged gate has its own row traversal. Merged gate/up uses the
+     # actual output width and follows the same grid rules as other MLPs.
+     gate = (n, k) == (17408, 5120)
+     if not gate and k >= 2048 and k % 256 == 0 and n % 32 == 0:
+-        return _aligned(m, n, k, bf16_conversion)
++        return _aligned(m, n, k)
+ 
+     if m <= 16:
+         return NvFp4GemmConfig(
+--- a/wmma.py
++++ b/wmma.py
+@@ -11,6 +11,8 @@
+ from flydsl._mlir import ir
+ from flydsl._mlir.dialects import gpu, llvm, scf
+ 
++from vllm.utils.math_utils import cdiv
++
+ from .config import NVFP4_GROUP_SIZE, NvFp4GemmConfig
+ 
+ 
+@@ -1160,24 +1162,28 @@
+     token_scales: torch.Tensor,
+     out: torch.Tensor,
+     config: NvFp4GemmConfig,
+-    counters: torch.Tensor | None = None,
+ ) -> None:
+     m, k = x.shape
+     n = out.shape[1]
+     current_stream = torch.cuda.current_stream(x.device)
+-    partials = None
++    partials, counters = None, None
+     if config.split_k > 1:
+-        groups = config.output_groups(m, n)
++        # Each op owns its scratch. The clear is captured along with the launch,
++        # so concurrent eager streams and separate graph pools cannot alias it.
++        groups = (
++            cdiv(m, config.block_m)
++            * config.wave_groups_m
++            * cdiv(n, config.block_n)
++            * config.wave_groups_n
++        )
+         partials = torch.empty(
+             groups * config.split_k * config.group_tile_m * config.group_tile_n,
+             dtype=torch.float32,
+             device=x.device,
+         )
+-        # Prepared FP8 inputs and fallback converters need a separate clear.
+-        if counters is None:
+-            counters = torch.zeros(
+-                groups * config.group_threads, dtype=torch.int32, device=x.device
+-            )
++        counters = torch.zeros(
++            groups * config.group_threads, dtype=torch.int32, device=x.device
++        )
+     stream = fx.Stream(current_stream)
+     key = (x.device, out.dtype, n, k, x.stride(0), config)
+     compiled = _compiled_wmmas.get(key)

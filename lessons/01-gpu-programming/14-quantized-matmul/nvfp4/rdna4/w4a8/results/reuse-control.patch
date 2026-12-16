@@ -1,0 +1,60 @@
+--- a/activation.py
++++ b/activation.py
+@@ -576,8 +576,6 @@
+     width: int,
+     columns: int,
+     counters: torch.Tensor | None = None,
+-    *,
+-    workspace: tuple[torch.Tensor, torch.Tensor] | None = None,
+ ) -> tuple[torch.Tensor, torch.Tensor] | None:
+     """Write a fused projection directly or return packed inputs for WMMA."""
+     m, k = x.shape
+@@ -596,11 +594,8 @@
+         )
+         result = None
+     else:
+-        if workspace is None:
+-            a = torch.empty_like(x, dtype=torch.float8_e4m3fn)
+-            tokens = torch.empty(m, device=x.device, dtype=torch.float32)
+-        else:
+-            a, tokens = workspace
++        a = torch.empty_like(x, dtype=torch.float8_e4m3fn)
++        tokens = torch.empty(m, device=x.device, dtype=torch.float32)
+         args = (x, a.view(torch.int32).flatten(), tokens, counters, None, None, None)
+         result = a, tokens
+     stream = fx.Stream(torch.cuda.current_stream(x.device))
+@@ -762,26 +757,26 @@
+     assert sum(rows) == x.shape[0]
+     assert all(r % mixed.group_tile_m == 0 for r in rows[:-1])
+     first = rows[0]
++    prepared = quantize_or_dot(x[:first], weight, scales, factor, out[:first], 16, 0)
++    assert prepared is not None
++    a, tokens = prepared
++
+     # Only adjacent chunks are live. Reuse each buffer two launches later.
+     buffers = [
+         (
+             x.new_empty((max(chunk_sizes), x.shape[1]), dtype=torch.float8_e4m3fn),
+             x.new_empty(max(chunk_sizes), dtype=torch.float32),
+         )
+-        for chunk_sizes in (rows[::2], rows[1::2])
++        for chunk_sizes in (rows[1::2], rows[2::2])
++        if chunk_sizes
+     ]
+-    a, tokens = buffers[0]
+-    a, tokens = a[:first], tokens[:first]
+-    quantize_or_dot(
+-        x[:first], weight, scales, factor, out[:first], 16, 0, workspace=(a, tokens)
+-    )
+     params = _tile_params(mixed)
+     stream = fx.Stream(torch.cuda.current_stream(x.device))
+     key = (x.device, mixed)
+     compiled = _overlap_cache.get(key)
+     start = 0
+-    for i, size in enumerate(rows[1:], 1):
+-        end = start + rows[i - 1]
++    for i, size in enumerate(rows[1:]):
++        end = start + rows[i]
+         packed, next_tokens = buffers[i % 2]
+         packed = packed[:size]
+         next_tokens = next_tokens[:size]

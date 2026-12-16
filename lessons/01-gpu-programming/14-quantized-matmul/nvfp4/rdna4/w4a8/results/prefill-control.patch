@@ -1,0 +1,52 @@
+--- a/config.py
++++ b/config.py
+@@ -334,10 +334,6 @@
+         return k // 128, 0
+     if k == 7168 and 448 <= m <= 576:
+         return 32, 0
+-    # Stream the long BA prefill in reverse. At 2048 rows the regular
+-    # 16-value converter still wins on both R9700s.
+-    if n == 96 and k == 5120 and 3072 <= m <= 12288:
+-        return 8, 0
+     if k == 2048:
+         return 8, 0
+     widths = (16, 8) if k <= 7168 else (32, 64)
+--- a/activation.py
++++ b/activation.py
+@@ -101,13 +101,7 @@
+     columns: fx.Constexpr,
+ ):
+     t = fx.thread_idx.x
+-    # For large BA projections, convert the first rows last so they are
+-    # still hot when WMMA starts its forward traversal.
+-    stream_rows = columns == 0 and width == 8 and k == 5120
+-    if fx.const_expr(stream_rows):
+-        row = fx.get_scalar(a.shape[0]) - 1 - fx.block_idx.x
+-    else:
+-        row = fx.block_idx.x
++    row = fx.block_idx.x
+     waves = (k // width + 31) // 32
+     shared = fx.SharedAllocator()
+     lds = ir.ArrayAttr.get([ir.Attribute.parse("#gpu.address_space<workgroup>")])
+@@ -116,19 +110,9 @@
+         .peek()
+         .view(fx.make_layout(waves, 1))
+     )
+-    if fx.const_expr(stream_rows):
+-        buf = fx.rocdl.make_buffer_tensor(a, max_size=False)
+-        layout = fx.make_layout(
+-            (width, k // width, fx.get_scalar(a.shape[0])), (1, width, k)
+-        )
+-        vec = fx.slice(fx.make_view(fx.get_iter(buf), layout), (None, t, row))
+-        load = fx.make_copy_atom(fx.rocdl.BufferCopy128b(6), fx.BFloat16)
+-    else:
+-        vec = fx.make_view(
+-            fx.get_iter(a) + row * k + t * width, fx.make_layout(width, 1)
+-        )
+-        load = fx.make_copy_atom(fx.UniversalCopy(128), fx.BFloat16)
++    vec = fx.make_view(fx.get_iter(a) + row * k + t * width, fx.make_layout(width, 1))
+     x = fx.make_fragment_like(vec)
++    load = fx.make_copy_atom(fx.UniversalCopy(128), fx.BFloat16)
+     if fx.const_expr(k % (width * 32)):
+         # Keep a full wave for the shuffles without reading the next row.
+         x.fill(0)

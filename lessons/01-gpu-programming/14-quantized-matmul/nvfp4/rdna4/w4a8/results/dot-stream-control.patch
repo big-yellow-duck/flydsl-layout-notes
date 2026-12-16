@@ -1,0 +1,44 @@
+--- a/activation.py
++++ b/activation.py
+@@ -311,20 +311,6 @@
+             .peek()
+             .view(fx.make_layout((columns, waves), (waves, 1)))
+         )
+-        # Stream the packed K16 groups on wide dot grids. Use separate hints
+-        # for the scale byte and the pair of weight words.
+-        size = n * k
+-        stream_dot = n >= 2048 and (
+-            columns == 4 or (columns == 8 and k <= 6144 and size <= 35 * 1024**2)
+-        )
+-        if fx.const_expr(stream_dot):
+-            wptr = fx.get_iter(fx.rocdl.make_buffer_tensor(weights, max_size=False))
+-            sptr = fx.get_iter(fx.rocdl.make_buffer_tensor(scales, max_size=False))
+-            middle = 23 * 1024**2 <= size <= 35 * 1024**2
+-            weight_hint = 6 if middle and columns == 8 else 1
+-            scale_hint = (5 if columns == 8 else 0) if middle else 1
+-            load_pair = fx.make_copy_atom(fx.rocdl.BufferCopy64b(weight_hint), fx.Int32)
+-            load_byte = fx.make_copy_atom(fx.rocdl.BufferCopy8b(scale_hint), fx.Uint8)
+         multiplier = _load_multiplier(factor)
+         for j in fx.range_constexpr(columns // lanes):
+             offset = j * lanes + lane % lanes
+@@ -352,18 +338,8 @@
+                         + column * 4
+                         + group % 4
+                     )
+-                    if fx.const_expr(stream_dot):
+-                        src = fx.make_view(wptr + base * 2, fx.make_layout(2, 1))
+-                        words = fx.make_fragment_like(src)
+-                        fx.copy(load_pair, src, words)
+-                        first, second = words[0], words[1]
+-                        src = fx.make_view(sptr + base, fx.make_layout(1, 1))
+-                        raw_scale = fx.make_fragment_like(src)
+-                        fx.copy(load_byte, src, raw_scale)
+-                        byte = raw_scale[0]
+-                    else:
+-                        first, second = weights[base * 2], weights[base * 2 + 1]
+-                        byte = scales[base]
++                    first, second = weights[base * 2], weights[base * 2 + 1]
++                    byte = scales[base]
+                 lo, hi = _lookup(fx.Uint32(first))
+                 lo2, hi2 = _lookup(fx.Uint32(second))
+                 block_scale = _scale_value(fx.Int32(byte) & 255)

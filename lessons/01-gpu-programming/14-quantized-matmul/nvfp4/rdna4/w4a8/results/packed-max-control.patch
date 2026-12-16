@@ -1,0 +1,184 @@
+--- a/activation.py
++++ b/activation.py
+@@ -33,32 +33,6 @@
+     return fx.Float32(arith.maxnumf(x.ir_value(), y.ir_value()))
+ 
+ 
+-def _packed_max(x, width):
+-    # Positive BF16 bit patterns sort as unsigned integers. Reduce both
+-    # halves in parallel before expanding the largest value to FP32.
+-    words = x.load().bitcast(fx.Uint32)
+-    pair_type = ir.VectorType.get([2], ir.IntegerType.get_signless(16))
+-
+-    def maximum(a, b):
+-        pair = arith.maxui(
+-            llvm.bitcast(pair_type, a.ir_value()), llvm.bitcast(pair_type, b.ir_value())
+-        )
+-        return fx.Uint32(llvm.bitcast(fx.Uint32.ir_type, pair))
+-
+-    peaks = fx.make_rmem_tensor(4, fx.Uint32)
+-    peaks.fill(0)
+-    for i in fx.range_constexpr(width // 2):
+-        word = fx.Uint32(words[i]) & 0x7FFF7FFF
+-        peaks[i % 4] = maximum(fx.Uint32(peaks[i % 4]), word)
+-    result = fx.Uint32(peaks[0])
+-    for i in fx.range_constexpr(3):
+-        result = maximum(result, fx.Uint32(peaks[i + 1]))
+-    lo = fx.Uint32(result << 16)
+-    hi = fx.Uint32(result & 0xFFFF0000)
+-    bits = arith.maxui(lo.ir_value(), hi.ir_value())
+-    return fx.Float32(arith.bitcast(fx.Float32.ir_type, bits))
+-
+-
+ @flyc.jit
+ def _row_scale(
+     x,
+@@ -68,22 +42,18 @@
+     width: fx.Constexpr,
+     rows: fx.Constexpr,
+     parts: fx.Constexpr,
+-    packed_max: fx.Constexpr,
+ ):
+-    if fx.const_expr(packed_max):
+-        mx = _packed_max(x, width)
+-    else:
+-        # Independent maxima shorten the dependency chain on narrow WMMA grids.
+-        maxima = fx.make_rmem_tensor(parts, fx.Float32)
+-        maxima.fill(0)
+-        for i in fx.range_constexpr(width):
+-            v = x[i].to(fx.Float32)
+-            maxima[i % parts] = _maximum(
+-                fx.Float32(maxima[i % parts]), fx.Float32(math.absf(v.ir_value()))
+-            )
+-        mx = fx.Float32(maxima[0])
+-        for i in fx.range_constexpr(parts - 1):
+-            mx = _maximum(mx, fx.Float32(maxima[i + 1]))
++    # Independent maxima shorten the dependency chain on narrow WMMA grids.
++    maxima = fx.make_rmem_tensor(parts, fx.Float32)
++    maxima.fill(0)
++    for i in fx.range_constexpr(width):
++        v = x[i].to(fx.Float32)
++        maxima[i % parts] = _maximum(
++            fx.Float32(maxima[i % parts]), fx.Float32(math.absf(v.ir_value()))
++        )
++    mx = fx.Float32(maxima[0])
++    for i in fx.range_constexpr(parts - 1):
++        mx = _maximum(mx, fx.Float32(maxima[i + 1]))
+     # Reduce across the 32 / rows lanes that convert the same row.
+     for step in fx.range_constexpr((32 // rows).bit_length() - 1):
+         mx = _maximum(mx, fx.Float32(fx.gpu.shuffle_xor(mx, rows << step, 32)))
+@@ -233,7 +203,7 @@
+             zeros.fill(0)
+             dst = fx.make_view(fx.get_iter(counters) + first, fx.make_layout(4, 1))
+             dst.store(zeros.load())
+-    scale = _row_scale(x, waves, scratch, lds, width, 1, 1, False)
++    scale = _row_scale(x, waves, scratch, lds, width, 1, 1)
+     packed = _pack(x, scale, width)
+     if fx.const_expr(columns == 0):
+         dst = fx.make_view(
+@@ -332,7 +302,7 @@
+     # A 96-column block reuses the packed input and LDS across three passes.
+     band = 32 if columns == 96 else columns
+     tiles = band // 16
+-    packed_scales = k != 2048 or columns >= 32
++    packed_scales = k != 2048 or columns == 64
+     groups = width // 8
+     stride = 16 // rows
+     slots = rows if rows < 8 else 8
+@@ -420,15 +390,10 @@
+     if fx.const_expr(packed_scales and columns != 96):
+         prefetched = load_scales(first_col)
+     narrow = n <= 640
+-    packed_max = columns == 32 and (
+-        rows == 8 or width == 256 or (k in (5120, 6144) and n >= 1024)
+-    )
+-    scale = _row_scale(
+-        x, waves, peaks, lds, width, rows, 8 if narrow else 1, packed_max
+-    )
++    scale = _row_scale(x, waves, peaks, lds, width, rows, 8 if narrow else 1)
+     if t < rows:
+         tokens[row] = scale
+-    packed = _pack(x, scale, width, narrow or (k == 8192 and width == 256))
++    packed = _pack(x, scale, width, narrow)
+ 
+     for step in fx.range_constexpr(columns // band):
+         col = first_col + step * band
+@@ -629,7 +594,7 @@
+     n = out.shape[1] if columns else 0
+     stream_input = not columns and stream_activation(m, out.shape[1], k)
+     if columns:
+-        packed_scales = width > 16 and (k != 2048 or columns >= 32)
++        packed_scales = width > 16 and (k != 2048 or columns == 64)
+         args = (
+             x,
+             out.flatten(),
+@@ -744,7 +709,7 @@
+             fx.copy(small, vec, part)
+             for i in fx.range_constexpr(4):
+                 values[vectors * 8 + j * 4 + i] = part[i]
+-        scale = _row_scale(values, waves, scratch, lds, width, 1, 1, False)
++        scale = _row_scale(values, waves, scratch, lds, width, 1, 1)
+         packed = _pack(values, scale, width)
+         for j in fx.range_constexpr(vectors):
+             offset = row * (7168 // 4) + (lane + j * threads) * 2
+--- a/config.py
++++ b/config.py
+@@ -468,13 +468,6 @@
+ 
+ def small_wmma_rows(m: int, n: int, k: int) -> int:
+     """Rows per fused WMMA block for short batches on deep projections."""
+-    if 5 <= m <= 8 and n % 32 == 0:
+-        if k == 7168 and 544 <= n <= 768:
+-            return 8
+-        if k == 8192 and 1024 <= n <= 2048:
+-            return 8
+-        if k == 2048 and n % 64 == 0 and (1024 <= n <= 3072 or 3840 <= n <= 5120):
+-            return 8
+     if not (2 <= m <= 4 and 384 <= n <= 2048 and n % 16 == 0 and k in (7168, 8192)):
+         return 0
+     if m == 2:
+@@ -488,13 +481,6 @@
+     """BF16 values per thread and fused output columns (zero for separate WMMA)."""
+     if not 2048 <= k <= 32768 or k % 256 or m * k >= 2**31:
+         return None
+-    rows = small_wmma_rows(m, n, k)
+-    if rows == 8:
+-        return (64 if k == 2048 else k // 64), 32
+-    if rows:
+-        if rows == 4 and 512 < n <= 704 and n % 32 == 0:
+-            return k // 128, 32
+-        return k * rows // 256, 16
+     if n >= 1024 and n % 16 == 0:
+         if k == 2048 and 3 <= m <= 16:
+             min_n = 2560 if m == 3 else 2048
+@@ -507,18 +493,6 @@
+                 return 128, 32
+             if k == 3840:
+                 return 96, 32
+-            # A further batch of 32 workgroups costs more than fusion
+-            # saves when only a few blocks occupy the last batch.
+-            if (
+-                k in (5120, 6144)
+-                and n <= 24576
+-                and (-n) % 1024 <= (256 if k == 5120 else 128)
+-            ):
+-                return (160 if k == 5120 and n >= 4096 else 128), 32
+-            if k in (7168, 8192) and 1536 <= n <= 2048:
+-                return 256, 32
+-            if k == 8192 and n == 1024:
+-                return 256, 32
+     if n == 96 and k == 5120:
+         # Six N16 workgroups per row tile. Double the rows per tile
+         # after five eight-row tiles, then cover more columns.
+@@ -536,6 +510,11 @@
+             return 128, 96
+     if k == 7168 and 9 <= m <= 16 and 320 <= n <= 1024 and n % 32 == 0:
+         return 128, 32
++    rows = small_wmma_rows(m, n, k)
++    if rows:
++        if rows == 4 and 512 < n <= 704 and n % 32 == 0:
++            return k // 128, 32
++        return k * rows // 256, 16
+     # Four lanes per row feed an eight-row WMMA. On narrow grids,
+     # wait for enough outputs to amortize the full eight-row reduction.
+     if n % 16 == 0 and 3 <= m <= 8:

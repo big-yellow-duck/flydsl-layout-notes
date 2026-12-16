@@ -1,0 +1,58 @@
+--- a/config.py
++++ b/config.py
+@@ -284,7 +284,7 @@
+         if 3 <= m <= 8:
+             if k == 6144:
+                 return (128 if n >= 4096 and m <= 5 else 96), 16
+-            width = {3072: 96, 3840: 80, 4096: 128, 5120: 160, 8192: 128}.get(k)
++            width = {3072: 96, 3840: 80, 4096: 128, 5120: 160}.get(k)
+             if width is not None:
+                 return width, 16
+     # A dot workgroup converts the whole row. Keep this replicated work
+--- a/activation.py
++++ b/activation.py
+@@ -232,15 +232,6 @@
+             fx.copy(load, src, values)
+             for i in fx.range_constexpr(8):
+                 x[part * 8 + i] = values[i]
+-    if fx.const_expr(rows == 8):
+-        # Each K64 panel stores four adjacent FP8 scales per column.
+-        # Fetch them before the workgroup reduces activation maxima.
+-        panels = groups * stride // 4
+-        scale_words = fx.make_rmem_tensor(panels, fx.Int32)
+-        for p in fx.range_constexpr(panels):
+-            panel = (col // 64) * (k // 64) + wave * panels + p
+-            scale_words[p] = scales[panel * 64 + col % 64 + pos]
+-
+     scale = _row_scale(x, waves, peaks, lds, width, rows)
+     if t < rows:
+         tokens[row] = scale
+@@ -272,12 +263,7 @@
+                 value = fx.Uint32(fx.gpu.shuffle_xor(value, 8, 32))
+             pair[i] = value
+         left.store(pair.load().bitcast(fx.Float8E4M3FN))
+-        if fx.const_expr(rows == 8):
+-            scale_word = fx.Int32(scale_words[part // 4])
+-            byte = (scale_word >> (8 * (part % 4))) & 255
+-        else:
+-            byte = fx.Int32(scales[index]) & 255
+-        block_scale = _scale_value(byte)
++        block_scale = _scale_value(fx.Int32(scales[index]) & 255)
+         piece = fx.make_fragment_like(total)
+         piece.fill(0)
+         fx.gemm(atom, piece, left, right, piece)
+@@ -342,13 +328,12 @@
+     m, k = x.shape
+     n = out.shape[1] if columns else 0
+     if columns:
+-        packed_scales = columns == 16 and width > 16 and k != 2048
+         args = (
+             x,
+             out.flatten(),
+             None,
+             weight.view(torch.int32).flatten(),
+-            scales.view(torch.int32 if packed_scales else torch.uint8).flatten(),
++            scales.view(torch.uint8).flatten(),
+             factor,
+         )
+         result = None

@@ -1,0 +1,210 @@
+--- a/config.py
++++ b/config.py
+@@ -3,7 +3,7 @@
+ 
+ """FP8 WMMA schedules for RDNA 4."""
+ 
+-from dataclasses import dataclass, replace
++from dataclasses import dataclass
+ from functools import lru_cache
+ 
+ NVFP4_GROUP_SIZE = 16
+@@ -94,25 +94,15 @@
+         return _narrow(m, n)
+     if m <= 16:
+         if n <= 2048:
+-            tile = _register_tile(16, 8)
+-        elif k >= 24576 and n <= 8192:
++            return _register_tile(16, 8)
++        if k >= 24576 and n <= 8192:
+             return _register_tile(16, 2, 128)
+-        else:
+-            tile = _register_tile(16, 2 if n <= 7168 or n >= 32768 else 1)
+-        if 2048 <= n <= 8192 and 3072 < k <= 8192:
+-            # Overlap four slices in the middle of the grid range. These
+-            # shorter reductions need only one K stage per loop iteration.
+-            if 5120 < n <= 7168:
+-                tile = replace(tile, workgroup_split_k=4, k_unroll=1)
+-            return replace(tile, right_cache_modifier=6)
+-        return tile
++        return _register_tile(16, 2 if n <= 7168 or n >= 32768 else 1)
+     if m <= 32:
+-        # Trade column waves for K partitions while keeping four waves.
+-        wide = n >= 24576 and k >= 4096
+-        if wide or (2048 <= n <= 8192 and (k >= 8192 or (n >= 5120 and k > 3072))):
+-            split = 1
+-            if (wide and n < 32768) or (k >= 8192 and n <= 5120):
+-                split = 4 if n == 2048 else 2
++        # Share a K128 activation stage across four waves. On narrower grids
++        # use two column waves and two K partitions to hide load latency.
++        if 2048 <= n <= 8192 and (k >= 8192 or (n >= 5120 and k > 3072)):
++            split = 2 if n <= 5120 and k >= 8192 else 1
+             return NvFp4GemmConfig(
+                 32,
+                 64 // split,
+@@ -123,7 +113,7 @@
+                 k_unroll=1,
+                 left_in_registers=False,
+                 lds_mode="swizzle",
+-                right_cache_modifier=0 if n >= 32768 else 6,
++                right_cache_modifier=6,
+             )
+         if n <= 4096 or k <= 2048:
+             return _register_tile(32, 4 if n <= 2048 else 2)
+@@ -140,12 +130,10 @@
+             split_k = 4
+         elif n <= 5120 and k >= 6144:
+             split_k = 2
+-    # Use one full-height tile to avoid decoding weights twice. For deep
+-    # reductions two K partitions supply the missing parallelism.
+-    tall = 64 < m <= 128 and 2048 < n <= 8192 and n % 64 == 0 and k >= 4096
++    # Four column waves share the activation panel on small grids and
++    # wide projections with a single row tile.
+     small_grid = m <= 128 and (n <= 2048 or 4096 < n < 8192)
+-    if split_k > 1 or (small_grid and not tall) or (m <= 64 and n >= 24576):
+-        cache = split_k > 1 or (small_grid and m <= 64 and k == 4096)
++    if split_k > 1 or small_grid or (m <= 64 and n >= 24576):
+         return NvFp4GemmConfig(
+             64,
+             64,
+@@ -156,8 +144,9 @@
+             k_unroll=1,
+             left_in_registers=False,
+             lds_mode="swizzle",
+-            right_cache_modifier=6 if cache else 0,
+-        )
++            right_cache_modifier=6 if split_k > 1 or (m <= 64 and k == 4096) else 0,
++        )
++    # K128 stages amortize the LDS barriers. Short grids need extra row tiles.
+     rows = 64 if m <= 64 else 128
+     depth = 64 if m <= 64 and k <= 3072 else 128
+     return NvFp4GemmConfig(
+@@ -167,11 +156,10 @@
+         2,
+         2,
+         4,
+-        split_k=2 if tall and k >= 5120 else 1,
+         k_unroll=1,
+         left_in_registers=False,
+         lds_mode="swizzle",
+-        right_cache_modifier=6 if m <= 64 or m >= 1024 or (tall and k == 4096) else 0,
++        right_cache_modifier=6 if m <= 64 or m >= 1024 else 0,
+     )
+ 
+ 
+--- a/wmma.py
++++ b/wmma.py
+@@ -999,33 +999,21 @@
+         else:
+             fx.copy(gmem_store_16b, reg2gmem_source, reg2gmem_dest)
+ 
+-    # Stripe the partials in four-float vectors, so neighboring lanes
+-    # access adjacent vectors in both LDS and device memory.
+-    partial_shape = (4, ACCUMULATOR_VALUES // 4)
+-    plane = fx.make_layout(partial_shape, (1, 4 * THREADS_PER_GROUP))
+-    copy_partial = fx.make_copy_atom(fx.UniversalCopy128b(), fx.Float32)
+-    tile_values = GROUP_TILE_M * GROUP_TILE_N
+-    thread_offset = thread_id_in_wave_group * 4
+-
+-    def publish_partial(ptr):
+-        values = fx.make_rmem_tensor(partial_shape, fx.Float32)
+-        for slot in fx.range_constexpr(ACCUMULATOR_VALUES):
+-            values[slot] = c_accum[slot]
+-        fx.copy(copy_partial, values, fx.make_view(ptr, plane))
+-
+-    def add_partial(ptr):
+-        values = fx.make_rmem_tensor(partial_shape, fx.Float32)
+-        fx.copy(copy_partial, fx.make_view(ptr, plane), values)
+-        for slot in fx.range_constexpr(ACCUMULATOR_VALUES):
+-            c_accum[slot] = c_accum[slot] + values[slot]
+-
+     def finalize_output():
+         if fx.const_expr(SPLIT_K == 1):
+             store_output()
+         else:
+-            base = fx.get_iter(partials) + flat_group_id * SPLIT_K * tile_values
+-            first = base + thread_offset
+-            publish_partial(first + split_id * tile_values)
++            # Publish each thread's FP32 slots to the group's distinct split plane.
++            tile_values = GROUP_TILE_M * GROUP_TILE_N
++            thread_offset = thread_id_in_wave_group * ACCUMULATOR_VALUES
++            partial_offset = (
++                flat_group_id * SPLIT_K + split_id
++            ) * tile_values + thread_offset
++            partial_view = fx.make_view(
++                fx.get_iter(partials) + partial_offset, c_accum.layout
++            )
++            copy_128b_f32 = fx.make_copy_atom(fx.UniversalCopy128b(), fx.Float32)
++            fx.copy(copy_128b_f32, c_accum, partial_view)
+ 
+             # One counter per (output tile, thread), shared by its split-K peers.
+             # AcqRel publishes this thread's stores and acquires all earlier arrivals.
+@@ -1043,32 +1031,50 @@
+             last_arrival = arrived == SPLIT_K - 1
+             finalizer = scf.IfOp(last_arrival.ir_value(), [], has_else=False)
+             with ir.InsertionPoint(finalizer.then_block):
+-                # With two splits the last arrival already owns half of the sum.
+-                if fx.const_expr(SPLIT_K != 2):
+-                    c_accum.fill(0)
+-                for part in fx.range_constexpr(1 if SPLIT_K == 2 else SPLIT_K):
+-                    peer = 1 - split_id if SPLIT_K == 2 else part
+-                    add_partial(first + peer * tile_values)
++                # No polling: only the last thread for these output slots reduces.
++                c_accum.fill(0)
++                partial_registers = fx.make_fragment_like(c_accum)
++                for part in fx.range_constexpr(SPLIT_K):
++                    source_offset = (
++                        flat_group_id * SPLIT_K + part
++                    ) * tile_values + thread_offset
++                    partial_source = fx.make_view(
++                        fx.get_iter(partials) + source_offset, c_accum.layout
++                    )
++                    fx.copy(copy_128b_f32, partial_source, partial_registers)
++                    for slot in fx.range_constexpr(ACCUMULATOR_VALUES):
++                        c_accum[slot] = c_accum[slot] + partial_registers[slot]
+                 store_output()
+                 scf.yield_([])
+ 
+     if fx.const_expr(WORKGROUP_SPLIT_K > 1):
+-        # Split zero keeps its own partial in registers across the barrier.
+-        peers = WORKGROUP_SPLIT_K - 1
++        tile_values = THREADS_PER_GROUP * ACCUMULATOR_VALUES
++        partial_elements = WAVE_GROUPS * WORKGROUP_SPLIT_K * tile_values
+         partial_storage = shared.allocate(
+-            fx.Array[fx.Float32, WAVE_GROUPS * peers * tile_values, 16]
++            fx.Array[fx.Float32, partial_elements, 16]
+         ).peek()
+-        shared_partials = partial_storage.view(
+-            fx.make_layout(WAVE_GROUPS * peers * tile_values, 1)
+-        )
+-        base = fx.get_iter(shared_partials) + wave_group * peers * tile_values
+-        first_partial = base + thread_offset
+-        if workgroup_split != 0:
+-            publish_partial(first_partial + (workgroup_split - 1) * tile_values)
++        shared_partials = partial_storage.view(fx.make_layout(partial_elements, 1))
++        thread_offset = (
++            wave_group * WORKGROUP_SPLIT_K * tile_values
++            + thread_id_in_wave_group * ACCUMULATOR_VALUES
++        )
++        first_partial = fx.get_iter(shared_partials) + thread_offset
++        destination = fx.make_view(
++            first_partial + workgroup_split * tile_values, c_accum.layout
++        )
++        copy_partial = fx.make_copy_atom(fx.UniversalCopy128b(), fx.Float32)
++        fx.copy(copy_partial, c_accum, destination)
+         fx.barrier(address_spaces=lds_address_spaces, scope=gpu.BarrierScope.Workgroup)
+         if workgroup_split == 0:
+-            for part in fx.range_constexpr(peers):
+-                add_partial(first_partial + part * tile_values)
++            c_accum.fill(0)
++            registers = fx.make_fragment_like(c_accum)
++            for part in fx.range_constexpr(WORKGROUP_SPLIT_K):
++                source = fx.make_view(
++                    first_partial + part * tile_values, c_accum.layout
++                )
++                fx.copy(copy_partial, source, registers)
++                for slot in fx.range_constexpr(ACCUMULATOR_VALUES):
++                    c_accum[slot] = c_accum[slot] + registers[slot]
+             finalize_output()
+     else:
+         finalize_output()

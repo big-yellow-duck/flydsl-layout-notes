@@ -60,4 +60,4 @@ K8 is in the low nibble and K12 is in the high nibble.
 
 </details>
 
-[Previous](../06-tune-stages/README.md) · [RDNA 4 W4A8](../README.md)
+[Previous](../06-tune-stages/README.md) · [RDNA 4 W4A8](../README.md) · [Next · LDS tuning](../08-lds-tuning/README.md)

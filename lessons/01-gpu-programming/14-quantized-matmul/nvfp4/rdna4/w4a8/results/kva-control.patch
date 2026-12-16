@@ -1,0 +1,43 @@
+--- a/config.py
++++ b/config.py
+@@ -100,8 +100,13 @@
+ 
+ 
+ def _narrow(m: int, n: int, k: int) -> NvFp4GemmConfig:
+-    if (n, k) == (576, 7168) and 48 <= m <= 64:
+-        return replace(_register_tile(32, 4, 128), k_unroll=2)
++    if (n, k) == (576, 7168):
++        # Four waves cover fourteen K128 stages each. For larger batches
++        # use 64 rows only when the last pair of tiles is nearly full.
++        if 48 <= m <= 64:
++            return replace(_register_tile(32, 4, 128), k_unroll=2)
++        if 224 < m <= 512 and (-m) % 128 < 32:
++            return _register_tile(64, 4, 128)
+     # Small grids need more K workers per output tile. As M grows, spend
+     # those waves on independent rows instead and reuse weights across them.
+     if n <= 256:
+@@ -141,24 +146,6 @@
+ 
+ 
+ def _aligned(m: int, n: int, k: int, bf16_conversion: bool) -> NvFp4GemmConfig:
+-    # With 18 column tiles, trade K partitions for row waves as the
+-    # KV-A grid grows. Keep the 128-row tile near 1,280 rows.
+-    if (n, k) == (576, 7168) and (128 < m <= 1088 or 1280 < m <= 1536):
+-        if m <= 608:
+-            return NvFp4GemmConfig(
+-                32, 32, 64, 1, 1, workgroup_split_k=4, lds_mode="lanes"
+-            )
+-        return NvFp4GemmConfig(
+-            64,
+-            32,
+-            64,
+-            2,
+-            1,
+-            traversal_group_m=4,
+-            k_unroll=2 if 960 < m <= 1024 else 1,
+-            workgroup_split_k=2,
+-            lds_mode="lanes",
+-        )
+     if n <= 1024 and (n <= 256 or m <= 1024):
+         return _narrow(m, n, k)
+     if m <= 16:
