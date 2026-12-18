@@ -4,7 +4,16 @@ import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
 
+# Qwen4-35B-A3B walkthrough dimensions
+T = 16  # Token rows in this example
+H = 2048  # Hidden width
+I = 512  # Intermediate channels per expert
+E = 256  # Routed experts
+TOP_K = 8  # Experts selected per token
+
 THREADS = 128
+CHANNELS_PER_THREAD = 4
+BLOCK_I = THREADS * CHANNELS_PER_THREAD
 
 
 def reference(x, w_gate_up, w_down, topk_weights, topk_ids):
@@ -180,35 +189,89 @@ def _silu(gate):
 
 @flyc.kernel
 def _moe_bf16(
-    x: fx.Tensor,
+    tokens: fx.Tensor,
     w_gate_up: fx.Tensor,
     ids: fx.Tensor,
-    activated: fx.Tensor,
+    out: fx.Tensor,
+    T: fx.Constexpr,
     R: fx.Constexpr,
     H: fx.Constexpr,
     I: fx.Constexpr,
     E: fx.Constexpr,
     TOP_K: fx.Constexpr,
 ):
-    route, channel = _output_coordinates(R, I, THREADS)
-    if channel < I:
-        # TODO 1: Decode the token from the flattened route.
+    # Follow block 10, thread 3 in the 16-token Qwen4 case below.
+    # Tokens [16, 2048], expert weights [256, 1024, 2048], IDs [16, 8].
+    tokens_global_view = fx.make_view(
+        fx.get_iter(tokens), fx.make_ordered_layout((T, H), (1, 0))
+    )
+    w_gate_up_global_view = fx.make_view(
+        fx.get_iter(w_gate_up), fx.make_ordered_layout((E, 2 * I, H), (2, 1, 0))
+    )
+    ids_global_view = fx.make_view(
+        fx.get_iter(ids), fx.make_ordered_layout((T, TOP_K), (1, 0))
+    )
+    # [1, TOP_K, T, 1] gives one tile per token.
+    ids_tiles = fx.flat_divide(ids_global_view, (1, TOP_K))
+    # This kernel writes intermediate activations, one vector per token and slot.
+    # Output shape (T, TOP_K, I) = (16, 8, 512).
+    out_global_view = fx.make_view(
+        fx.get_iter(out), fx.make_ordered_layout((T, TOP_K, I), (2, 1, 0))
+    )
+
+    # [16, 8, 512] -> [1, 1, 512, 16, 8, 1]. The first three axes
+    # describe one block. The last three select its token, slot and channel tile.
+    out_block_tiles = fx.flat_divide(out_global_view, (1, 1, BLOCK_I))
+    # Here one block covers a route, so block 10 has route 10 and tile 0.
+    # Wider experts need multiple channel tiles per route.
+    blocks_per_route = fx.ceildiv(I, BLOCK_I)
+    route = fx.block_idx.x // blocks_per_route
+    tile = fx.block_idx.x % blocks_per_route
+    first_channel = tile * BLOCK_I + fx.thread_idx.x * CHANNELS_PER_THREAD
+    if first_channel < I:
+        # TODO 1: Decode the token from the route index.
         token = None
         if token is None:
-            raise NotImplementedError("Decode the token from the flattened route.")
-        expert = ids[route]
+            raise NotImplementedError("Decode the token from the route index.")
+        slot = route % TOP_K
+        # Route 10 uses token 1, slot 2. None keeps all eight IDs for token 1.
+        # The slot indexes that row to find the expert number.
+        token_ids = fx.slice(ids_tiles, (0, None, token, 0))
+        expert = token_ids[slot]
         if (expert >= 0) & (expert < E):
-            x_row = fx.slice(x, (token, None))
-            expert_weights = fx.slice(w_gate_up, (expert, None, None))
-            gate = fx.Float32(0)
-            up = fx.Float32(0)
+            x_row = fx.slice(tokens_global_view, (token, None))
+            expert_weights = fx.slice(w_gate_up_global_view, (expert, None, None))
+
+            # Keep the 512 channels of out[1, 2, :], then split [512] into
+            # [4, 128]. Thread 3 keeps all four values at thread index 3.
+            block_out = fx.slice(out_block_tiles, (0, 0, None, token, slot, tile))
+            thread_tiles = fx.flat_divide(block_out, (CHANNELS_PER_THREAD,))
+            thread_out = fx.slice(thread_tiles, (None, fx.thread_idx.x))
+
+            # Thread 3 accumulates gate rows 12..15 and up rows 524..527.
+            # Each pair of dot products shares the same 2048 input values.
+            gate = fx.make_rmem_tensor(CHANNELS_PER_THREAD, fx.Float32)
+            up = fx.make_rmem_tensor(CHANNELS_PER_THREAD, fx.Float32)
+            for j in fx.range_constexpr(CHANNELS_PER_THREAD):
+                gate[j] = fx.Float32(0)
+                up[j] = fx.Float32(0)
+
+            # Reuse each input value across the thread's gate and up rows.
             for k in range(H):
                 value = x_row[k].to(fx.Float32)
-                gate = gate + value * expert_weights[channel, k].to(fx.Float32)
-                up = up + value * expert_weights[I + channel, k].to(fx.Float32)
-            gate = gate.to(fx.BFloat16).to(fx.Float32)
-            up = up.to(fx.BFloat16).to(fx.Float32)
-            activated[route, channel] = (_silu(gate) * up).to(fx.BFloat16)
+                for j in fx.range_constexpr(CHANNELS_PER_THREAD):
+                    channel = first_channel + j
+                    if channel < I:
+                        gate[j] = gate[j] + value * expert_weights[channel, k].to(fx.Float32)
+                        up[j] = up[j] + value * expert_weights[I + channel, k].to(fx.Float32)
+
+            for j in fx.range_constexpr(CHANNELS_PER_THREAD):
+                # A partial tile can end inside a thread. Only store valid channels.
+                # Here thread_out[j] writes out[1, 2, 12 + j] after BF16 rounding.
+                if first_channel + j < I:
+                    g = gate[j].to(fx.BFloat16).to(fx.Float32)
+                    u = up[j].to(fx.BFloat16).to(fx.Float32)
+                    thread_out[j] = (_silu(g) * u).to(fx.BFloat16)
 
 
 @flyc.kernel
@@ -221,12 +284,15 @@ def _down_impl(
     H: fx.Constexpr,
     I: fx.Constexpr,
     E: fx.Constexpr,
+    TOP_K: fx.Constexpr,
 ):
     route, channel = _output_coordinates(R, H, THREADS)
     if channel < H:
-        expert = ids[route]
+        token = route // TOP_K
+        slot = route % TOP_K
+        expert = ids[token, slot]
         if (expert >= 0) & (expert < E):
-            a_row = fx.slice(activated, (route, None))
+            a_row = fx.slice(activated, (token, slot, None))
             b_row = fx.slice(w_down, (expert, channel, None))
             total = fx.Float32(0)
             for k in range(I):
@@ -251,13 +317,13 @@ def _combine_impl(
         total = fx.Float32(0)
         for slot in fx.range_constexpr(TOP_K):
             route = token * TOP_K + slot
-            expert = ids[route]
+            expert = ids[token, slot]
             if (expert >= 0) & (expert < E):
                 value = contributions[route, channel]
                 if fx.const_expr(WEIGHTED):
                     total = total + value
                 else:
-                    weighted = (value * weights[route]).to(fx.BFloat16)
+                    weighted = (value * weights[token, slot]).to(fx.BFloat16)
                     total = total + weighted.to(fx.Float32)
         out[token, channel] = total.to(fx.BFloat16)
 
@@ -268,6 +334,7 @@ def _launch_moe_bf16(
     w_gate_up: fx.Tensor,
     ids: fx.Tensor,
     activated: fx.Tensor,
+    T: fx.Constexpr,
     R: fx.Constexpr,
     H: fx.Constexpr,
     I: fx.Constexpr,
@@ -275,8 +342,9 @@ def _launch_moe_bf16(
     TOP_K: fx.Constexpr,
     stream: fx.Stream,
 ):
-    _moe_bf16(x, w_gate_up, ids, activated, R, H, I, E, TOP_K).launch(
-        grid=(fx.ceildiv(I, THREADS), R, 1),
+    _moe_bf16(x, w_gate_up, ids, activated, T, R, H, I, E, TOP_K).launch(
+        # Qwen4 launches 16 * 8 * 1 = 128 blocks, one per token and slot.
+        grid=(R * fx.ceildiv(I, BLOCK_I), 1, 1),
         block=(THREADS, 1, 1),
         stream=stream,
     )
@@ -292,9 +360,10 @@ def _launch_down_impl(
     H: fx.Constexpr,
     I: fx.Constexpr,
     E: fx.Constexpr,
+    TOP_K: fx.Constexpr,
     stream: fx.Stream,
 ):
-    _down_impl(activated, w_down, ids, contributions, R, H, I, E).launch(
+    _down_impl(activated, w_down, ids, contributions, R, H, I, E, TOP_K).launch(
         grid=(fx.ceildiv(H, THREADS), R, 1),
         block=(THREADS, 1, 1),
         stream=stream,
@@ -325,36 +394,34 @@ def _workspace_spec(shape):
     tokens, hidden, _, intermediate, top_k = shape
     routes = tokens * top_k
     return [
-        ("activated", (routes, intermediate), torch.bfloat16),
+        ("activated", (tokens, top_k, intermediate), torch.bfloat16),
         ("contributions", (routes, hidden), torch.float32),
     ]
 
 
-def moe_bf16(
-    hidden_states, w1, w2, topk_weights, topk_ids, *, out=None, workspace=None
-):
+def moe_bf16(tokens, w1, w2, topk_weights, topk_ids, *, out=None, workspace=None):
     """Run three kernels on the current stream; route IDs outside [0,E) are skipped."""
-    if not isinstance(hidden_states, torch.Tensor):
-        raise TypeError("hidden_states must be a tensor")
+    if not isinstance(tokens, torch.Tensor):
+        raise TypeError("tokens must be a tensor")
     supplied_out = out is not None
     out, shape, workspace, buffers = prepare(
-        hidden_states, w1, w2, topk_ids, topk_weights, out, workspace
+        tokens, w1, w2, topk_ids, topk_weights, out, workspace
     )
-    tokens, hidden, experts, intermediate, top_k = shape
-    if not tokens:
+    T, hidden, experts, intermediate, top_k = shape
+    if not T:
         return out
-    routes = tokens * top_k
+    routes = T * top_k
     activated, contributions = scratch(
-        _workspace_spec(shape), hidden_states.device, workspace, buffers
+        _workspace_spec(shape), tokens.device, workspace, buffers
     )
-    ids, weights = topk_ids.view(-1), topk_weights.view(-1)
-    with torch.cuda.device(hidden_states.device):
-        stream = fx.Stream(torch.cuda.current_stream(hidden_states.device))
+    with torch.cuda.device(tokens.device):
+        stream = fx.Stream(torch.cuda.current_stream(tokens.device))
         _launch_moe_bf16(
-            hidden_states,
+            tokens,
             w1,
-            ids,
+            topk_ids,
             activated,
+            T,
             routes,
             hidden,
             intermediate,
@@ -365,20 +432,21 @@ def moe_bf16(
         _launch_down_impl(
             activated,
             w2,
-            ids,
+            topk_ids,
             contributions,
             routes,
             hidden,
             intermediate,
             experts,
+            top_k,
             stream,
         )
         _launch_combine_impl(
             contributions,
-            ids,
-            weights,
+            topk_ids,
+            topk_weights,
             out,
-            tokens,
+            T,
             hidden,
             experts,
             top_k,
@@ -393,7 +461,10 @@ def moe_bf16(
 def solve():
     cases = [
         expert_example(),
+        # Qwen4-35B-A3B, 16 token rows.
+        make_inputs(T, H, E, I, TOP_K),
         make_inputs(0, 19, 4, 23, 2),
+        make_inputs(2, 17, 3, 513, 2),
         make_inputs(1, 19, 4, 23, 1),
         make_inputs(3, 48, 16, 32, 8),
         make_inputs(17, 31, 5, 37, 3),

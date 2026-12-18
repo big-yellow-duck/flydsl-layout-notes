@@ -87,7 +87,17 @@ For a dense projection, think of the product as `A[M,K] @ B[K,N] → C[M,N]`. `M
 - The **router** computes one score per expert for each token. Its logical matmul is `[T,H] @ [H,E] → [T,E]`, so here `M=T`, `K=H`, and `N=E`. Top-k selection gives two `[T, top_k]` tensors containing the selected expert IDs and their coefficients. These tensors are the inputs to the FlyDSL expert kernel alongside the hidden states and expert weights.
 - The **expert projections** use `E` as a leading axis that selects a weight matrix. Gate/up weights have shape `[E,2I,H]`. Down weights have shape `[E,H,I]`. Indexing either tensor with expert ID `e` selects a two-dimensional `[N,K]` matrix. Gate and up each produce `I` channels, so their fused projection has `2I` output channels.
 
-## Put in real model dimensions
+## Thread ownership for Qwen4-35B-A3B
+
+The second test uses synthetic BF16 weights with the [Qwen4-35B-A3B dimensions](https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/config.json). Each token selects 8 of 256 routed experts. The hidden width is 2048 and each routed expert has 512 intermediate channels. We choose 16 token rows for this exercise.
+
+The ID view is `[16, 8]`. Dividing it into `(1, 8)` tiles gives `[1, 8, 16, 1]`. The slice `(0, None, token, 0)` keeps all eight slots for one token. Each thread reads the ID for its slot.
+
+The activation buffer is `[16, 8, 512]`. Each thread computes four consecutive channels, reusing each token value across four gate and four up accumulators. A block of 128 threads owns all 512 channels of one slot. Eight blocks cover one token and 128 blocks cover the batch.
+
+For block 0, thread 0 writes `activated[0, 0, 0:4]` and thread 127 writes `activated[0, 0, 508:512]`. Block 1 starts slot 1 and block 8 starts token 1. For other widths the launcher rounds up the block count separately for each slot. The 513-channel test exercises a second block with just one valid channel.
+
+## Compare with Qwen3.5-35B-A3B
 
 Take 16 token rows from one Qwen3.5-35B-A3B layer. The hidden width is `H = 2048`. Each routed expert has intermediate width `I = 512`. There are `E = 256` routed experts and each token selects 8, giving `16 × 8 = 128` routes. A **route** is one token paired with one of its top-k slots. [Qwen3.5 model configuration](https://huggingface.co/Qwen/Qwen3.5-35B-A3B/blob/main/config.json)
 
@@ -99,7 +109,7 @@ Take 16 token rows from one Qwen3.5-35B-A3B layer. The hidden width is `H = 2048
 | Down for one route | Activation `[1, 512]` and one expert's stored matrix `[2048, 512]` selected from `[256, 2048, 512]` | Route result `[1, 2048]` |
 | Combine all routes | Route results viewed as `[16, 8, 2048]` and coefficients `[16, 8]` | Weighted sum over the 8 slots gives `[16, 2048]` |
 
-The naive kernel stores all activations in `[128, 512]` and all down results in `[128, 2048]`. The flattened row number is `token * top_k + slot`. The expert ID stored at that position selects the weights. Qwen's shared-expert output is added separately from the routed result shown here.
+The naive kernel stores all activations in `[16, 8, 512]` and all down results in `[128, 2048]`. The flattened row number is `token * top_k + slot`. The routing IDs and weights keep their original `[T, top_k]` shape. Each `activated[token, slot, :]` holds the SwiGLU vector for the expert selected by `topk_ids[token, slot]`. Only the down results use route rows. Qwen's shared-expert output is added separately from the routed result shown here.
 
 If two tokens select expert 17, its gate/up multiply has `M=2`, `K=2048`, and `N=1024`. Its down multiply has `M=2`, `K=512`, and `N=2048`. The naive FlyDSL kernel processes each route separately. The next lesson groups routes by expert to reuse a weight tile.
 
@@ -153,24 +163,31 @@ The kernel trace uses fixed route IDs to make the thread mapping easy to follow.
 
 ### 1. Select the token and expert
 
-The launcher gives the gate/up kernel six route rows and one intermediate channel. It launches one block of 128 threads per route. The coordinate view divided into `(1, 128)` tiles maps block `(x=0, y=3)`, thread 0 to `(route=3, channel=0)`. Threads with `channel >= I` skip the dot products.
+The gate/up kernel launches a 1D grid with six blocks in this trace. Each slot has only one channel. In block 3, thread 0 computes channel 0 for route 3. Its other three channels and all other threads in the block fall outside the output.
 
 ```python
+blocks_per_route = fx.ceildiv(I, BLOCK_I)
+route = fx.block_idx.x // blocks_per_route
+tile = fx.block_idx.x % blocks_per_route
+first_channel = tile * BLOCK_I + fx.thread_idx.x * CHANNELS_PER_THREAD
 token = route // TOP_K
-expert = ids[route]
-x_row = fx.slice(x, (token, None))
-expert_weights = fx.slice(w_gate_up, (expert, None, None))
+slot = route % TOP_K
+ids_tiles = fx.flat_divide(ids_global_view, (1, TOP_K))
+token_ids = fx.slice(ids_tiles, (0, None, token, 0))
+expert = token_ids[slot]
+x_row = fx.slice(tokens_global_view, (token, None))
+expert_weights = fx.slice(w_gate_up_global_view, (expert, None, None))
 ```
 
-With top-2, `3 // 2 = 1` gives token 1 and `3 % 2 = 1` gives slot 1. Flattening the IDs gives `[0, 1, 1, 0, 0, 2]`, so `ids[3] = 0` selects expert 0. The token row contains `2`, and the expert's gate/up view has shape `[2, 1]`.
+With top-2, `3 // 2 = 1` gives token 1 and `3 % 2 = 1` gives slot 1. The second row of `topk_ids` is `[1, 0]`, so `ids_global_view[1, 1]` selects expert 0. The token row contains `2`, and the expert's gate/up view has shape `[2, 1]`.
 
 ### 2. Compute gate/up and activate
 
-For output channel 0, the gate dot uses weight row `channel = 0` and the up dot uses row `I + channel = 1`. Both dots sum over the input width `H`. Here they are `2 × 1 = 2` and `2 × 2 = 4`. The kernel rounds each dot to BF16, rounds `silu(2)` to BF16 `1.7578125`, then multiplies by `4` and writes BF16 `7.03125` to `activated[3, 0]`.
+For output channel 0, the gate dot uses weight row `channel = 0` and the up dot uses row `I + channel = 1`. Both dots sum over the input width `H`. Here they are `2 × 1 = 2` and `2 × 2 = 4`. The kernel rounds each dot to BF16, rounds `silu(2)` to BF16 `1.7578125`, then multiplies by `4` and writes BF16 `7.03125` to `activated[1, 1, 0]`.
 
 ### 3. Project back to the hidden width
 
-The down kernel selects expert 0 again, uses the intermediate row `activated[3]`, and computes one dot per hidden output channel. This time the dot sums over `I`. The only output is `7.03125 × 1`, which it stores in `contributions[3, 0]`.
+The down kernel selects expert 0 again, uses the intermediate row `activated[1, 1, :]`, and computes one dot per hidden output channel. This time the dot sums over `I`. The only output is `7.03125 × 1`, which it stores in `contributions[3, 0]`.
 
 ### 4. Combine slots into a token row
 
