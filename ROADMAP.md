@@ -125,19 +125,18 @@ The [experiment log](experiments/nvfp4-rdna4/README.md) preserves explicit FP32 
 
 ### Expert ownership and fusion
 
-The new progression starts at the scalar three-launch baseline. Keep the existing grouped, decode and dispatch lessons available for comparison. Count launches after routing, including any worklist preparation and final reduction.
+The [expert ownership track](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md) starts at the scalar three-launch baseline. Each standalone lesson changes how work is assigned. The counts include every launch after routing.
 
-| Stage | Question | Launch target |
-| --- | --- | --- |
-| 01 Expert WMMA | Can a block gather its own expert rows and apply SwiGLU in registers? | 3 |
-| 02 Fused expert | Can the same block feed down projection from an LDS activation tile? | 2 |
-| 03 Expert tiling | How do we split a busy expert across blocks? | 2 |
-| 04 Prefill | When should we compact routes once for the whole grid? | Include worklist construction |
-| 05 Persistent | Can a bounded set of blocks process several expert tiles each? | Include scheduling |
-| 06 Mega MoE | Can one launch produce complete token sums without a grid barrier? | 1 |
+| Stage | Launches | Change |
+| --- | ---: | --- |
+| [01 · Expert WMMA](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/01-expert-wmma/README.md) | 3 | Gather up to 16 matching routes at a time. Keep a global activation between projections. |
+| [02 · Fused expert](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/02-fused-expert/README.md) | 2 | Keep the activation in LDS until down finishes. |
+| [03 · Expert tiling](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/03-expert-tiling/README.md) | 2 | Split busy experts across 128-route windows. |
+| [04 · Prefill](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/04-prefill/README.md) | 6 | Build a global worklist and assign a block to each live descriptor. |
+| [05 · Persistent workers](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/05-persistent/README.md) | 6 | Reuse a bounded grid across the worklist. |
+| [06 · Single-launch Mega MoE](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/06-mega-moe/README.md) | 1 | Give one worker every slot of its token tile and reduce inside the block. |
 
-Test sparse, skewed and balanced routes. Track LDS consumption, intermediate storage and the cost of scanning routes alongside launch counts. The single-GPU teaching target draws on [DeepGEMM Mega MoE](https://github.com/deepseek-ai/DeepGEMM/tree/09e7d8e7edfb12b84042526bff814844b2c1dbbf/deep_gemm/include/deep_gemm/scheduler/mega_moe).
-
+The [gfx1151 measurements](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md#measurements) show the trade-off. At 16 tokens the single-launch example uses just one wave. A follow-up experiment could split output columns across workers and track when each intermediate tile is ready, as in [DeepGEMM’s scheduler](https://github.com/deepseek-ai/DeepGEMM/blob/09e7d8e7edfb12b84042526bff814844b2c1dbbf/deep_gemm/include/deep_gemm/scheduler/mega_moe/inference.cuh).
 
 ## 16 · Attention
 

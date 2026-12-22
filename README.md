@@ -120,7 +120,7 @@ After lesson 12, follow [13 · BF16 matmul](lessons/01-gpu-programming/13-matmul
 
 Then continue to [14 · Quantized matmul](lessons/01-gpu-programming/14-quantized-matmul/README.md). Read the MXFP4 format and learn the [register LUT](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/03-register-lut/README.md). The [optional scaled BF16 lookup](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/06-scaled-bf16-lut/README.md) pairs a split-nibble repack with a scale-specific byte table. Use the LUT to [decode dense BF16 weights for a separate linear call](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/02-dequant-matmul/README.md), then [fuse it into B staging](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/03-fused-dequant-matmul/README.md) and feed WMMA one BF16 tile at a time. The fused kernel uses the mixed-width staging and split-K schedule from the BF16 sequence. [NVFP4 W4A16](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/README.md) uses E4M3 scales every 16 weights and an FP32 multiplier for the entire tensor.
 
-Continue to [15 · BF16 MoE](lessons/01-gpu-programming/15-bf16-moe/README.md) for a full PyTorch routing example and seven GPU lessons covering scalar experts, grouped WMMA, fusion, decode, prefill, scheduling and adaptive dispatch.
+Continue to [15 · BF16 MoE](lessons/01-gpu-programming/15-bf16-moe/README.md) for a full PyTorch routing example and [six expert ownership lessons](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md). The original seven GPU lessons cover scalar experts, grouped WMMA, fusion, decode, prefill, scheduling and adaptive dispatch.
 
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/00-naive/practice.py

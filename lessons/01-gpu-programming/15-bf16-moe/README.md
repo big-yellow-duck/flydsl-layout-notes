@@ -2,6 +2,12 @@
 
 Start in [00 · Naive MoE](00-naive/README.md). Run the [full PyTorch layer](00-naive/reference.py) on CPU to follow one token from router scores through the weighted sum. Then switch to the five expert inputs below. Each GPU lesson contains a standalone expert-only PyTorch reference and a FlyDSL implementation for gfx11.
 
+## Choose a progression
+
+[Expert ownership and fusion](expert-ownership/README.md) follows one expert per block through six new WMMA lessons. Compare the three-launch baseline, two-launch LDS fusion, route windows, global prefill worklists, persistent grids and a single-launch token-owned kernel. [Compare gfx1151 timings](expert-ownership/README.md#measurements).
+
+The original progression below explores alternative schedules, including decode and adaptive dispatch.
+
 | Stage | What to trace |
 | --- | --- |
 | [00 · Naive MoE](00-naive/README.md) | Decode a route ID into its token and top-k slot, run its expert, and reduce the token's contributions. |

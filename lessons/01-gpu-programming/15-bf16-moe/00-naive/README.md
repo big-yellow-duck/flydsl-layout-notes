@@ -352,4 +352,4 @@ For token 2, read `contributions[2, 0, :]` and `contributions[2, 1, :]` from exp
 
 </details>
 
-[Lesson index](../README.md) · [Next · Grouped WMMA](../01-grouped-wmma/README.md)
+[Lesson index](../README.md) · [Next · Expert WMMA](../expert-ownership/01-expert-wmma/README.md) · [Alternative · Grouped WMMA](../01-grouped-wmma/README.md)

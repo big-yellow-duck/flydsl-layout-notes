@@ -745,6 +745,10 @@ The gfx1151 follow-up evaluated 326 MXFP8 candidates over seven shapes and 409 N
 
 The early BF16 lesson READMEs use the synchronized host-clock `1024³` run on the same Radeon 8060S environment. Each median comes from five batches of 20 launches with warm inputs and preallocated output. The Torch control matches each stage's physical B layout. [Fixed-series measurements](lessons/01-gpu-programming/13-matmul/README.md#measured-1024-cubed-progression)
 
+## BF16 expert ownership (2026-12-22)
+
+The [six standalone lessons and measurements](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md) use FlyDSL 0.4.1 on AMD Radeon 8060S `gfx1151`. Each solution, unfinished starter and temporarily completed practice was run in isolation. The [DeepGEMM scheduler](https://github.com/deepseek-ai/DeepGEMM/blob/09e7d8e7edfb12b84042526bff814844b2c1dbbf/deep_gemm/include/deep_gemm/scheduler/mega_moe/inference.cuh) and [BF16 kernel](https://github.com/deepseek-ai/DeepGEMM/blob/09e7d8e7edfb12b84042526bff814844b2c1dbbf/deep_gemm/include/deep_gemm/impls/sm100_bf16_mega_moe_inference.cuh) provide the comparison for the single-wave ownership strategy.
+
 ## BF16 MoE course (2026-12-14)
 
 The [seven GPU lessons](lessons/01-gpu-programming/15-bf16-moe/README.md) use the [vLLM v0.32.0 modular expert handoff](https://github.com/vllm-project/vllm/blob/v0.32.0/vllm/model_executor/layers/fused_moe/runner/moe_runner.py#L571-L585). The [CPU reference](lessons/01-gpu-programming/15-bf16-moe/00-naive/reference.py) also includes routing and renormalization. The projection counts use [Qwen3.5-35B-A3B dimensions](https://huggingface.co/Qwen/Qwen3.5-35B-A3B/blob/main/config.json). The fixtures use synthetic weights.
