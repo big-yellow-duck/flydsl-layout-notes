@@ -91,7 +91,7 @@ For a dense projection, think of the product as `A[M,K] @ B[K,N] → C[M,N]`. `M
 
 The second test uses synthetic BF16 weights with the [Qwen4-35B-A3B dimensions](https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/config.json). Each token selects 8 of 256 routed experts. The hidden width is 2048 and each routed expert has 512 intermediate channels. We choose 16 token rows for this exercise.
 
-The ID view is `[16, 8]`. Dividing it into `(1, 8)` tiles gives `[1, 8, 16, 1]`. The slice `(0, None, token, 0)` keeps all eight slots for one token. Each thread reads the ID for its slot.
+The ID view is `[16, 8]`. Dividing it into `(1, 1)` tiles gives `[1, 1, 16, 8]`. Each block selects one ID using its token and slot.
 
 The activation buffer is `[16, 8, 512]`. Each thread computes four consecutive channels, reusing each token value across four gate and four up accumulators. A block of 128 threads owns all 512 channels of one slot. Eight blocks cover one token and 128 blocks cover the batch.
 
@@ -107,9 +107,9 @@ Take 16 token rows from one Qwen3.5-35B-A3B layer. The hidden width is `H = 2048
 | Gate/up for one route | One token row `[1, 2048]` and one expert's stored matrix `[1024, 2048]` selected from `[256, 1024, 2048]` | `[1, 1024]`, split into gate and up rows of 512 values |
 | SwiGLU for one route | Gate and up rows `[1, 512]` each | Activation `[1, 512]` |
 | Down for one route | Activation `[1, 512]` and one expert's stored matrix `[2048, 512]` selected from `[256, 2048, 512]` | Route result `[1, 2048]` |
-| Combine all routes | Route results viewed as `[16, 8, 2048]` and coefficients `[16, 8]` | Weighted sum over the 8 slots gives `[16, 2048]` |
+| Combine all routes | Route results `[16, 8, 2048]` and coefficients `[16, 8]` | Weighted sum over the 8 slots gives `[16, 2048]` |
 
-The naive kernel stores all activations in `[16, 8, 512]` and all down results in `[128, 2048]`. The flattened row number is `token * top_k + slot`. The routing IDs and weights keep their original `[T, top_k]` shape. Each `activated[token, slot, :]` holds the SwiGLU vector for the expert selected by `topk_ids[token, slot]`. Only the down results use route rows. Qwen's shared-expert output is added separately from the routed result shown here.
+The naive kernel stores all activations in `[16, 8, 512]` and all down results in `[16, 8, 2048]`. The routing IDs and weights keep their original `[T, top_k]` shape. Each `activated[token, slot, :]` holds the SwiGLU vector for the expert selected by `topk_ids[token, slot]`. The same expert writes its down projection to `contributions[token, slot, :]`. Qwen's shared-expert output is added separately from the routed result shown here.
 
 If two tokens select expert 17, its gate/up multiply has `M=2`, `K=2048`, and `N=1024`. Its down multiply has `M=2`, `K=512`, and `N=2048`. The naive FlyDSL kernel processes each route separately. The next lesson groups routes by expert to reuse a weight tile.
 
@@ -167,31 +167,167 @@ The gate/up kernel launches a 1D grid with six blocks in this trace. Each slot h
 
 ```python
 blocks_per_route = fx.ceildiv(I, BLOCK_I)
-route = fx.block_idx.x // blocks_per_route
-tile = fx.block_idx.x % blocks_per_route
-first_channel = tile * BLOCK_I + fx.thread_idx.x * CHANNELS_PER_THREAD
-token = route // TOP_K
-slot = route % TOP_K
-ids_tiles = fx.flat_divide(ids_global_view, (1, TOP_K))
-token_ids = fx.slice(ids_tiles, (0, None, token, 0))
-expert = token_ids[slot]
-x_row = fx.slice(tokens_global_view, (token, None))
-expert_weights = fx.slice(w_gate_up_global_view, (expert, None, None))
+block_layout = fx.make_ordered_layout((T, TOP_K, blocks_per_route), (2, 1, 0))
+block_coords = fx.idx2crd(fx.block_idx.x, block_layout)
+token = fx.get_scalar(block_coords[0])
+slot = fx.get_scalar(block_coords[1])
+tile = fx.get_scalar(block_coords[2])
+
+tokens_block_tiles = fx.flat_divide(tokens_global_view, (1, H))
+ids_block_tiles = fx.flat_divide(ids_global_view, (1, 1))
+out_block_tiles = fx.flat_divide(out_global_view, (1, 1, BLOCK_I))
+
+block_tokens = fx.slice(tokens_block_tiles, (0, None, token, 0))
+block_ids = fx.slice(ids_block_tiles, (None, None, token, slot))
+block_out = fx.slice(out_block_tiles, (None, 0, None, token, slot, tile))
+
+id_atom = fx.make_copy_atom(fx.UniversalCopy32b(), fx.Int32)
+id_register = fx.make_rmem_tensor(fx.make_layout((1, 1), (1, 1)), fx.Int32)
+fx.copy(id_atom, block_ids, id_register)
+block_selected_expert = id_register[0, 0]
+if (block_selected_expert >= 0) & (block_selected_expert < E):
+    # Select the (2 * I, H) weights for this block’s expert.
+    expert_weights = fx.slice(w_gate_up_global_view, (block_selected_expert, None, None))
+
+    # Split at I before tiling so a partial gate tile cannot shift the up rows.
+    projections = fx.flat_divide(expert_weights, (I, H))
+    gate_weights_block_view = fx.slice(projections, (None, None, 0, 0))
+    up_weights_block_view = fx.slice(projections, (None, None, 1, 0))
+
+    # Tile each projection along its channel axis.
+    gate_block_tiles = fx.flat_divide(gate_weights_block_view, (BLOCK_I, H))
+    up_block_tiles = fx.flat_divide(up_weights_block_view, (BLOCK_I, H))
+    block_gate_view = fx.slice(gate_block_tiles, (None, None, tile, 0))
+    block_up_view = fx.slice(up_block_tiles, (None, None, tile, 0))
+
+    # Thread 3 owns channels 12..15 within this tile.
+    gate_thread_tiles = fx.flat_divide(block_gate_view, (CHANNELS_PER_THREAD, H))
+    up_thread_tiles = fx.flat_divide(block_up_view, (CHANNELS_PER_THREAD, H))
+    out_thread_tiles = fx.flat_divide(block_out, (1, CHANNELS_PER_THREAD))
+
+    thread_gate = fx.slice(gate_thread_tiles, (None, None, fx.thread_idx.x, 0))
+    thread_up = fx.slice(up_thread_tiles, (None, None, fx.thread_idx.x, 0))
+    thread_out = fx.slice(out_thread_tiles, (None, None, 0, fx.thread_idx.x))
+
+    channel_layout = fx.make_ordered_layout(
+        (blocks_per_route, THREADS, CHANNELS_PER_THREAD), (2, 1, 0)
+    )
+    first_channel = fx.get_scalar(
+        fx.crd2idx((tile, fx.thread_idx.x, 0), channel_layout)
+    )
 ```
 
-With top-2, `3 // 2 = 1` gives token 1 and `3 % 2 = 1` gives slot 1. The second row of `topk_ids` is `[1, 0]`, so `ids_global_view[1, 1]` selects expert 0. The token row contains `2`, and the expert's gate/up view has shape `[2, 1]`.
+The block layout follows the last three axes of `out_block_tiles`. With shape `(3, 2, 1)`, `fx.idx2crd` maps block 3 to token 1, slot 1, tile 0. For a wider expert with 513 channels, the shape becomes `(3, 2, 2)`. Blocks 6 and 7 then cover route 3. In block 7, `fx.crd2idx` maps tile 1, thread 0, element 0 to channel 512, the only valid channel left.
+
+The token tile spans all `H` features and the ID tile holds just the selected slot. Blocks 6 and 7 read the same input row and expert ID. Each uses its own `tile` to select matching gate, up and output channels. With `I = 513`, the up projection starts at row 513. Block 7 uses local row 0 of both weight tiles to read gate row 512 and up row 1025.
+
+In the single-channel trace, the second row of `topk_ids` is `[1, 0]`, so `ids_global_view[1, 1]` selects expert 0. The token row contains `2`, and the expert's gate/up view has shape `[2, 1]`.
 
 ### 2. Compute gate/up and activate
+
+Each thread already owns four rows of each weight matrix and one row of four output channels. As in [vectorized matmul](../../13-matmul/04-vectorized-copy/README.md), the copy plan describes which values move together. Here each hardware thread works on its own views, so it uses logical copy thread 0.
+
+```python
+bf16_atom = fx.make_copy_atom(fx.UniversalCopy16b(), fx.BFloat16)
+copy_threads = fx.make_layout((1, 1), (1, 1))
+weight_values = fx.make_ordered_layout((CHANNELS_PER_THREAD, 1), (1, 0))
+weight_tile, weight_tv = fx.make_layout_tv(copy_threads, weight_values)
+weight_plan = fx.make_tiled_copy(bf16_atom, weight_tv, weight_tile)
+weight_copy = weight_plan.get_slice(0)
+
+out_values = fx.make_ordered_layout((1, CHANNELS_PER_THREAD), (1, 0))
+out_tile, out_tv = fx.make_layout_tv(copy_threads, out_values)
+out_plan = fx.make_tiled_copy(bf16_atom, out_tv, out_tile)
+out_copy = out_plan.get_slice(0)
+```
+
+At each `k`, the four weights in a column are `H` elements apart. The `(4, 1)` plan uses four scalar BF16 copies. The same plan works for gate and up. The helper `weight_source` slices one column and calls `weight_copy.partition_S`. The kernel allocates matching register fragments once before the loop.
+
+```python
+token_source = fx.slice(token_tiles, (None, k))
+gate_source = weight_source(gate_columns, k)
+up_source = weight_source(up_columns, k)
+fx.copy(bf16_atom, token_source, token_reg)
+fx.copy(bf16_atom, gate_source, gate_reg, pred=valid)
+fx.copy(bf16_atom, up_source, up_reg, pred=valid)
+```
+
+The thread reuses `token_reg[0]` across all four pairs of FP32 accumulators. After activation, the `(1, 4)` plan copies the BF16 register row into the output. Using one atom per channel lets both plans share the same mask. In this trace, thread 0 has mask `[True, False, False, False]`, so only the first weight in each column and the first output element are accessed.
+
+```python
+out_source = out_copy.partition_S(out_reg)
+out_dest = out_copy.partition_D(thread_out)
+fx.copy(bf16_atom, out_source, out_dest, pred=valid)
+```
 
 For output channel 0, the gate dot uses weight row `channel = 0` and the up dot uses row `I + channel = 1`. Both dots sum over the input width `H`. Here they are `2 × 1 = 2` and `2 × 2 = 4`. The kernel rounds each dot to BF16, rounds `silu(2)` to BF16 `1.7578125`, then multiplies by `4` and writes BF16 `7.03125` to `activated[1, 1, 0]`.
 
 ### 3. Project back to the hidden width
 
-The down kernel selects expert 0 again, uses the intermediate row `activated[1, 1, :]`, and computes one dot per hidden output channel. This time the dot sums over `I`. The only output is `7.03125 × 1`, which it stores in `contributions[3, 0]`.
+The down kernel selects expert 0 again, uses the intermediate row `activated[1, 1, :]`, and computes one dot per hidden output channel. This time the dot sums over `I`. The only output is `7.03125 × 1`, which it stores in `contributions[1, 1, 0]`.
+
+For Qwen4, follow route 10 from the gate/up kernel. Each down block reads the same 512 activations for that route and computes 512 of the 2048 hidden channels. The grid has `16 × 8 × 4 = 512` blocks. Blocks 40 through 43 cover route 10.
+
+```python
+blocks_per_route = fx.ceildiv(H, BLOCK_H)
+block_layout = fx.make_ordered_layout((T, TOP_K, blocks_per_route), (2, 1, 0))
+block_coords = fx.idx2crd(fx.block_idx.x, block_layout)
+token = fx.get_scalar(block_coords[0])
+slot = fx.get_scalar(block_coords[1])
+tile = fx.get_scalar(block_coords[2])
+out_block_tiles = fx.flat_divide(contributions_global_view, (1, 1, BLOCK_H))
+block_out = fx.slice(out_block_tiles, (None, 0, None, token, slot, tile))
+```
+
+Block 42 selects token 1, slot 2 and hidden tile 2. The activation, ID and output views all use the same `(token, slot)` coordinates. A preallocated `workspace["contributions"]` must have shape `(T, TOP_K, H)` and dtype `torch.float32`.
+
+| Operand | Block 42 | Thread 3 |
+| --- | --- | --- |
+| Activation | `activated[1, 2, :]` | All 512 values, one per step |
+| Down weights | `w_down[ids[1, 2], 1024:1536, :]` | Rows 1036 through 1039 of that expert |
+| Contribution | `contributions[1, 2, 1024:1536]` | `contributions[1, 2, 1036:1040]` |
+
+At each step the thread copies one BF16 activation and a `(4, 1)` column of BF16 weights into registers. It reuses the activation across four dot products. After all `I` steps, the `(1, 4)` output copy uses a 32-bit atom to keep each result in FP32 for the combine kernel.
+
+```python
+out_source = out_copy.partition_S(out_reg)
+out_dest = out_copy.partition_D(thread_out)
+fx.copy(fp32_atom, out_source, out_dest, pred=valid)
+```
+
+With `H = 515`, thread 0 of the second tile owns channels 512 through 515. The mask `[True, True, True, False]` skips weight row 515 and the corresponding store.
 
 ### 4. Combine slots into a token row
 
-The final kernel owns `(token, hidden_channel)`. For token 1, `route = token * TOP_K + slot` gives routes 2 and 3. Route 2 uses expert 1, whose gate weight is zero. Route 3 contributes `7.03125` with coefficient `0.75`. The kernel rounds each weighted result to BF16, sums `0 + 5.28125` in FP32, and returns BF16 `5.28125`. The full checkpoint is `[0.73046875, 5.28125, 4.28125]`.
+The combine kernel reduces `(T, TOP_K, H)` to `(T, H)`. Each block owns one token and one hidden tile. It needs all slots for that token, so the ID and weight tiles both span `TOP_K`.
+
+```python
+blocks_per_token = fx.ceildiv(H, BLOCK_H)
+block_layout = fx.make_ordered_layout((T, blocks_per_token), (1, 0))
+block_coords = fx.idx2crd(fx.block_idx.x, block_layout)
+token = fx.get_scalar(block_coords[0])
+tile = fx.get_scalar(block_coords[1])
+```
+
+For Qwen4, the grid has `16 × 4 = 64` blocks. Block 6 selects token 1 and hidden tile 2. Thread 3 reads the four channels that thread 3 of down block 42 wrote for slot 2, along with those same channels from the other seven slots.
+
+| View | Block 6 | Thread 3 |
+| --- | --- | --- |
+| Contributions | `[1, :, 1024:1536]` | `[1, :, 1036:1040]` |
+| IDs and weights | `[1, :]` | One ID and weight per slot |
+| Output | `[1, 1024:1536]` | `[1, 1036:1040]` |
+
+For each valid expert ID, a `(1, 4)` tiled copy loads four FP32 contributions into registers. The thread reuses one routing weight across those four channels. It rounds each product to BF16 before adding it to the channel’s FP32 sum.
+
+```python
+for j in fx.range_constexpr(CHANNELS_PER_THREAD):
+    weighted = (contribution_reg[0, j] * weight_reg[0]).to(fx.BFloat16)
+    total[0, j] = total[0, j] + weighted.to(fx.Float32)
+```
+
+After all slots, the thread stores four BF16 outputs. A shared channel mask guards both the FP32 loads and BF16 stores on a partial tile. Invalid expert IDs skip the contribution load entirely.
+
+For token 1, slot 0 uses expert 1, whose gate weight is zero. Slot 1 contributes `7.03125` with coefficient `0.75`. The kernel rounds each weighted result to BF16, sums `0 + 5.28125` in FP32, and returns BF16 `5.28125`. The full checkpoint is `[0.73046875, 5.28125, 4.28125]`.
 
 ## Practice
 
@@ -212,7 +348,7 @@ Which matmul dimension grows if a third token selects expert 17? In the separate
 
 Expert 17's matmul gains a row, so its `M` grows from 2 to 3. Its weight matrix and the expert count `E` stay the same.
 
-Use `route = token * TOP_K + slot`. Token 2 owns routes 4 and 5, with expert IDs 0 and 2. The combine kernel uses those same route indices for the FP32 scratch and routing weights.
+For token 2, read `contributions[2, 0, :]` and `contributions[2, 1, :]` from experts 0 and 2. Apply the corresponding coefficients `weights[2, 0]` and `weights[2, 1]` before summing.
 
 </details>
 

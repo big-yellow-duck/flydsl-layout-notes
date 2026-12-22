@@ -14,6 +14,7 @@ TOP_K = 8  # Experts selected per token
 THREADS = 128
 CHANNELS_PER_THREAD = 4
 BLOCK_I = THREADS * CHANNELS_PER_THREAD
+BLOCK_H = THREADS * CHANNELS_PER_THREAD
 
 
 def reference(x, w_gate_up, w_down, topk_weights, topk_ids):
@@ -82,18 +83,6 @@ def make_inputs(tokens, hidden, experts, intermediate, top_k):
     selected, ids = scores.topk(top_k, dim=1)
     weights = selected.softmax(dim=1)
     return x, gate_up, down, weights, ids.int()
-
-
-def _output_coordinates(rows, columns, threads):
-    coordinates = fx.make_view(
-        fx.make_int_tuple((0, 0)), fx.make_identity_layout((rows, columns))
-    )
-    coordinate_tiles = fx.flat_divide(coordinates, (1, threads))
-    block_coordinates = fx.slice(
-        coordinate_tiles, (0, None, fx.block_idx.y, fx.block_idx.x)
-    )
-    coordinate = block_coordinates[fx.thread_idx.x]
-    return fx.get_scalar(coordinate[0]), fx.get_scalar(coordinate[1])
 
 
 def prepare(x, w_gate_up, w_down, topk_ids, topk_weights, out, workspace):
@@ -211,67 +200,131 @@ def _moe_bf16(
     ids_global_view = fx.make_view(
         fx.get_iter(ids), fx.make_ordered_layout((T, TOP_K), (1, 0))
     )
-    # [1, TOP_K, T, 1] gives one tile per token.
-    ids_tiles = fx.flat_divide(ids_global_view, (1, TOP_K))
     # This kernel writes intermediate activations, one vector per token and slot.
     # Output shape (T, TOP_K, I) = (16, 8, 512).
     out_global_view = fx.make_view(
         fx.get_iter(out), fx.make_ordered_layout((T, TOP_K, I), (2, 1, 0))
     )
 
-    # [16, 8, 512] -> [1, 1, 512, 16, 8, 1]. The first three axes
-    # describe one block. The last three select its token, slot and channel tile.
-    out_block_tiles = fx.flat_divide(out_global_view, (1, 1, BLOCK_I))
-    # Here one block covers a route, so block 10 has route 10 and tile 0.
-    # Wider experts need multiple channel tiles per route.
+    # Channel tiles vary fastest, followed by slots and then tokens.
+    # With one tile per route, block 10 selects (token 1, slot 2, tile 0).
     blocks_per_route = fx.ceildiv(I, BLOCK_I)
-    route = fx.block_idx.x // blocks_per_route
-    tile = fx.block_idx.x % blocks_per_route
-    first_channel = tile * BLOCK_I + fx.thread_idx.x * CHANNELS_PER_THREAD
-    if first_channel < I:
-        # TODO 1: Decode the token from the route index.
-        token = None
-        if token is None:
-            raise NotImplementedError("Decode the token from the route index.")
-        slot = route % TOP_K
-        # Route 10 uses token 1, slot 2. None keeps all eight IDs for token 1.
-        # The slot indexes that row to find the expert number.
-        token_ids = fx.slice(ids_tiles, (0, None, token, 0))
-        expert = token_ids[slot]
-        if (expert >= 0) & (expert < E):
-            x_row = fx.slice(tokens_global_view, (token, None))
-            expert_weights = fx.slice(w_gate_up_global_view, (expert, None, None))
+    block_layout = fx.make_ordered_layout((T, TOP_K, blocks_per_route), (2, 1, 0))
+    block_coords = fx.idx2crd(fx.block_idx.x, block_layout)
+    # TODO 1: Decode the token from the block coordinates.
+    token = None
+    token = fx.get_scalar(block_coords[0])
+    if token is None:
+        raise NotImplementedError("Decode the token from the block coordinates.")
+    slot = fx.get_scalar(block_coords[1])
+    tile = fx.get_scalar(block_coords[2])
 
-            # Keep the 512 channels of out[1, 2, :], then split [512] into
-            # [4, 128]. Thread 3 keeps all four values at thread index 3.
-            block_out = fx.slice(out_block_tiles, (0, 0, None, token, slot, tile))
-            thread_tiles = fx.flat_divide(block_out, (CHANNELS_PER_THREAD,))
-            thread_out = fx.slice(thread_tiles, (None, fx.thread_idx.x))
+    # Block 10 reads tokens[1, :] and ids[1, 2] and writes out[1, 2, :].
+    # Blocks on the same route share both inputs and write distinct channel tiles.
+    tokens_block_tiles = fx.flat_divide(tokens_global_view, (1, H))
+    ids_block_tiles = fx.flat_divide(ids_global_view, (1, 1))
+    out_block_tiles = fx.flat_divide(out_global_view, (1, 1, BLOCK_I))
 
-            # Thread 3 accumulates gate rows 12..15 and up rows 524..527.
-            # Each pair of dot products shares the same 2048 input values.
+    block_tokens = fx.slice(tokens_block_tiles, (0, None, token, 0))
+    block_ids = fx.slice(ids_block_tiles, (None, None, token, slot))
+    block_out = fx.slice(out_block_tiles, (None, 0, None, token, slot, tile))
+
+    id_atom = fx.make_copy_atom(fx.UniversalCopy32b(), fx.Int32)
+    id_register = fx.make_rmem_tensor(fx.make_layout((1, 1), (1, 1)), fx.Int32)
+    fx.copy(id_atom, block_ids, id_register)
+    block_selected_expert = id_register[0, 0]
+    if (block_selected_expert >= 0) & (block_selected_expert < E):
+        # Select the (2 * I, H) weights for this block’s expert.
+        expert_weights = fx.slice(w_gate_up_global_view, (block_selected_expert, None, None))
+
+        # Split at I before tiling so a partial gate tile cannot shift the up rows.
+        projections = fx.flat_divide(expert_weights, (I, H))
+        gate_weights_block_view = fx.slice(projections, (None, None, 0, 0))
+        up_weights_block_view = fx.slice(projections, (None, None, 1, 0))
+
+        # Tile each projection along its channel axis.
+        gate_block_tiles = fx.flat_divide(gate_weights_block_view, (BLOCK_I, H))
+        up_block_tiles = fx.flat_divide(up_weights_block_view, (BLOCK_I, H))
+        block_gate_view = fx.slice(gate_block_tiles, (None, None, tile, 0))
+        block_up_view = fx.slice(up_block_tiles, (None, None, tile, 0))
+
+        # Thread 3 owns channels 12..15 within this tile.
+        gate_thread_tiles = fx.flat_divide(block_gate_view, (CHANNELS_PER_THREAD, H))
+        up_thread_tiles = fx.flat_divide(block_up_view, (CHANNELS_PER_THREAD, H))
+        out_thread_tiles = fx.flat_divide(block_out, (1, CHANNELS_PER_THREAD))
+
+        thread_gate = fx.slice(gate_thread_tiles, (None, None, fx.thread_idx.x, 0))
+        thread_up = fx.slice(up_thread_tiles, (None, None, fx.thread_idx.x, 0))
+        thread_out = fx.slice(out_thread_tiles, (None, None, 0, fx.thread_idx.x))
+
+        channel_layout = fx.make_ordered_layout(
+            (blocks_per_route, THREADS, CHANNELS_PER_THREAD), (2, 1, 0)
+        )
+        first_channel = fx.get_scalar(
+            fx.crd2idx((tile, fx.thread_idx.x, 0), channel_layout)
+        )
+        if first_channel < I:
+            # Ownership is already per thread. One logical copy thread moves
+            # a column of weights or a row of outputs, one BF16 per atom.
+            bf16_atom = fx.make_copy_atom(fx.UniversalCopy16b(), fx.BFloat16)
+            copy_threads = fx.make_layout((1, 1), (1, 1))
+            weight_values = fx.make_ordered_layout((CHANNELS_PER_THREAD, 1), (1, 0))
+            weight_tile, weight_tv = fx.make_layout_tv(copy_threads, weight_values)
+            weight_plan = fx.make_tiled_copy(bf16_atom, weight_tv, weight_tile)
+            weight_copy = weight_plan.get_slice(0)
+
+            out_values = fx.make_ordered_layout((1, CHANNELS_PER_THREAD), (1, 0))
+            out_tile, out_tv = fx.make_layout_tv(copy_threads, out_values)
+            out_plan = fx.make_tiled_copy(bf16_atom, out_tv, out_tile)
+            out_copy = out_plan.get_slice(0)
+
+            # One predicate per BF16 protects both loads and the final store.
+            valid = fx.make_rmem_tensor(
+                fx.make_layout(((1, CHANNELS_PER_THREAD), 1, 1), ((0, 1), 0, 0)),
+                fx.Boolean,
+            )
+            for j in fx.range_constexpr(CHANNELS_PER_THREAD):
+                valid[j, 0, 0] = first_channel + j < I
+
+            gate_columns = fx.flat_divide(thread_gate, (CHANNELS_PER_THREAD, 1))
+            up_columns = fx.flat_divide(thread_up, (CHANNELS_PER_THREAD, 1))
+            token_tiles = fx.flat_divide(block_tokens, (1,))
+
+            def weight_source(columns, k):
+                column = fx.slice(columns, (None, None, 0, k))
+                return weight_copy.partition_S(column)
+
+            token_reg = fx.make_rmem_tensor(1, fx.BFloat16)
+            gate_reg = fx.make_fragment_like(weight_source(gate_columns, 0), fx.BFloat16)
+            up_reg = fx.make_fragment_like(weight_source(up_columns, 0), fx.BFloat16)
             gate = fx.make_rmem_tensor(CHANNELS_PER_THREAD, fx.Float32)
             up = fx.make_rmem_tensor(CHANNELS_PER_THREAD, fx.Float32)
-            for j in fx.range_constexpr(CHANNELS_PER_THREAD):
-                gate[j] = fx.Float32(0)
-                up[j] = fx.Float32(0)
+            gate.fill(0)
+            up.fill(0)
 
-            # Reuse each input value across the thread's gate and up rows.
+            # Thread 3 reuses token[k] across gate rows 12..15 and up rows 524..527.
             for k in range(H):
-                value = x_row[k].to(fx.Float32)
-                for j in fx.range_constexpr(CHANNELS_PER_THREAD):
-                    channel = first_channel + j
-                    if channel < I:
-                        gate[j] = gate[j] + value * expert_weights[channel, k].to(fx.Float32)
-                        up[j] = up[j] + value * expert_weights[I + channel, k].to(fx.Float32)
+                token_source = fx.slice(token_tiles, (None, k))
+                gate_source = weight_source(gate_columns, k)
+                up_source = weight_source(up_columns, k)
+                fx.copy(bf16_atom, token_source, token_reg)
+                fx.copy(bf16_atom, gate_source, gate_reg, pred=valid)
+                fx.copy(bf16_atom, up_source, up_reg, pred=valid)
 
+                value = token_reg[0].to(fx.Float32)
+                for j in fx.range_constexpr(CHANNELS_PER_THREAD):
+                    gate[j] = gate[j] + value * gate_reg[j].to(fx.Float32)
+                    up[j] = up[j] + value * up_reg[j].to(fx.Float32)
+
+            out_reg = fx.make_rmem_tensor(out_values, fx.BFloat16)
             for j in fx.range_constexpr(CHANNELS_PER_THREAD):
-                # A partial tile can end inside a thread. Only store valid channels.
-                # Here thread_out[j] writes out[1, 2, 12 + j] after BF16 rounding.
-                if first_channel + j < I:
-                    g = gate[j].to(fx.BFloat16).to(fx.Float32)
-                    u = up[j].to(fx.BFloat16).to(fx.Float32)
-                    thread_out[j] = (_silu(g) * u).to(fx.BFloat16)
+                g = gate[j].to(fx.BFloat16).to(fx.Float32)
+                u = up[j].to(fx.BFloat16).to(fx.Float32)
+                out_reg[0, j] = (_silu(g) * u).to(fx.BFloat16)
+
+            out_source = out_copy.partition_S(out_reg)
+            out_dest = out_copy.partition_D(thread_out)
+            fx.copy(bf16_atom, out_source, out_dest, pred=valid)
 
 
 @flyc.kernel
@@ -280,24 +333,114 @@ def _down_impl(
     w_down: fx.Tensor,
     ids: fx.Tensor,
     contributions: fx.Tensor,
-    R: fx.Constexpr,
+    T: fx.Constexpr,
     H: fx.Constexpr,
     I: fx.Constexpr,
     E: fx.Constexpr,
     TOP_K: fx.Constexpr,
 ):
-    route, channel = _output_coordinates(R, H, THREADS)
-    if channel < H:
-        token = route // TOP_K
-        slot = route % TOP_K
-        expert = ids[token, slot]
-        if (expert >= 0) & (expert < E):
-            a_row = fx.slice(activated, (token, slot, None))
-            b_row = fx.slice(w_down, (expert, channel, None))
-            total = fx.Float32(0)
+    # Keep token and slot fixed while projecting I features to H channels.
+    activated_global_view = fx.make_view(
+        fx.get_iter(activated), fx.make_ordered_layout((T, TOP_K, I), (2, 1, 0))
+    )
+    w_down_global_view = fx.make_view(
+        fx.get_iter(w_down), fx.make_ordered_layout((E, H, I), (2, 1, 0))
+    )
+    ids_global_view = fx.make_view(
+        fx.get_iter(ids), fx.make_ordered_layout((T, TOP_K), (1, 0))
+    )
+    contributions_global_view = fx.make_view(
+        fx.get_iter(contributions), fx.make_ordered_layout((T, TOP_K, H), (2, 1, 0))
+    )
+
+    # Qwen4 block 42 selects token 1, slot 2, hidden tile 2 of route 10.
+    blocks_per_route = fx.ceildiv(H, BLOCK_H)
+    block_layout = fx.make_ordered_layout((T, TOP_K, blocks_per_route), (2, 1, 0))
+    block_coords = fx.idx2crd(fx.block_idx.x, block_layout)
+    token = fx.get_scalar(block_coords[0])
+    slot = fx.get_scalar(block_coords[1])
+    tile = fx.get_scalar(block_coords[2])
+
+    activated_block_tiles = fx.flat_divide(activated_global_view, (1, 1, I))
+    ids_block_tiles = fx.flat_divide(ids_global_view, (1, 1))
+    out_block_tiles = fx.flat_divide(contributions_global_view, (1, 1, BLOCK_H))
+
+    block_activated = fx.slice(activated_block_tiles, (0, 0, None, token, slot, 0))
+    block_ids = fx.slice(ids_block_tiles, (None, None, token, slot))
+    block_out = fx.slice(out_block_tiles, (None, 0, None, token, slot, tile))
+
+    id_atom = fx.make_copy_atom(fx.UniversalCopy32b(), fx.Int32)
+    id_register = fx.make_rmem_tensor(fx.make_layout((1, 1), (1, 1)), fx.Int32)
+    fx.copy(id_atom, block_ids, id_register)
+    block_selected_expert = id_register[0, 0]
+    if (block_selected_expert >= 0) & (block_selected_expert < E):
+        expert_weights = fx.slice(w_down_global_view, (block_selected_expert, None, None))
+        down_block_tiles = fx.flat_divide(expert_weights, (BLOCK_H, I))
+        block_down_view = fx.slice(down_block_tiles, (None, None, tile, 0))
+
+        # Thread 3 owns rows 12..15 of tile 2, hidden channels 1036..1039.
+        down_thread_tiles = fx.flat_divide(block_down_view, (CHANNELS_PER_THREAD, I))
+        out_thread_tiles = fx.flat_divide(block_out, (1, CHANNELS_PER_THREAD))
+        thread_down = fx.slice(down_thread_tiles, (None, None, fx.thread_idx.x, 0))
+        thread_out = fx.slice(out_thread_tiles, (None, None, 0, fx.thread_idx.x))
+
+        channel_layout = fx.make_ordered_layout(
+            (blocks_per_route, THREADS, CHANNELS_PER_THREAD), (2, 1, 0)
+        )
+        first_channel = fx.get_scalar(
+            fx.crd2idx((tile, fx.thread_idx.x, 0), channel_layout)
+        )
+        if first_channel < H:
+            # Ownership is already per thread. One logical copy thread moves
+            # a column of weights or a row of outputs, one channel per atom.
+            bf16_atom = fx.make_copy_atom(fx.UniversalCopy16b(), fx.BFloat16)
+            copy_threads = fx.make_layout((1, 1), (1, 1))
+            weight_values = fx.make_ordered_layout((CHANNELS_PER_THREAD, 1), (1, 0))
+            weight_tile, weight_tv = fx.make_layout_tv(copy_threads, weight_values)
+            weight_plan = fx.make_tiled_copy(bf16_atom, weight_tv, weight_tile)
+            weight_copy = weight_plan.get_slice(0)
+
+            # Keep the dot products in FP32 until the combine kernel weights them.
+            fp32_atom = fx.make_copy_atom(fx.UniversalCopy32b(), fx.Float32)
+            out_values = fx.make_ordered_layout((1, CHANNELS_PER_THREAD), (1, 0))
+            out_tile, out_tv = fx.make_layout_tv(copy_threads, out_values)
+            out_plan = fx.make_tiled_copy(fp32_atom, out_tv, out_tile)
+            out_copy = out_plan.get_slice(0)
+
+            # One predicate per channel protects the BF16 load and FP32 store.
+            valid = fx.make_rmem_tensor(
+                fx.make_layout(((1, CHANNELS_PER_THREAD), 1, 1), ((0, 1), 0, 0)),
+                fx.Boolean,
+            )
+            for j in fx.range_constexpr(CHANNELS_PER_THREAD):
+                valid[j, 0, 0] = first_channel + j < H
+
+            down_columns = fx.flat_divide(thread_down, (CHANNELS_PER_THREAD, 1))
+            activated_tiles = fx.flat_divide(block_activated, (1,))
+
+            def weight_source(columns, k):
+                column = fx.slice(columns, (None, None, 0, k))
+                return weight_copy.partition_S(column)
+
+            activated_reg = fx.make_rmem_tensor(1, fx.BFloat16)
+            down_reg = fx.make_fragment_like(weight_source(down_columns, 0), fx.BFloat16)
+            out_reg = fx.make_rmem_tensor(out_values, fx.Float32)
+            out_reg.fill(0)
+
+            # Reuse one activation across four dot products, reducing over I.
             for k in range(I):
-                total = total + a_row[k].to(fx.Float32) * b_row[k].to(fx.Float32)
-            contributions[route, channel] = total
+                activated_source = fx.slice(activated_tiles, (None, k))
+                down_source = weight_source(down_columns, k)
+                fx.copy(bf16_atom, activated_source, activated_reg)
+                fx.copy(bf16_atom, down_source, down_reg, pred=valid)
+
+                value = activated_reg[0].to(fx.Float32)
+                for j in fx.range_constexpr(CHANNELS_PER_THREAD):
+                    out_reg[0, j] = out_reg[0, j] + value * down_reg[j].to(fx.Float32)
+
+            out_source = out_copy.partition_S(out_reg)
+            out_dest = out_copy.partition_D(thread_out)
+            fx.copy(fp32_atom, out_source, out_dest, pred=valid)
 
 
 @flyc.kernel
@@ -312,20 +455,113 @@ def _combine_impl(
     TOP_K: fx.Constexpr,
     WEIGHTED: fx.Constexpr,
 ):
-    token, channel = _output_coordinates(T, H, THREADS)
-    if channel < H:
-        total = fx.Float32(0)
+    # Keep the slot axis on the inputs. Only the output drops it.
+    contributions_global_view = fx.make_view(
+        fx.get_iter(contributions), fx.make_ordered_layout((T, TOP_K, H), (2, 1, 0))
+    )
+    ids_global_view = fx.make_view(
+        fx.get_iter(ids), fx.make_ordered_layout((T, TOP_K), (1, 0))
+    )
+    weights_global_view = fx.make_view(
+        fx.get_iter(weights), fx.make_ordered_layout((T, TOP_K), (1, 0))
+    )
+    out_global_view = fx.make_view(
+        fx.get_iter(out), fx.make_ordered_layout((T, H), (1, 0))
+    )
+
+    # Qwen4 block 6 combines all eight slots for token 1, hidden tile 2.
+    blocks_per_token = fx.ceildiv(H, BLOCK_H)
+    block_layout = fx.make_ordered_layout((T, blocks_per_token), (1, 0))
+    block_coords = fx.idx2crd(fx.block_idx.x, block_layout)
+    token = fx.get_scalar(block_coords[0])
+    tile = fx.get_scalar(block_coords[1])
+
+    contribution_tiles = fx.flat_divide(contributions_global_view, (1, TOP_K, BLOCK_H))
+    ids_block_tiles = fx.flat_divide(ids_global_view, (1, TOP_K))
+    weights_block_tiles = fx.flat_divide(weights_global_view, (1, TOP_K))
+    out_block_tiles = fx.flat_divide(out_global_view, (1, BLOCK_H))
+
+    block_contributions = fx.slice(contribution_tiles, (0, None, None, token, 0, tile))
+    block_ids = fx.slice(ids_block_tiles, (0, None, token, 0))
+    block_weights = fx.slice(weights_block_tiles, (0, None, token, 0))
+    block_out = fx.slice(out_block_tiles, (None, None, token, tile))
+
+    # Thread 3 reads channels 1036..1039 from every slot and writes one row.
+    contribution_thread_tiles = fx.flat_divide(
+        block_contributions, (TOP_K, CHANNELS_PER_THREAD)
+    )
+    out_thread_tiles = fx.flat_divide(block_out, (1, CHANNELS_PER_THREAD))
+    thread_contributions = fx.slice(
+        contribution_thread_tiles, (None, None, 0, fx.thread_idx.x)
+    )
+    thread_out = fx.slice(out_thread_tiles, (None, None, 0, fx.thread_idx.x))
+
+    channel_layout = fx.make_ordered_layout(
+        (blocks_per_token, THREADS, CHANNELS_PER_THREAD), (2, 1, 0)
+    )
+    first_channel = fx.get_scalar(
+        fx.crd2idx((tile, fx.thread_idx.x, 0), channel_layout)
+    )
+    if first_channel < H:
+        # The FP32 slot load and BF16 output store share a (1, 4) layout.
+        id_atom = fx.make_copy_atom(fx.UniversalCopy32b(), fx.Int32)
+        fp32_atom = fx.make_copy_atom(fx.UniversalCopy32b(), fx.Float32)
+        bf16_atom = fx.make_copy_atom(fx.UniversalCopy16b(), fx.BFloat16)
+        copy_threads = fx.make_layout((1, 1), (1, 1))
+        row_values = fx.make_ordered_layout((1, CHANNELS_PER_THREAD), (1, 0))
+        row_tile, row_tv = fx.make_layout_tv(copy_threads, row_values)
+        contribution_plan = fx.make_tiled_copy(fp32_atom, row_tv, row_tile)
+        out_plan = fx.make_tiled_copy(bf16_atom, row_tv, row_tile)
+        contribution_copy = contribution_plan.get_slice(0)
+        out_copy = out_plan.get_slice(0)
+
+        valid = fx.make_rmem_tensor(
+            fx.make_layout(((1, CHANNELS_PER_THREAD), 1, 1), ((0, 1), 0, 0)),
+            fx.Boolean,
+        )
+        for j in fx.range_constexpr(CHANNELS_PER_THREAD):
+            valid[j, 0, 0] = first_channel + j < H
+
+        id_tiles = fx.flat_divide(block_ids, (1,))
+        weight_tiles = fx.flat_divide(block_weights, (1,))
+        slot_tiles = fx.flat_divide(thread_contributions, (1, CHANNELS_PER_THREAD))
+        id_reg = fx.make_rmem_tensor(1, fx.Int32)
+        weight_reg = fx.make_rmem_tensor(1, fx.Float32)
+        contribution_reg = fx.make_rmem_tensor(row_values, fx.Float32)
+        contribution_dest = contribution_copy.partition_D(contribution_reg)
+
+        def slot_source(slot):
+            slot_row = fx.slice(slot_tiles, (None, None, slot, 0))
+            return contribution_copy.partition_S(slot_row)
+
+        total = fx.make_rmem_tensor(row_values, fx.Float32)
+        total.fill(0)
+
+        # Invalid slots have no down result. Check the ID before loading the row.
         for slot in fx.range_constexpr(TOP_K):
-            route = token * TOP_K + slot
-            expert = ids[token, slot]
+            id_source = fx.slice(id_tiles, (None, slot))
+            fx.copy(id_atom, id_source, id_reg)
+            expert = id_reg[0]
             if (expert >= 0) & (expert < E):
-                value = contributions[route, channel]
+                contribution_source = slot_source(slot)
+                fx.copy(fp32_atom, contribution_source, contribution_dest, pred=valid)
                 if fx.const_expr(WEIGHTED):
-                    total = total + value
+                    for j in fx.range_constexpr(CHANNELS_PER_THREAD):
+                        total[0, j] = total[0, j] + contribution_reg[0, j]
                 else:
-                    weighted = (value * weights[token, slot]).to(fx.BFloat16)
-                    total = total + weighted.to(fx.Float32)
-        out[token, channel] = total.to(fx.BFloat16)
+                    # Broadcast one weight and round each product before summing.
+                    weight_source = fx.slice(weight_tiles, (None, slot))
+                    fx.copy(fp32_atom, weight_source, weight_reg)
+                    for j in fx.range_constexpr(CHANNELS_PER_THREAD):
+                        weighted = (contribution_reg[0, j] * weight_reg[0]).to(fx.BFloat16)
+                        total[0, j] = total[0, j] + weighted.to(fx.Float32)
+
+        out_reg = fx.make_rmem_tensor(row_values, fx.BFloat16)
+        for j in fx.range_constexpr(CHANNELS_PER_THREAD):
+            out_reg[0, j] = total[0, j].to(fx.BFloat16)
+        out_source = out_copy.partition_S(out_reg)
+        out_dest = out_copy.partition_D(thread_out)
+        fx.copy(bf16_atom, out_source, out_dest, pred=valid)
 
 
 @flyc.jit
@@ -356,15 +592,15 @@ def _launch_down_impl(
     w_down: fx.Tensor,
     ids: fx.Tensor,
     contributions: fx.Tensor,
-    R: fx.Constexpr,
+    T: fx.Constexpr,
     H: fx.Constexpr,
     I: fx.Constexpr,
     E: fx.Constexpr,
     TOP_K: fx.Constexpr,
     stream: fx.Stream,
 ):
-    _down_impl(activated, w_down, ids, contributions, R, H, I, E, TOP_K).launch(
-        grid=(fx.ceildiv(H, THREADS), R, 1),
+    _down_impl(activated, w_down, ids, contributions, T, H, I, E, TOP_K).launch(
+        grid=(T * TOP_K * fx.ceildiv(H, BLOCK_H), 1, 1),
         block=(THREADS, 1, 1),
         stream=stream,
     )
@@ -384,7 +620,7 @@ def _launch_combine_impl(
     stream: fx.Stream,
 ):
     _combine_impl(contributions, ids, weights, out, T, H, E, TOP_K, WEIGHTED).launch(
-        grid=(fx.ceildiv(H, THREADS), T, 1),
+        grid=(T * fx.ceildiv(H, BLOCK_H), 1, 1),
         block=(THREADS, 1, 1),
         stream=stream,
     )
@@ -392,10 +628,9 @@ def _launch_combine_impl(
 
 def _workspace_spec(shape):
     tokens, hidden, _, intermediate, top_k = shape
-    routes = tokens * top_k
     return [
         ("activated", (tokens, top_k, intermediate), torch.bfloat16),
-        ("contributions", (routes, hidden), torch.float32),
+        ("contributions", (tokens, top_k, hidden), torch.float32),
     ]
 
 
@@ -434,7 +669,7 @@ def moe_bf16(tokens, w1, w2, topk_weights, topk_ids, *, out=None, workspace=None
             w2,
             topk_ids,
             contributions,
-            routes,
+            T,
             hidden,
             intermediate,
             experts,
@@ -465,6 +700,7 @@ def solve():
         make_inputs(T, H, E, I, TOP_K),
         make_inputs(0, 19, 4, 23, 2),
         make_inputs(2, 17, 3, 513, 2),
+        make_inputs(2, 515, 3, 17, 2),
         make_inputs(1, 19, 4, 23, 1),
         make_inputs(3, 48, 16, 32, 8),
         make_inputs(17, 31, 5, 37, 3),
@@ -502,7 +738,11 @@ def solve():
         torch.tensor([[1.265625, 0.1962890625], [0.1962890625, 1.265625]], dtype=dtype),
     )
     for launch in launches:
-        result = launch(*trace).cpu().view(-1)
+        contributions = torch.full(
+            (3, 2, 1), float("nan"), device=trace[0].device, dtype=torch.float32
+        )
+        result = launch(*trace, workspace={"contributions": contributions}).cpu().view(-1)
+        assert contributions[1, 1, 0].item() == 7.03125
         torch.testing.assert_close(result, trace_expected)
         result = launch(*trace[:-1], invalid_ids).cpu().view(-1)
         torch.testing.assert_close(result, invalid_expected)

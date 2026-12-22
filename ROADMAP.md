@@ -123,6 +123,22 @@ The [experiment log](experiments/nvfp4-rdna4/README.md) preserves explicit FP32 
 
 [Lesson 15](lessons/01-gpu-programming/15-bf16-moe/README.md) follows a route from its expert assignment through SwiGLU and the token sum. It moves from scalar dot products to GPU worklist construction and grouped WMMA, then fuses activation and routing weights into the projections. The next four lessons teach adjacent-lane GEMV, prefetch for prefill, expert-local tile scheduling and shape-based dispatch. [Seven-stage comparison](lessons/01-gpu-programming/15-bf16-moe/results/README.md#seven-lesson-comparison) · [gfx1151 measurements](lessons/01-gpu-programming/15-bf16-moe/results/README.md)
 
+### Expert ownership and fusion
+
+The new progression starts at the scalar three-launch baseline. Keep the existing grouped, decode and dispatch lessons available for comparison. Count launches after routing, including any worklist preparation and final reduction.
+
+| Stage | Question | Launch target |
+| --- | --- | --- |
+| 01 Expert WMMA | Can a block gather its own expert rows and apply SwiGLU in registers? | 3 |
+| 02 Fused expert | Can the same block feed down projection from an LDS activation tile? | 2 |
+| 03 Expert tiling | How do we split a busy expert across blocks? | 2 |
+| 04 Prefill | When should we compact routes once for the whole grid? | Include worklist construction |
+| 05 Persistent | Can a bounded set of blocks process several expert tiles each? | Include scheduling |
+| 06 Mega MoE | Can one launch produce complete token sums without a grid barrier? | 1 |
+
+Test sparse, skewed and balanced routes. Track LDS consumption, intermediate storage and the cost of scanning routes alongside launch counts. The single-GPU teaching target draws on [DeepGEMM Mega MoE](https://github.com/deepseek-ai/DeepGEMM/tree/09e7d8e7edfb12b84042526bff814844b2c1dbbf/deep_gemm/include/deep_gemm/scheduler/mega_moe).
+
+
 ## 16 · Attention
 
 Start on Radeon 8060S (`gfx1151`) with Qwen3.8-27B, which alternates three Gated DeltaNet (GDN) layers with one gated full-attention layer for a total of 48 GDN and 16 full-attention layers. [Qwen3.8-27B configuration](https://huggingface.co/Qwen/Qwen3.8-27B/blob/main/config.json)
