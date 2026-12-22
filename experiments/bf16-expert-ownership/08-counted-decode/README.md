@@ -8,7 +8,7 @@ In a separate comparison on FlyDSL 0.5.5 with one recorded call per layer at M =
 
 The final test used 80 new steps selected without looking at their routing or latency. It covered every available token count through 128 once. The schedule won **80/80** against 07 and **80/80** against Triton, with geometric means of 1.029× and 1.388×. The [interactive explorer](#reproduce) shows the 40 M = 64 calls, their 256 expert counts and the assignments for any selected expert.
 
-[Per-call results](results/comparisons.csv) · [Raw graph timings](results/routes.json.gz) · [40-call graphs](results/steps.json.gz) · [Profiler counters](results/counters.csv) · [Earlier experiments](results/screens.tar.xz)
+[Assignment explorer](../../qwen4-bf16-comparison/counted-decode.html) · [Routing study](../../qwen4-bf16-comparison/routing/README.md) · [Per-call results](results/comparisons.csv) · [Raw graph timings](results/routes.json.gz) · [40-call graphs](results/steps.json.gz) · [Profiler counters](results/counters.csv) · [Earlier experiments](results/screens.tar.xz)
 
 ## Which experts get a worker?
 

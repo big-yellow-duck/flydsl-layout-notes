@@ -1,0 +1,192 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qwen4-35B-A3B · Expert activation curves</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --foreground: CanvasText; --muted: #8799a3;
+  --viz-series-1: #088779; --viz-series-2: #5368b7;
+  --viz-series-3: #ca762c; --viz-series-4: #b05385;
+}
+body { margin: 2em auto; max-width: 860px; padding: 0 1em; font: 16px/1.45 system-ui,sans-serif; }
+h2,h3 { margin: 0 0 .25em; font-size: 1.5em; }
+.viz-controls,.viz-row { display: flex; gap: 1em; flex-wrap: wrap; margin: .8em 0; }
+label,button,summary,select,input { cursor: pointer; }
+label { display: grid; gap: .4em; }
+input[type=range] { width: 100%; accent-color: var(--viz-series-1); }
+button,select { font: inherit; border-radius: 5px; border: 1px solid #8799a3; padding: .4em .65em; }
+button[aria-selected=true] { background: #087469; color: white; }
+table { width: 100%; border-collapse: collapse; text-align: left; }
+th,td { border-bottom: 1px solid #8799a344; padding: .45em; }
+.text-end { text-align: right; }
+.text-muted { opacity: .77; }
+.text-small { font-size: .88em; }
+.tabular-nums,td { font-variant-numeric: tabular-nums; }
+@media(max-width: 500px) { body { font-size: 14px; } }
+</style>
+<div id="qwen-rank-plot">
+  <style>
+    #qwen-rank-plot .qr-subcount {display:none}
+    @media(max-width:450px) {
+      #qwen-rank-plot .qr-count {display:none}
+      #qwen-rank-plot .qr-subcount {display:block}
+    }
+  </style>
+  <h3>Tokens routed to each expert</h3>
+  <div class="text-small text-muted" id="qr-capture">Qwen4-35B-A3B · top 8 of 256 experts</div>
+  <div class="viz-row" role="radiogroup" aria-label="Source of expert activations" id="qr-source">
+    <label class="form-check"><input class="form-check-input" type="radio" name="qr-mode" value="0" checked><span class="form-check-label">INT4 observed</span></label>
+    <label class="form-check"><input class="form-check-input" type="radio" name="qr-mode" value="1"><span class="form-check-label">INT4 replay</span></label>
+    <label class="form-check"><input class="form-check-input" type="radio" name="qr-mode" value="2"><span class="form-check-label">BF16 replay</span></label>
+  </div>
+  <div class="viz-controls">
+    <label class="form-label">Inputs
+      <select class="form-select" id="qr-sample">
+        <option value="answer">Answer after thinking</option>
+        <option value="reasoning">Reasoning</option>
+        <option value="prefill">Prompt</option>
+        <option value="long0">2 × 2.35K prompts per task</option>
+        <option value="long2">2 × 4.3K prompts per task</option>
+        <option value="long4">2 × 8K prompts per task</option>
+      </select>
+    </label>
+    <label class="form-label">MoE layer
+      <select class="form-select" id="qr-layer">
+        <option value="median">Median across 40 layers</option>
+      </select>
+    </label>
+  </div>
+  <div id="qr-figure" data-visualize-await-ready></div>
+  <div id="qr-details" aria-live="polite">
+    <table class="table table-sm">
+      <thead><tr><th>Workload</th><th class="text-end qr-count">Tokens</th><th class="text-end">Busiest expert</th><th class="text-end">Top 8 share of routes</th></tr></thead>
+      <tbody id="qr-values"></tbody>
+    </table>
+  </div>
+</div>
+<script type="module">
+import * as Plot from "https://persistent.oaistatic.com/plugins/visualize/charts/1.13.7/plot.js"
+const root = document.getElementById("qwen-rank-plot")
+const raw = __ROUTE_COUNTS__
+const workloads = ["Coding", "GSM8K", "General"]
+const sample = root.querySelector("#qr-sample")
+const layer = root.querySelector("#qr-layer")
+const values = root.querySelector("#qr-values")
+const host = root.querySelector("#qr-figure")
+const modes = [...root.querySelectorAll("input[name=qr-mode]")]
+const sources = ["measured-int4", "replay-int4", "replay-bf16"]
+if (!raw.answer[0].diffs.length) {
+  root.querySelector("#qr-source").remove()
+  root.querySelector("#qr-capture").textContent="Qwen4-35B-A3B · INT4 experts · top 8 of 256"
+}
+const ranks = Array.from({length:256}, (_,i) => i + 1)
+const layers = Array.from({length:40}, (_,i) => i)
+layers.forEach(i => layer.add(new Option("Layer " + i, String(i))))
+const pct = x => (x * 100).toFixed(1) + "%"
+const fmt = new Intl.NumberFormat("en-US")
+function middle(seq) {
+  const a = Array.from(seq).sort((x,y)=>x-y)
+  return (a[Math.floor((a.length-1)/2)] + a[Math.floor(a.length/2)])/2
+}
+async function unpack(group) {
+  const bytes = Uint8Array.from(atob(group.counts), c=>c.charCodeAt(0))
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"))
+  const data = new DataView(await new Response(stream).arrayBuffer())
+  const n=40*256
+  const base=Int32Array.from({length:n},(_,i)=>group.width===2 ? data.getUint16(2*i,true) : data.getUint32(4*i,true))
+  let offset=n*group.width
+  group.modes=[base]
+  for(const width of group.diffs) {
+    const delta=i=>width===1 ? data.getInt8(offset+i) : width===2 ? data.getInt16(offset+2*i,true) : data.getInt32(offset+4*i,true)
+    group.modes.push(base.map((x,i)=>x+delta(i)))
+    offset+=n*width
+  }
+  if(offset!==data.byteLength) throw Error("Invalid route data")
+}
+await Promise.all(Object.values(raw).flat().map(unpack))
+function rankData(group,mode) {
+  const counts=group.modes[mode]
+  return layers.map(l => {
+    const series=ranks.map(r=>({id:r-1,count:counts[256*l+r-1]}))
+    if(series.reduce((s,v)=>s+v.count,0)!==8*group.tokens) throw Error("Invalid route total")
+    return series.sort((x,y)=>y.count-x.count || x.id-y.id)
+  })
+}
+const cache = new Map()
+let view
+function show() {
+  const key = sample.value
+  const med = layer.value==="median"
+  const mode = modes.findIndex(d=>d.checked)
+  const id = key+"-"+mode
+  if (!cache.has(id)) cache.set(id,raw[key].map(g=>rankData(g,mode)))
+  const series = cache.get(id)
+  const rows = []
+  values.replaceChildren()
+  series.forEach((sets,j)=>{
+    const n = raw[key][j].tokens
+    const name = workloads[j]
+    const chosen = med ? sets : [sets[Number(layer.value)]]
+    const rates = ranks.map(r=>middle(chosen.map(s=>s[r-1].count))/n)
+    const top = middle(chosen.map(s=>s.slice(0,8).reduce((v,d)=>v+d.count,0)/(n*8)))
+    const cell = document.createElement("tr")
+    const peak = med ? pct(rates[0]) : "E"+chosen[0][0].id+" · "+pct(rates[0])
+    ;[name,fmt.format(n),peak,pct(top)].forEach((value,i)=>{
+      const td = document.createElement("td")
+      td.textContent=value
+      if(i) td.className="text-end"
+      if(i===1) td.classList.add("qr-count")
+      if(i===0) {
+        const note=document.createElement("span")
+        note.className="qr-subcount text-small text-muted"
+        note.textContent=fmt.format(n)+" tokens"
+        td.append(note)
+      }
+      cell.append(td)
+    })
+    values.append(cell)
+    ranks.forEach((rank,k)=>{
+      const label = med ? "Median" : "E"+chosen[0][k].id
+      rows.push({name,rank,rate:rates[k],label,tokenCount:middle(chosen.map(s=>s[k].count))})
+    })
+  })
+  const ceiling=Math.min(1, Math.max(.4, Math.ceil(5.1*Math.max(...rows.map(r=>r.rate)))/5))
+  const options = {
+    height:300, marginLeft:48,marginRight:20,marginBottom:48,
+    color:{domain:workloads,range:Plot.designSystem.series.slice(0,3),legend:true},
+    x:{type:"log",base:2,domain:[1,256],ticks:[1,4,16,64,256],tickFormat:x=>String(x),label:"Expert rank in each layer"},
+    y:{domain:[0,ceiling],tickFormat:".0%",grid:true,label:"Share of input tokens"},
+    marks:[
+      Plot.ruleY([0],{strokeOpacity:0.3}),
+      Plot.line(rows,{x:"rank",y:"rate",stroke:"name",z:"name",strokeWidth:2.2,
+        tip:{format:{x:d=>"Rank "+d,y:pct,stroke:true,"Expert":true,"Tokens":true}},
+        channels:{Expert:"label",Tokens:"tokenCount"}}),
+      Plot.dot(rows.filter(d=>[1,8,32,128,256].includes(d.rank)),
+        {x:"rank",y:"rate",fill:"name",r:3,tip:true})
+    ]
+  }
+  if(view) view.update(options)
+  else view=Plot.mount(host,options)
+}
+function restore(saved) {
+  const s=saved?.modelContent
+  const which=sources.indexOf(s?.source)
+  modes[which>=0 && which<raw.answer[0].modes.length ? which : 0].checked=true
+  sample.value=Object.hasOwn(raw,s?.sample)?s.sample:"answer"
+  layer.value=layers.some(l=>String(l)===s?.layer)?s.layer:"median"
+  show()
+}
+function change() {
+  show()
+  const source=sources[modes.findIndex(d=>d.checked)]
+  window.openai?.setWidgetState?.({modelContent:{source,sample:sample.value,layer:layer.value},privateContent:null}).catch(()=>{})
+}
+restore(window.openai?.widgetState)
+modes.forEach(m=>m.addEventListener("change",change))
+sample.addEventListener("change",change)
+layer.addEventListener("change",change)
+window.addEventListener("openai:set_globals",({detail})=>{
+  if(detail?.globals && "widgetState" in detail.globals) restore(detail.globals.widgetState)
+})
+</script>
