@@ -125,18 +125,16 @@ The [experiment log](experiments/nvfp4-rdna4/README.md) preserves explicit FP32 
 
 ### Expert ownership and fusion
 
-The [expert ownership track](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md) starts at the scalar three-launch baseline. Each standalone lesson changes how work is assigned. The counts include every launch after routing.
+The [expert ownership track](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md) starts at the scalar three-launch baseline. Only retain a stage that improves every declared workload against its predecessor. Launch counts include all work after routing.
 
-| Stage | Launches | Change |
+| Stage | Launches | What changes |
 | --- | ---: | --- |
-| [01 · Expert WMMA](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/01-expert-wmma/README.md) | 3 | Gather up to 16 matching routes at a time. Keep a global activation between projections. |
-| [02 · Fused expert](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/02-fused-expert/README.md) | 2 | Keep the activation in LDS until down finishes. |
-| [03 · Expert tiling](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/03-expert-tiling/README.md) | 2 | Split busy experts across 128-route windows. |
-| [04 · Prefill](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/04-prefill/README.md) | 6 | Build a global worklist and assign a block to each live descriptor. |
-| [05 · Persistent workers](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/05-persistent/README.md) | 6 | Reuse a bounded grid across the worklist. |
-| [06 · Single-launch Mega MoE](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/06-mega-moe/README.md) | 1 | Give one worker every slot of its token tile and reduce inside the block. |
+| [01 · Expert WMMA](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/01-expert-wmma/README.md) | 3 | Split route scans into 128-route windows. Each expert-window pair gets a wave. |
+| [02 · Register weights](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/02-register-weights/README.md) | 3 | Gather eight aligned BF16 inputs per lane and load full weight tiles directly into WMMA registers. |
+| [03 · Fused expert](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/03-fused-expert/README.md) | 2 | Reuse one complete activation tile in LDS across all down columns. |
+| [04 · Register gather](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/04-register-gather/README.md) | 2 | Gather each complete input row directly into the two gfx11 lanes that consume it. |
 
-The [gfx1151 measurements](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md#measurements) show the trade-off. At 16 tokens the single-launch example uses just one wave. A follow-up experiment could split output columns across workers and track when each intermediate tile is ready, as in [DeepGEMM’s scheduler](https://github.com/deepseek-ai/DeepGEMM/blob/09e7d8e7edfb12b84042526bff814844b2c1dbbf/deep_gemm/include/deep_gemm/scheduler/mega_moe/inference.cuh).
+The [gfx1151 measurements](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md#measurements) include a repeated comparison and rejected alternatives. Revisit persistent worklists and single-launch fusion when cross-workgroup scheduling can beat register gather on both balanced and skewed routes. A candidate must include preparation and reduction in the timed path.
 
 ## 16 · Attention
 

@@ -4,7 +4,7 @@ Start in [00 · Naive MoE](00-naive/README.md). Run the [full PyTorch layer](00-
 
 ## Choose a progression
 
-[Expert ownership and fusion](expert-ownership/README.md) follows one expert per block through six new WMMA lessons. Compare the three-launch baseline, two-launch LDS fusion, route windows, global prefill worklists, persistent grids and a single-launch token-owned kernel. [Compare gfx1151 timings](expert-ownership/README.md#measurements).
+[Expert ownership and fusion](expert-ownership/README.md) compares four successive WMMA improvements against the scalar baseline. Follow route windows, direct weight loads, LDS fusion and register gathers. Each step passed the [gfx1151 performance comparison](expert-ownership/README.md#measurements) on balanced and skewed routing at both tested shapes.
 
 The original progression below explores alternative schedules, including decode and adaptive dispatch.
 

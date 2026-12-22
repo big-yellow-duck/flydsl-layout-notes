@@ -747,7 +747,7 @@ The early BF16 lesson READMEs use the synchronized host-clock `1024³` run on th
 
 ## BF16 expert ownership (2026-12-22)
 
-The [six standalone lessons and measurements](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md) use FlyDSL 0.4.1 on AMD Radeon 8060S `gfx1151`. Each solution, unfinished starter and temporarily completed practice was run in isolation. The [DeepGEMM scheduler](https://github.com/deepseek-ai/DeepGEMM/blob/09e7d8e7edfb12b84042526bff814844b2c1dbbf/deep_gemm/include/deep_gemm/scheduler/mega_moe/inference.cuh) and [BF16 kernel](https://github.com/deepseek-ai/DeepGEMM/blob/09e7d8e7edfb12b84042526bff814844b2c1dbbf/deep_gemm/include/deep_gemm/impls/sm100_bf16_mega_moe_inference.cuh) provide the comparison for the single-wave ownership strategy.
+The [four expert ownership lessons and measurements](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md) use FlyDSL 0.4.1 on AMD Radeon 8060S `gfx1151`. Each solution, unfinished starter and temporarily completed practice ran in isolation. The [original measurements](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/before-tuning.csv) include the single-launch trial. The [DeepGEMM scheduler](https://github.com/deepseek-ai/DeepGEMM/blob/09e7d8e7edfb12b84042526bff814844b2c1dbbf/deep_gemm/include/deep_gemm/scheduler/mega_moe/inference.cuh) provides a comparison for future work on cross-workgroup dependencies.
 
 ## BF16 MoE course (2026-12-14)
 

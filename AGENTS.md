@@ -11,3 +11,7 @@ Verify independence by copying each file on its own outside the repository and r
 ## Configuration changes between lessons
 
 When progressing from one lesson to the next, add at most one new configuration parameter. Count only parameters introduced in the new lesson. Before adding a second or subsequent parameter, explain what independent behavior it controls, why the existing parameters are insufficient, and obtain explicit permission from the user.
+
+## Performance progression
+
+Keep an optimization lesson in a performance progression only when it produces correct results and beats the preceding retained lesson on every declared benchmark case. Compare both on the same device and software environment, with identical inputs, routing, precision and timing boundaries. Time all work from the shared inputs through the final output, including preparation and reduction. Use repeated, interleaved measurements and record the results. A tie, regression or inconclusive measurement does not qualify. Tune and remeasure, or move the candidate out of the progression and compare the next candidate with the last retained lesson. Preserve unsuccessful measurements for review.

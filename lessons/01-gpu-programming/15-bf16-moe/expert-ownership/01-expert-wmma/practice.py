@@ -266,117 +266,118 @@ def _moe_bf16(
         fx.copy(bf16, b_source, b_dest)
         fx.barrier()
 
-    # TODO 1. Fill in expert. See the lesson README.
-    expert = None
-    if expert is None:
-        raise NotImplementedError("Fill in expert.")
-    for window in range(fx.ceildiv(T * TOP_K, WINDOW)):
-        begin = window * WINDOW
-        end = fx.min(T * TOP_K, begin + WINDOW)
-        # Mark routes cooperatively. Lane 0 packs matches in route order.
-        for repeat in fx.range_constexpr(WINDOW // THREADS):
-            offset = repeat * THREADS + lane
-            candidate = begin + offset
-            matches[offset] = fx.Int32(-1)
-            if candidate < end:
-                coords = fx.idx2crd(candidate, route_layout)
-                token = fx.get_scalar(coords[0])
-                slot = fx.get_scalar(coords[1])
-                if ids[token, slot] == expert:
-                    matches[offset] = candidate
-        fx.barrier()
-        if lane == 0:
-            count = fx.Int32(0)
-            for index in range(WINDOW):
-                matched = matches[index]
-                if matched >= 0:
-                    compact[count] = matched
-                    count = count + 1
-            compact[WINDOW] = count
-        fx.barrier()
-        size = compact[WINDOW]
-        for batch in range(fx.ceildiv(size, MMA)):
-            start = batch * MMA
-            rows = fx.min(MMA, size - start)
-            if fx.const_expr(GATE):
-                # 4. Gate and up share the A fragment. Split the expert at I
-                # before tiling so the two halves have independent tails.
-                expert_pair = fx.slice(gate_up_view, (expert, None, None))
-                halves = fx.flat_divide(expert_pair, (I, H))
-                gate_matrix = fx.slice(halves, (None, None, 0, 0))
-                up_matrix = fx.slice(halves, (None, None, 1, 0))
-                for n_tile in range(fx.ceildiv(I, MMA)):
-                    n_base = n_tile * MMA
-                    accum.fill(0)
-                    up_accum.fill(0)
-                    for stage in range(fx.ceildiv(H, MMA)):
-                        k_base = stage * MMA
-                        for repeat in fx.range_constexpr(MMA * MMA // THREADS):
-                            coord = fx.idx2crd(lane + repeat * THREADS, tile_layout)
-                            row = fx.get_scalar(coord[0])
-                            k = fx.get_scalar(coord[1])
-                            a_lds[row, k] = fx.BFloat16(0)
-                            if (row < rows) & (k_base + k < H):
-                                route = compact[start + row]
-                                token = fx.get_scalar(
-                                    fx.idx2crd(route, route_layout)[0]
-                                )
-                                a_lds[row, k] = token_view[token, k_base + k]
-                        fx.barrier()
-                        fx.copy(bf16, a_source, a_dest)
-                        stage_weights(b_lds, gate_matrix, n_base, k_base, I, H)
-                        fx.gemm(atom, accum, a_reg, b_reg, accum)
-                        stage_weights(b_lds, up_matrix, n_base, k_base, I, H)
-                        fx.gemm(atom, up_accum, a_reg, b_reg, up_accum)
-
-                    for element in fx.range_constexpr(ELEMENTS):
-                        row = fx.get_scalar(owned[element][0])
-                        channel = n_base + fx.get_scalar(owned[element][1])
-                        if (row < rows) & (channel < I):
-                            gate = values[element].to(fx.BFloat16).to(fx.Float32)
-                            up = up_values[element].to(fx.BFloat16).to(fx.Float32)
-                            activation_rows[compact[start + row], channel] = (
-                                _silu(gate) * up
-                            ).to(fx.BFloat16)
-                fx.barrier()
-            else:
-                # 5. Down reduces over all I channels. Restore the original token
-                # and slot and round the weighted contribution before reduction.
-                down_matrix = fx.slice(down_view, (expert, None, None))
-                for n_tile in range(fx.ceildiv(H, MMA)):
-                    n_base = n_tile * MMA
-                    accum.fill(0)
-                    for stage in range(fx.ceildiv(I, MMA)):
-                        k_base = stage * MMA
-                        for repeat in fx.range_constexpr(MMA * MMA // THREADS):
-                            coord = fx.idx2crd(lane + repeat * THREADS, tile_layout)
-                            row = fx.get_scalar(coord[0])
-                            k = fx.get_scalar(coord[1])
-                            a_lds[row, k] = fx.BFloat16(0)
-                            if (row < rows) & (k_base + k < I):
-                                a_lds[row, k] = activation_rows[
-                                    compact[start + row], k_base + k
-                                ]
-                        fx.barrier()
-                        fx.copy(bf16, a_source, a_dest)
-                        stage_weights(b_lds, down_matrix, n_base, k_base, H, I)
-                        fx.gemm(atom, accum, a_reg, b_reg, accum)
-                    for element in fx.range_constexpr(ELEMENTS):
-                        row = fx.get_scalar(owned[element][0])
-                        channel = n_base + fx.get_scalar(owned[element][1])
-                        if (row < rows) & (channel < H):
+    # One wave per (expert, route window). Windows never share a slot.
+    windows = fx.ceildiv(T * TOP_K, WINDOW)
+    block_layout = fx.make_ordered_layout((E, windows), (1, 0))
+    block_coords = fx.idx2crd(fx.block_idx.x, block_layout)
+    expert = fx.get_scalar(block_coords[0])
+    # TODO 1. Fill in begin. See the lesson README.
+    begin = None
+    if begin is None:
+        raise NotImplementedError("Fill in begin.")
+    end = fx.min(T * TOP_K, begin + WINDOW)
+    # Mark routes cooperatively. Lane 0 packs matches in route order.
+    for repeat in fx.range_constexpr(WINDOW // THREADS):
+        offset = repeat * THREADS + lane
+        candidate = begin + offset
+        matches[offset] = fx.Int32(-1)
+        if candidate < end:
+            coords = fx.idx2crd(candidate, route_layout)
+            token = fx.get_scalar(coords[0])
+            slot = fx.get_scalar(coords[1])
+            if ids[token, slot] == expert:
+                matches[offset] = candidate
+    fx.barrier()
+    if lane == 0:
+        count = fx.Int32(0)
+        for index in range(WINDOW):
+            matched = matches[index]
+            if matched >= 0:
+                compact[count] = matched
+                count = count + 1
+        compact[WINDOW] = count
+    fx.barrier()
+    size = compact[WINDOW]
+    for batch in range(fx.ceildiv(size, MMA)):
+        start = batch * MMA
+        rows = fx.min(MMA, size - start)
+        if fx.const_expr(GATE):
+            # 4. Gate and up share the A fragment. Split the expert at I
+            # before tiling so the two halves have independent tails.
+            expert_pair = fx.slice(gate_up_view, (expert, None, None))
+            halves = fx.flat_divide(expert_pair, (I, H))
+            gate_matrix = fx.slice(halves, (None, None, 0, 0))
+            up_matrix = fx.slice(halves, (None, None, 1, 0))
+            for n_tile in range(fx.ceildiv(I, MMA)):
+                n_base = n_tile * MMA
+                accum.fill(0)
+                up_accum.fill(0)
+                for stage in range(fx.ceildiv(H, MMA)):
+                    k_base = stage * MMA
+                    for repeat in fx.range_constexpr(MMA * MMA // THREADS):
+                        coord = fx.idx2crd(lane + repeat * THREADS, tile_layout)
+                        row = fx.get_scalar(coord[0])
+                        k = fx.get_scalar(coord[1])
+                        a_lds[row, k] = fx.BFloat16(0)
+                        if (row < rows) & (k_base + k < H):
                             route = compact[start + row]
-                            coords = fx.idx2crd(route, route_layout)
-                            token = fx.get_scalar(coords[0])
-                            slot = fx.get_scalar(coords[1])
-                            weighted = (values[element] * weights[token, slot]).to(
-                                fx.BFloat16
-                            )
-                            contribution_view[token, slot, channel] = weighted.to(
-                                fx.Float32
-                            )
-                fx.barrier()
-        fx.barrier()
+                            token = fx.get_scalar(fx.idx2crd(route, route_layout)[0])
+                            a_lds[row, k] = token_view[token, k_base + k]
+                    fx.barrier()
+                    fx.copy(bf16, a_source, a_dest)
+                    stage_weights(b_lds, gate_matrix, n_base, k_base, I, H)
+                    fx.gemm(atom, accum, a_reg, b_reg, accum)
+                    stage_weights(b_lds, up_matrix, n_base, k_base, I, H)
+                    fx.gemm(atom, up_accum, a_reg, b_reg, up_accum)
+
+                for element in fx.range_constexpr(ELEMENTS):
+                    row = fx.get_scalar(owned[element][0])
+                    channel = n_base + fx.get_scalar(owned[element][1])
+                    if (row < rows) & (channel < I):
+                        gate = values[element].to(fx.BFloat16).to(fx.Float32)
+                        up = up_values[element].to(fx.BFloat16).to(fx.Float32)
+                        activation_rows[compact[start + row], channel] = (
+                            _silu(gate) * up
+                        ).to(fx.BFloat16)
+            fx.barrier()
+        else:
+            # 5. Down reduces over all I channels. Restore the original token
+            # and slot and round the weighted contribution before reduction.
+            down_matrix = fx.slice(down_view, (expert, None, None))
+            for n_tile in range(fx.ceildiv(H, MMA)):
+                n_base = n_tile * MMA
+                accum.fill(0)
+                for stage in range(fx.ceildiv(I, MMA)):
+                    k_base = stage * MMA
+                    for repeat in fx.range_constexpr(MMA * MMA // THREADS):
+                        coord = fx.idx2crd(lane + repeat * THREADS, tile_layout)
+                        row = fx.get_scalar(coord[0])
+                        k = fx.get_scalar(coord[1])
+                        a_lds[row, k] = fx.BFloat16(0)
+                        if (row < rows) & (k_base + k < I):
+                            a_lds[row, k] = activation_rows[
+                                compact[start + row], k_base + k
+                            ]
+                    fx.barrier()
+                    fx.copy(bf16, a_source, a_dest)
+                    stage_weights(b_lds, down_matrix, n_base, k_base, H, I)
+                    fx.gemm(atom, accum, a_reg, b_reg, accum)
+                for element in fx.range_constexpr(ELEMENTS):
+                    row = fx.get_scalar(owned[element][0])
+                    channel = n_base + fx.get_scalar(owned[element][1])
+                    if (row < rows) & (channel < H):
+                        route = compact[start + row]
+                        coords = fx.idx2crd(route, route_layout)
+                        token = fx.get_scalar(coords[0])
+                        slot = fx.get_scalar(coords[1])
+                        weighted = (values[element] * weights[token, slot]).to(
+                            fx.BFloat16
+                        )
+                        contribution_view[token, slot, channel] = weighted.to(
+                            fx.Float32
+                        )
+            fx.barrier()
+    fx.barrier()
 
 
 @flyc.jit
@@ -410,7 +411,11 @@ def _launch_moe_bf16(
         E,
         TOP_K,
         GATE,
-    ).launch(grid=(E, 1, 1), block=(THREADS, 1, 1), stream=stream)
+    ).launch(
+        grid=(E * fx.ceildiv(T * TOP_K, WINDOW), 1, 1),
+        block=(THREADS, 1, 1),
+        stream=stream,
+    )
 
 
 @flyc.kernel
