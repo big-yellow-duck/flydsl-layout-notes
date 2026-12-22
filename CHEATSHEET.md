@@ -172,6 +172,10 @@ For direct GEMV, decode a thread with `idx2crd` on the `(wave, K lane, column)` 
 
 In [route ranks](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/07-route-ranks/README.md), `mbcnt_lo` counts matches below the current wave32 lane. Add the number of matches from earlier steps. With `R` rows per batch and `S` stripes, rank `q` goes to stripe `q // R % S` at local row `q // (R * S) * R + q % R`.
 
+[Tile dispatch](lessons/01-gpu-programming/15-bf16-moe/prefil/medium/01-tile-dispatch/README.md) assigns short row tiles to fused workgroups. Every wave in a workgroup resolves the same task ID and advances by the grid size. With `SPACING = 16`, only `task % 16 == 0` can own a record. Apply the complementary row test after the grouped tile permutation.
+
+[Valid routes](lessons/01-gpu-programming/15-bf16-moe/prefil/05-valid-routes/README.md) uses `tile_count[1] == T * TOP_K` to prove that every contribution row was written. The first entry counts row tiles and cannot establish this property.
+
 In [prefill](lessons/01-gpu-programming/15-bf16-moe/prefil/README.md), `fx.make_layout((ROW_WAVES, BN // 16, 1), (1, ROW_WAVES, 0))` assigns consecutive wave IDs down the row dimension. Store weighted down results as BF16, widen each contribution to FP32 for summation and round the final token row once. [Sorted weights](lessons/01-gpu-programming/15-bf16-moe/prefil/04-sorted-weights/README.md) copies each FP32 coefficient to the same position as its route ID. Down reads both arrays at `start + row` and stores the contribution at the original route number.
 
 ### Attention decode

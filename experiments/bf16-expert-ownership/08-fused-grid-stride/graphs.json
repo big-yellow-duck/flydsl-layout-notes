@@ -1,0 +1,1578 @@
+{
+  "device": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "hsa_override": null,
+  "torch": "2.13.0+rocm10.1.0",
+  "hip": "7.16.26385",
+  "flydsl": "0.4.1",
+  "vllm": "0.35.0+rocm101",
+  "triton": "3.8.0+git669b31ac.rocm10.1.0",
+  "source_sha256": {
+    "07-route-ranks": "a5a363c6ef900362b6ce6ca5c22a989e9ea4272349660905029e141d60d89e74",
+    "08-fused-grid-stride": "3b5d451d51f43a6d48350c088a1bd6025cc041ec9f6f913e31358d2dc8461e9c"
+  },
+  "order": [
+    "07-route-ranks",
+    "08-fused-grid-stride",
+    "vllm-triton"
+  ],
+  "options": {
+    "vllm": true,
+    "triton_experts": false,
+    "track": "ownership",
+    "start": 7,
+    "candidate": "experiments/bf16-expert-ownership/08-fused-grid-stride/solution.py",
+    "rounds": 13,
+    "order_seed": 211,
+    "cases": [
+      "q257",
+      "q257s",
+      "q257r",
+      "q320",
+      "q320s",
+      "q320r",
+      "q384",
+      "q384s",
+      "q384r",
+      "q448",
+      "q448s",
+      "q448r",
+      "q512",
+      "q512s",
+      "q512r"
+    ],
+    "profile": 0
+  },
+  "cases": {
+    "q257": {
+      "shape": [
+        257,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9287.88,
+          "08-fused-grid-stride": 9080.677,
+          "vllm-triton": 12420.38
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9316.022,
+            9240.946,
+            9291.27,
+            9273.866,
+            9473.765,
+            9518.221,
+            9318.253,
+            9271.432,
+            9291.427,
+            9257.361,
+            9287.88,
+            9271.014,
+            9238.187
+          ],
+          "08-fused-grid-stride": [
+            9126.079,
+            9060.859,
+            9074.155,
+            9086.332,
+            9075.481,
+            9075.955,
+            9169.567,
+            9112.469,
+            9124.302,
+            9146.913,
+            9080.677,
+            9053.324,
+            9064.713
+          ],
+          "vllm-triton": [
+            12199.29,
+            12420.38,
+            12603.596,
+            12387.423,
+            12666.041,
+            12557.483,
+            12280.248,
+            12310.891,
+            12607.728,
+            12539.432,
+            12269.517,
+            12769.726,
+            12282.619
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.0228,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.3678,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q257s": {
+      "shape": [
+        257,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 10751.349,
+          "08-fused-grid-stride": 9541.811,
+          "vllm-triton": 13244.493
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            10808.069,
+            10793.527,
+            10745.411,
+            10766.301,
+            10751.349,
+            10787.629,
+            10786.911,
+            10726.561,
+            10751.158,
+            10670.662,
+            10852.606,
+            10751.165,
+            10720.906
+          ],
+          "08-fused-grid-stride": [
+            9600.304,
+            9606.583,
+            9559.655,
+            9566.355,
+            9541.811,
+            9526.06,
+            9524.256,
+            9516.652,
+            9529.677,
+            9497.935,
+            9631.809,
+            9501.065,
+            9581.157
+          ],
+          "vllm-triton": [
+            13276.164,
+            13128.834,
+            13401.979,
+            13248.273,
+            13067.488,
+            13152.2,
+            13244.493,
+            13130.404,
+            13254.038,
+            12991.554,
+            13315.881,
+            13364.833,
+            13152.594
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.1268,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.388,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q257r": {
+      "shape": [
+        257,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9298.912,
+          "08-fused-grid-stride": 9095.84,
+          "vllm-triton": 12320.733
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9334.057,
+            9423.093,
+            9297.355,
+            9306.069,
+            9324.739,
+            9292.296,
+            9331.872,
+            9298.912,
+            9287.5,
+            9296.985,
+            9268.566,
+            9325.761,
+            9294.774
+          ],
+          "08-fused-grid-stride": [
+            9074.439,
+            9119.259,
+            9063.17,
+            9025.21,
+            9096.916,
+            9110.512,
+            9086.245,
+            9081.836,
+            9111.654,
+            9120.311,
+            9077.999,
+            9124.716,
+            9095.84
+          ],
+          "vllm-triton": [
+            12325.947,
+            12245.644,
+            12219.723,
+            12576.52,
+            12267.256,
+            12417.505,
+            12347.465,
+            12391.611,
+            12378.081,
+            12225.475,
+            12198.148,
+            12320.733,
+            12145.653
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.0223,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.3545,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q320": {
+      "shape": [
+        320,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9357.235,
+          "08-fused-grid-stride": 9157.166,
+          "vllm-triton": 12462.382
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9370.541,
+            9345.673,
+            9338.058,
+            9383.643,
+            9374.418,
+            9325.554,
+            9391.412,
+            9335.84,
+            9367.762,
+            9382.05,
+            9344.501,
+            9357.235,
+            9339.511
+          ],
+          "08-fused-grid-stride": [
+            9150.239,
+            9157.166,
+            9182.442,
+            9128.741,
+            9141.703,
+            9157.036,
+            9229.166,
+            9151.315,
+            9116.868,
+            9162.937,
+            9164.417,
+            9186.887,
+            9157.994
+          ],
+          "vllm-triton": [
+            12462.382,
+            12386.167,
+            12454.473,
+            12558.352,
+            12685.743,
+            12351.443,
+            12629.089,
+            12482.257,
+            12346.55,
+            12525.976,
+            12407.365,
+            12398.621,
+            12494.685
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.0218,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.3609,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q320s": {
+      "shape": [
+        320,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.005859375,
+        "08-fused-grid-stride": 0.005859375,
+        "vllm-triton": 0.005859375
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 11498.264,
+          "08-fused-grid-stride": 9732.602,
+          "vllm-triton": 13581.294
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            11522.925,
+            11485.272,
+            11493.111,
+            11461.723,
+            11415.821,
+            11589.445,
+            11628.26,
+            11483.683,
+            11501.08,
+            11432.242,
+            11637.906,
+            11590.13,
+            11498.264
+          ],
+          "08-fused-grid-stride": [
+            9779.262,
+            9757.884,
+            9710.883,
+            9732.602,
+            9699.591,
+            9717.936,
+            9723.277,
+            9676.502,
+            9736.285,
+            9740.667,
+            9774.266,
+            9677.314,
+            9768.521
+          ],
+          "vllm-triton": [
+            13483.14,
+            13581.294,
+            13596.116,
+            13424.322,
+            13476.35,
+            13636.521,
+            13676.416,
+            13592.673,
+            13604.673,
+            13522.423,
+            13571.739,
+            13602.959,
+            13500.751
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.1814,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.3954,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q320r": {
+      "shape": [
+        320,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9585.519,
+          "08-fused-grid-stride": 9324.291,
+          "vllm-triton": 12403.247
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9526.15,
+            9612.388,
+            9665.561,
+            9570.807,
+            9585.519,
+            9633.375,
+            9616.606,
+            9553.099,
+            9583.538,
+            9554.826,
+            9682.29,
+            9623.873,
+            9547.171
+          ],
+          "08-fused-grid-stride": [
+            9309.573,
+            9371.045,
+            9415.041,
+            9298.745,
+            9333.993,
+            9319.966,
+            9276.321,
+            9343.265,
+            9322.357,
+            9439.425,
+            9275.804,
+            9324.291,
+            9358.053
+          ],
+          "vllm-triton": [
+            12295.281,
+            12202.189,
+            12645.912,
+            12537.007,
+            12396.951,
+            12566.521,
+            12516.945,
+            12179.669,
+            12404.894,
+            12211.217,
+            12403.247,
+            12244.856,
+            12439.865
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.028,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.3302,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q384": {
+      "shape": [
+        384,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9456.291,
+          "08-fused-grid-stride": 9302.883,
+          "vllm-triton": 12433.827
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9426.727,
+            9449.084,
+            9510.847,
+            9442.067,
+            9490.748,
+            9470.502,
+            9400.97,
+            9419.189,
+            9523.856,
+            9439.582,
+            9456.902,
+            9456.291,
+            9470.405
+          ],
+          "08-fused-grid-stride": [
+            9271.225,
+            9283.388,
+            9328.389,
+            9317.602,
+            9323.917,
+            9410.468,
+            9251.036,
+            9221.144,
+            9320.627,
+            9244.169,
+            9304.105,
+            9300.765,
+            9302.883
+          ],
+          "vllm-triton": [
+            12557.764,
+            12261.224,
+            12403.751,
+            12445.349,
+            12404.583,
+            12499.421,
+            12637.205,
+            12588.521,
+            12514.624,
+            12351.516,
+            12433.827,
+            12308.236,
+            12393.575
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.0165,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.3366,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q384s": {
+      "shape": [
+        384,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 11920.108,
+          "08-fused-grid-stride": 9933.489,
+          "vllm-triton": 13774.246
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            11920.108,
+            11939.135,
+            11908.238,
+            11786.478,
+            11921.985,
+            11934.055,
+            11873.223,
+            11788.001,
+            11910.71,
+            11912.145,
+            12057.388,
+            12002.912,
+            11954.428
+          ],
+          "08-fused-grid-stride": [
+            9957.348,
+            9930.096,
+            9950.278,
+            9924.234,
+            9947.95,
+            9933.489,
+            9973.62,
+            9929.01,
+            9929.835,
+            10072.336,
+            9907.057,
+            9998.048,
+            9917.083
+          ],
+          "vllm-triton": [
+            13681.579,
+            13689.254,
+            13774.246,
+            13920.022,
+            13987.19,
+            13732.217,
+            13675.26,
+            13709.019,
+            13864.464,
+            13821.624,
+            13665.601,
+            13938.929,
+            13835.285
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.2,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.3866,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q384r": {
+      "shape": [
+        384,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9877.77,
+          "08-fused-grid-stride": 10049.985,
+          "vllm-triton": 12537.842
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9879.627,
+            9899.63,
+            9942.082,
+            9882.98,
+            9877.77,
+            9834.64,
+            9841.76,
+            9866.245,
+            9878.515,
+            9876.749,
+            9876.762,
+            9848.584,
+            9969.783
+          ],
+          "08-fused-grid-stride": [
+            10014.236,
+            10036.516,
+            10059.804,
+            10076.179,
+            10045.37,
+            10074.436,
+            10034.131,
+            10069.192,
+            10049.985,
+            10053.469,
+            10087.281,
+            10014.065,
+            10023.47
+          ],
+          "vllm-triton": [
+            12674.648,
+            12443.084,
+            12556.952,
+            12330.395,
+            12536.439,
+            12643.043,
+            12392.433,
+            12727.467,
+            12690.809,
+            12470.294,
+            12458.828,
+            12687.867,
+            12537.842
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "08-fused-grid-stride",
+            "wins": 0,
+            "speedup": 0.9829,
+            "passed": false
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.2475,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q448": {
+      "shape": [
+        448,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9557.184,
+          "08-fused-grid-stride": 9428.734,
+          "vllm-triton": 12559.671
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9626.138,
+            9595.552,
+            9576.254,
+            9600.722,
+            9514.645,
+            9552.732,
+            9536.227,
+            9608.911,
+            9604.462,
+            9537.375,
+            9557.184,
+            9556.433,
+            9551.593
+          ],
+          "08-fused-grid-stride": [
+            9456.228,
+            9399.314,
+            9498.757,
+            9416.423,
+            9471.431,
+            9465.529,
+            9449.608,
+            9357.793,
+            9481.854,
+            9399.524,
+            9382.027,
+            9377.715,
+            9428.734
+          ],
+          "vllm-triton": [
+            12646.854,
+            12289.76,
+            12515.201,
+            12516.451,
+            12669.585,
+            12742.106,
+            12587.292,
+            12564.975,
+            12411.276,
+            12559.671,
+            12289.446,
+            12490.366,
+            12659.248
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.0136,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.3321,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q448s": {
+      "shape": [
+        448,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 12164.266,
+          "08-fused-grid-stride": 10289.752,
+          "vllm-triton": 14056.728
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            12320.466,
+            12173.647,
+            12106.353,
+            12121.81,
+            12116.85,
+            12147.737,
+            12114.332,
+            12186.576,
+            12038.391,
+            12180.02,
+            12196.886,
+            12205.302,
+            12164.266
+          ],
+          "08-fused-grid-stride": [
+            10268.093,
+            10307.493,
+            10346.876,
+            10292.634,
+            10225.847,
+            10349.808,
+            10291.144,
+            10187.63,
+            10294.066,
+            10263.474,
+            10289.752,
+            10245.813,
+            10266.693
+          ],
+          "vllm-triton": [
+            14103.64,
+            13986.151,
+            14216.699,
+            14096.476,
+            13834.904,
+            14066.263,
+            14096.175,
+            14056.728,
+            14022.939,
+            14053.425,
+            13985.56,
+            13923.429,
+            14152.478
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.1822,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.3661,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q448r": {
+      "shape": [
+        448,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 10387.835,
+          "08-fused-grid-stride": 10394.054,
+          "vllm-triton": 12635.342
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            10321.129,
+            10340.153,
+            10348.409,
+            10504.89,
+            10337.454,
+            10493.17,
+            10387.835,
+            10419.714,
+            10503.15,
+            10355.022,
+            10475.532,
+            10305.008,
+            10401.235
+          ],
+          "08-fused-grid-stride": [
+            10330.895,
+            10321.687,
+            10465.777,
+            10360.088,
+            10434.93,
+            10394.495,
+            10377.318,
+            10390.24,
+            10397.063,
+            10343.085,
+            10395.574,
+            10394.054,
+            10403.463
+          ],
+          "vllm-triton": [
+            12635.342,
+            12509.958,
+            12502.757,
+            12779.629,
+            12356.883,
+            12907.644,
+            12825.892,
+            12782.451,
+            12385.803,
+            12687.423,
+            12448.358,
+            12651.233,
+            12531.082
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "08-fused-grid-stride",
+            "wins": 8,
+            "speedup": 0.9994,
+            "passed": false
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.2156,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q512": {
+      "shape": [
+        512,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9711.834,
+          "08-fused-grid-stride": 9564.177,
+          "vllm-triton": 12503.131
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            10019.873,
+            9715.375,
+            9679.221,
+            9668.961,
+            9716.864,
+            9666.583,
+            9676.843,
+            9688.433,
+            9711.834,
+            9714.399,
+            9713.771,
+            9732.935,
+            9689.524
+          ],
+          "08-fused-grid-stride": [
+            9951.815,
+            9537.078,
+            9563.282,
+            9532.476,
+            9564.177,
+            9583.612,
+            9564.131,
+            9598.674,
+            9503.393,
+            9601.437,
+            9499.191,
+            9596.507,
+            9581.358
+          ],
+          "vllm-triton": [
+            12405.595,
+            12529.8,
+            12584.389,
+            12577.609,
+            12438.592,
+            12537.618,
+            12537.081,
+            12503.131,
+            12390.178,
+            12305.945,
+            12452.242,
+            12408.087,
+            12636.053
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.0154,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.3073,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q512s": {
+      "shape": [
+        512,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 13094.411,
+          "08-fused-grid-stride": 10509.028,
+          "vllm-triton": 14244.293
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            13100.79,
+            13030.603,
+            13019.846,
+            13166.451,
+            13204.164,
+            13247.632,
+            13208.867,
+            13066.393,
+            13094.411,
+            13043.755,
+            13070.25,
+            13127.178,
+            13053.895
+          ],
+          "08-fused-grid-stride": [
+            10411.331,
+            10597.102,
+            10465.353,
+            10924.649,
+            10953.759,
+            10506.099,
+            10529.274,
+            10514.071,
+            10591.942,
+            10488.374,
+            10507.715,
+            10452.281,
+            10509.028
+          ],
+          "vllm-triton": [
+            14329.439,
+            14098.583,
+            14023.404,
+            14618.784,
+            14503.116,
+            14290.947,
+            14346.852,
+            14060.76,
+            14173.886,
+            14166.067,
+            14244.293,
+            14239.574,
+            14430.244
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.246,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.3554,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q512r": {
+      "shape": [
+        512,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 11109.452,
+          "08-fused-grid-stride": 10938.87,
+          "vllm-triton": 12622.353
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            11029.079,
+            11104.078,
+            11133.839,
+            11180.025,
+            11109.452,
+            11149.63,
+            11104.602,
+            11516.817,
+            11141.537,
+            11106.122,
+            11073.325,
+            11043.49,
+            11172.147
+          ],
+          "08-fused-grid-stride": [
+            11008.255,
+            10872.357,
+            10901.718,
+            10938.87,
+            10976.116,
+            10947.387,
+            10993.416,
+            11202.042,
+            10926.99,
+            10916.476,
+            10882.384,
+            10963.288,
+            10923.296
+          ],
+          "vllm-triton": [
+            12831.366,
+            12622.353,
+            12619.891,
+            12540.07,
+            12469.9,
+            12574.613,
+            12778.106,
+            13030.393,
+            12919.451,
+            12551.134,
+            12817.145,
+            12643.748,
+            12398.959
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.0156,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "08-fused-grid-stride",
+            "wins": 13,
+            "speedup": 1.1539,
+            "passed": true
+          }
+        ]
+      }
+    }
+  }
+}

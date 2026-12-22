@@ -1,0 +1,102 @@
+--- a/07-route-ranks/solution.py
++++ b/07-route-ranks/solution.py
+@@ -169 +169 @@
+-    # vLLM's pointwise activation rounds SiLU before multiplying by up.
++    # SonicMoE rounds the product of SiLU and up.
+@@ -171 +171 @@
+-    return value.to(fx.BFloat16).to(fx.Float32)
++    return value
+@@ -414,2 +414,2 @@
+-                    weighted = (values[element] * weights[token, slot]).to(fx.BFloat16)
+-                    contribution_view[token, slot, channel] = weighted.to(fx.Float32)
++                    down = values[element].to(fx.BFloat16).to(fx.Float32)
++                    contribution_view[token, slot, channel] = down * weights[token, slot]
+--- a/01-tile-dispatch/solution.py
++++ b/01-tile-dispatch/solution.py
+@@ -184 +184 @@
+-    # vLLM's pointwise activation rounds SiLU before multiplying by up.
++    # SonicMoE rounds the product of SiLU and up.
+@@ -186 +186 @@
+-    return value.to(fx.BFloat16).to(fx.Float32)
++    return value
+@@ -192,0 +193 @@
++    scores: fx.Tensor,
+@@ -207 +208 @@
+-                total = total + contribution
++                total = total + contribution * scores[route]
+@@ -214,0 +216 @@
++    scores: fx.Tensor,
+@@ -222 +224 @@
+-    _moe_bf16(contributions, ids, out, T, H, E, TOP_K).launch(
++    _moe_bf16(contributions, ids, scores, out, T, H, E, TOP_K).launch(
+@@ -646,3 +648 @@
+-                        scale = sorted_weights[first + row]
+-                        weighted = (values[element] * scale).to(fx.BFloat16)
+-                        contribution_view[route, channel] = weighted
++                        contribution_view[route, channel] = values[element].to(fx.BFloat16)
+@@ -983,4 +983 @@
+-                    # These two reads can proceed independently.
+-                    scale = sorted_weights[start + row]
+-                    weighted = (value * scale).to(fx.BFloat16)
+-                    c[route, channel] = weighted
++                    c[route, channel] = value.to(fx.BFloat16)
+@@ -1177 +1174 @@
+-        _launch_moe_bf16(contributions, ids, out, T, H, E, TOP_K, stream)
++        _launch_moe_bf16(contributions, ids, weights, out, T, H, E, TOP_K, stream)
+--- a/04-sorted-weights/solution.py
++++ b/04-sorted-weights/solution.py
+@@ -180 +180 @@
+-    # vLLM's pointwise activation rounds SiLU before multiplying by up.
++    # SonicMoE rounds the product of SiLU and up.
+@@ -182 +182 @@
+-    return value.to(fx.BFloat16).to(fx.Float32)
++    return value
+@@ -188,0 +189 @@
++    scores: fx.Tensor,
+@@ -203 +204 @@
+-                total = total + contribution
++                total = total + contribution * scores[route]
+@@ -210,0 +212 @@
++    scores: fx.Tensor,
+@@ -218 +220 @@
+-    _moe_bf16(contributions, ids, out, T, H, E, TOP_K).launch(
++    _moe_bf16(contributions, ids, scores, out, T, H, E, TOP_K).launch(
+@@ -715,4 +717 @@
+-                    # These two reads can proceed independently.
+-                    scale = sorted_weights[start + row]
+-                    weighted = (value * scale).to(fx.BFloat16)
+-                    c[route, channel] = weighted
++                    c[route, channel] = value.to(fx.BFloat16)
+@@ -874 +873 @@
+-        _launch_moe_bf16(contributions, ids, out, T, H, E, TOP_K, stream)
++        _launch_moe_bf16(contributions, ids, weights, out, T, H, E, TOP_K, stream)
+--- a/05-valid-routes/solution.py
++++ b/05-valid-routes/solution.py
+@@ -180 +180 @@
+-    # vLLM's pointwise activation rounds SiLU before multiplying by up.
++    # SonicMoE rounds the product of SiLU and up.
+@@ -182 +182 @@
+-    return value.to(fx.BFloat16).to(fx.Float32)
++    return value
+@@ -188,0 +189 @@
++    scores: fx.Tensor,
+@@ -206 +207 @@
+-                total = total + contribution
++                total = total + contribution * scores[route]
+@@ -215 +216 @@
+-                    total = total + contribution
++                    total = total + contribution * scores[route]
+@@ -222,0 +224 @@
++    scores: fx.Tensor,
+@@ -231 +233 @@
+-    _moe_bf16(contributions, ids, out, tile_count, T, H, E, TOP_K).launch(
++    _moe_bf16(contributions, ids, scores, out, tile_count, T, H, E, TOP_K).launch(
+@@ -730,4 +732 @@
+-                    # These two reads can proceed independently.
+-                    scale = sorted_weights[start + row]
+-                    weighted = (value * scale).to(fx.BFloat16)
+-                    c[route, channel] = weighted
++                    c[route, channel] = value.to(fx.BFloat16)
+@@ -889 +888 @@
+-        _launch_moe_bf16(contributions, ids, out, tile_count, T, H, E, TOP_K, stream)
++        _launch_moe_bf16(contributions, ids, weights, out, tile_count, T, H, E, TOP_K, stream)

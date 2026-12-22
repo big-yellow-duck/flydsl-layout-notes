@@ -33,7 +33,13 @@ On Radeon 8060S, the [first run](graphs.json) and [independent confirmation](gra
 
 The [FlyDSL 0.5.5 run](graphs-flydsl055.json) lost against prefill 03 on balanced inputs at 1,024, 2,048 and 4,096 tokens. At 2,048 it took 12.116 ms versus 11.835 ms, with zero wins out of 21. The default Triton graph still took 15.315 ms.
 
-A [separate diagnostic](numerics-16384.json) checked the 16,384-token skewed fixture. This candidate and prefill lessons 03 and [04](../../../lessons/01-gpu-programming/15-bf16-moe/prefil/04-sorted-weights/README.md) agreed with Triton at all 33,554,432 BF16 positions. Each exceeded the Torch threshold at exactly one position, token 7,311 and channel 1,830. Slot 6 routed to expert 60. Its activated channel 308 was 4.59375 in FlyDSL versus 4.6875 in Torch. The final token value was −0.083984375 for both GPU implementations versus −0.07421875 for Torch. Recomputing the token with FP64 dots and the same BF16 rounding steps agreed with Torch. The timing check stopped at the mismatch. No skewed 16,384-token speedup is claimed.
+A [separate diagnostic](numerics-16384.json) checked the 16,384-token skewed fixture. This candidate and prefill lessons 03, [04](../../../lessons/01-gpu-programming/15-bf16-moe/prefil/04-sorted-weights/README.md) and [05](../../../lessons/01-gpu-programming/15-bf16-moe/prefil/05-valid-routes/README.md) agreed with Triton at all 33,554,432 BF16 positions. Each exceeded the Torch threshold at exactly one position, token 7,311 and channel 1,830. Slot 6 routed to expert 60. Its activated channel 308 was 4.59375 in FlyDSL versus 4.6875 in Torch. The final token value was −0.083984375 for both GPU implementations versus −0.07421875 for Torch. Recomputing the token with FP64 dots and the same BF16 rounding steps agreed with Torch. The timing check stopped at the mismatch. No skewed 16,384-token speedup is claimed.
+
+To reproduce the [per-slot diagnostic](diagnose.py) in the combined vLLM environment, run the following command. It checks the captured outputs before replaying the FP32 and FP64 arithmetic for the affected row on CPU. It records no latency.
+
+```bash
+python experiments/bf16-expert-ownership/04-repeat-padding/diagnose.py > /tmp/numerics-16384.json
+```
 
 To rerun the eight cases in the [comparison environment](../../../lessons/01-gpu-programming/15-bf16-moe/expert-ownership/results/README.md#reproduce), run the following from the repository root. For the confirmation add `--order-seed 123`.
 

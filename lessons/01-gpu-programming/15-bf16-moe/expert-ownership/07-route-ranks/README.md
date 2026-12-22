@@ -65,4 +65,6 @@ Batch 3 belongs to stripe 1. That stripe has already stored 16 rows, and this ma
 
 </details>
 
+Continue to [medium prompts](../../prefil/medium/README.md) to keep one activation tile in LDS while the grouped projections handle larger batches.
+
 [AMD wavefront builtins](https://rocm-handbook.amd.com/projects/amd-rocm-optimization-guide/en/latest/compiler-builtins/cross-arch/wavefront-builtins.html) · [LLVM population count](https://llvm.org/docs/LangRef.html#llvm-ctpop-intrinsic) · [Previous](../06-clamped-gather/README.md) · [Track](../README.md) · [Next](../../prefil/README.md)

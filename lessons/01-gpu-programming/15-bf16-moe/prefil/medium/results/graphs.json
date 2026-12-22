@@ -1,0 +1,4235 @@
+{
+  "device": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "hsa_override": null,
+  "torch": "2.13.0+rocm10.1.0",
+  "hip": "7.16.26385",
+  "flydsl": "0.4.1",
+  "vllm": "0.35.0+rocm101",
+  "triton": "3.8.0+git669b31ac.rocm10.1.0",
+  "source_sha256": {
+    "07-route-ranks": "a5a363c6ef900362b6ce6ca5c22a989e9ea4272349660905029e141d60d89e74",
+    "01-tile-dispatch": "7f679a05c8ca704f09c12a1c787659e3ba909a502f2eda2654f2bb143f69197f"
+  },
+  "order": [
+    "07-route-ranks",
+    "01-tile-dispatch",
+    "vllm-triton"
+  ],
+  "options": {
+    "vllm": true,
+    "triton_experts": false,
+    "track": "medium",
+    "start": 0,
+    "through": null,
+    "candidate": null,
+    "rounds": 21,
+    "order_seed": 15,
+    "routing_seed": 29,
+    "cases": [
+      "q129",
+      "q129s",
+      "q129r",
+      "q160",
+      "q160s",
+      "q160r",
+      "q192",
+      "q192s",
+      "q192r",
+      "q224",
+      "q224s",
+      "q224r",
+      "q256",
+      "q256s",
+      "q256r",
+      "q257",
+      "q257s",
+      "q257r",
+      "q320",
+      "q320s",
+      "q320r",
+      "q384",
+      "q384s",
+      "q384r",
+      "q448",
+      "q448s",
+      "q448r",
+      "q512",
+      "q512s",
+      "q512r"
+    ],
+    "profile": 0
+  },
+  "cases": {
+    "q129": {
+      "shape": [
+        129,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.00390625,
+        "01-tile-dispatch": 0.00390625,
+        "vllm-triton": 0.00390625
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 8886.352,
+          "01-tile-dispatch": 8677.875,
+          "vllm-triton": 12157.239
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            8872.949,
+            8870.007,
+            8932.137,
+            8870.661,
+            8952.77,
+            8916.683,
+            8854.029,
+            8905.412,
+            8922.882,
+            8848.749,
+            8895.145,
+            8917.782,
+            8886.352,
+            8831.175,
+            8861.514,
+            8865.812,
+            8886.044,
+            8895.486,
+            8880.761,
+            8900.826,
+            8923.467
+          ],
+          "01-tile-dispatch": [
+            8733.179,
+            8667.304,
+            8658.25,
+            8691.334,
+            8696.344,
+            8674.268,
+            8669.652,
+            8677.875,
+            8661.093,
+            8695.77,
+            8689.538,
+            8691.685,
+            8659.336,
+            8673.48,
+            8686.812,
+            8687.915,
+            8654.737,
+            8640.716,
+            8658.147,
+            8766.733,
+            8748.081
+          ],
+          "vllm-triton": [
+            12141.596,
+            12003.188,
+            12205.216,
+            12139.632,
+            12319.199,
+            12091.446,
+            12121.233,
+            12220.218,
+            12246.769,
+            12359.628,
+            12157.239,
+            12199.695,
+            12053.669,
+            12225.024,
+            12179.573,
+            12028.998,
+            12097.638,
+            12213.014,
+            12151.979,
+            12304.19,
+            12016.036
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.024,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4009,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q129s": {
+      "shape": [
+        129,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 133,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 5084.704,
+          "01-tile-dispatch": 4851.332,
+          "vllm-triton": 7253.022
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            5069.815,
+            5086.935,
+            5052.191,
+            5091.974,
+            5137.923,
+            5081.243,
+            5015.393,
+            5117.417,
+            5077.834,
+            5049.716,
+            5065.493,
+            5121.562,
+            5084.704,
+            5065.403,
+            5078.171,
+            5089.606,
+            5080.612,
+            5098.53,
+            5104.398,
+            5095.227,
+            5121.955
+          ],
+          "01-tile-dispatch": [
+            4912.447,
+            4893.671,
+            4892.859,
+            4884.196,
+            4839.8,
+            4851.332,
+            4849.105,
+            4879.239,
+            4887.105,
+            4880.879,
+            4835.498,
+            4827.974,
+            4873.622,
+            4878.581,
+            4835.528,
+            4868.916,
+            4798.309,
+            4827.63,
+            4846.402,
+            4833.815,
+            4844.839
+          ],
+          "vllm-triton": [
+            7242.224,
+            7250.093,
+            7105.767,
+            7491.971,
+            7293.239,
+            7247.25,
+            7274.597,
+            7294.943,
+            7405.613,
+            7191.326,
+            7253.022,
+            7149.254,
+            7237.378,
+            7269.186,
+            7334.089,
+            7219.737,
+            7289.245,
+            7139.345,
+            7326.778,
+            7280.374,
+            7124.009
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0481,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4951,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q129r": {
+      "shape": [
+        129,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 251,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 8731.221,
+          "01-tile-dispatch": 8528.533,
+          "vllm-triton": 11942.968
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            8726.639,
+            8741.872,
+            8701.15,
+            8788.713,
+            8975.394,
+            8732.955,
+            8678.329,
+            8731.221,
+            8708.818,
+            8755.145,
+            8702.783,
+            8713.591,
+            8722.164,
+            8744.163,
+            8774.993,
+            8689.568,
+            8768.741,
+            8717.782,
+            8713.116,
+            8760.448,
+            8760.482
+          ],
+          "01-tile-dispatch": [
+            8499.019,
+            8529.324,
+            8621.556,
+            8580.981,
+            8862.459,
+            8574.208,
+            8511.881,
+            8511.259,
+            8492.81,
+            8537.016,
+            8499.643,
+            8534.06,
+            8528.533,
+            8532.664,
+            8508.741,
+            8514.91,
+            8531.071,
+            8519.953,
+            8490.118,
+            8518.026,
+            8645.759
+          ],
+          "vllm-triton": [
+            12054.538,
+            11852.467,
+            12126.961,
+            12037.525,
+            12098.229,
+            11775.915,
+            11826.076,
+            11899.578,
+            11836.893,
+            11998.966,
+            11949.484,
+            12057.807,
+            11777.087,
+            11830.293,
+            11942.968,
+            12058.672,
+            11665.939,
+            12002.032,
+            12032.782,
+            11859.353,
+            11818.271
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0238,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4004,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q160": {
+      "shape": [
+        160,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.00390625,
+        "01-tile-dispatch": 0.00390625,
+        "vllm-triton": 0.00390625
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 8940.88,
+          "01-tile-dispatch": 8712.806,
+          "vllm-triton": 12203.877
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            8961.998,
+            8983.453,
+            9039.307,
+            8935.276,
+            8894.511,
+            8998.245,
+            8968.614,
+            8974.342,
+            8940.88,
+            8921.239,
+            8961.076,
+            8934.785,
+            8850.706,
+            8931.9,
+            8908.438,
+            8923.781,
+            8954.21,
+            8921.483,
+            8963.454,
+            8962.108,
+            8897.269
+          ],
+          "01-tile-dispatch": [
+            8725.22,
+            8749.36,
+            8727.054,
+            8686.906,
+            8737.904,
+            8691.872,
+            8690.012,
+            8706.313,
+            8746.691,
+            8720.928,
+            8712.806,
+            8704.513,
+            8722.969,
+            8733.262,
+            8713.644,
+            8695.696,
+            8710.531,
+            8713.033,
+            8699.747,
+            8706.604,
+            8703.02
+          ],
+          "vllm-triton": [
+            12316.264,
+            12257.754,
+            11965.946,
+            12193.874,
+            12090.687,
+            12148.563,
+            12203.877,
+            12006.271,
+            12409.574,
+            11923.728,
+            12054.571,
+            12204.725,
+            12509.708,
+            12294.642,
+            12143.687,
+            12210.309,
+            12486.476,
+            11943.539,
+            12261.495,
+            12198.633,
+            12579.209
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0262,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4007,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q160s": {
+      "shape": [
+        160,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 163,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.005859375,
+        "01-tile-dispatch": 0.005859375,
+        "vllm-triton": 0.005859375
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 7027.839,
+          "01-tile-dispatch": 6423.751,
+          "vllm-triton": 8786.345
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            7080.074,
+            6984.552,
+            7094.285,
+            7079.589,
+            7087.291,
+            7091.295,
+            7048.119,
+            7018.708,
+            6970.732,
+            6950.146,
+            6994.134,
+            6998.88,
+            7024.87,
+            7036.753,
+            7086.009,
+            6981.359,
+            6993.436,
+            7103.185,
+            7021.654,
+            7027.839,
+            7097.157
+          ],
+          "01-tile-dispatch": [
+            6443.182,
+            6424.766,
+            6446.959,
+            6381.158,
+            6390.443,
+            6432.681,
+            6385.493,
+            6389.648,
+            6400.095,
+            6443.362,
+            6391.789,
+            6441.305,
+            6552.31,
+            6421.326,
+            6423.751,
+            6369.733,
+            6424.369,
+            6413.261,
+            6376.115,
+            6441.682,
+            6456.614
+          ],
+          "vllm-triton": [
+            8835.457,
+            8817.702,
+            8686.168,
+            8696.04,
+            8813.561,
+            8914.245,
+            8801.808,
+            8687.824,
+            8909.587,
+            8744.314,
+            8660.304,
+            8693.625,
+            8901.488,
+            8643.238,
+            8831.212,
+            8708.554,
+            8812.923,
+            8645.967,
+            8768.096,
+            8858.05,
+            8786.345
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.094,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.3678,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q160r": {
+      "shape": [
+        160,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 254,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 8868.5,
+          "01-tile-dispatch": 8657.001,
+          "vllm-triton": 12089.899
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            8930.607,
+            8808.708,
+            8876.052,
+            8868.073,
+            8855.726,
+            8888.008,
+            8857.392,
+            8868.5,
+            8849.223,
+            8891.064,
+            8786.328,
+            8871.513,
+            8932.441,
+            8862.372,
+            8875.374,
+            8869.452,
+            8837.654,
+            8940.737,
+            8865.812,
+            8910.732,
+            8846.595
+          ],
+          "01-tile-dispatch": [
+            8673.847,
+            8622.344,
+            8659.219,
+            8663.54,
+            8657.001,
+            8654.533,
+            8688.075,
+            8660.805,
+            8660.094,
+            8718.584,
+            8656.437,
+            8631.408,
+            8666.273,
+            8644.113,
+            8676.97,
+            8623.356,
+            8651.611,
+            8650.869,
+            8633.349,
+            8649.497,
+            8658.421
+          ],
+          "vllm-triton": [
+            11909.63,
+            12148.339,
+            12096.098,
+            11855.592,
+            12073.247,
+            11982.792,
+            11972.168,
+            12110.68,
+            12185.187,
+            12089.899,
+            12098.172,
+            12100.717,
+            11992.234,
+            12132.408,
+            11978.116,
+            11977.191,
+            12108.522,
+            12121.273,
+            12070.001,
+            11972.161,
+            12093.082
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0244,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.3965,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q192": {
+      "shape": [
+        192,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 8959.403,
+          "01-tile-dispatch": 8736.391,
+          "vllm-triton": 12291.636
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            8977.585,
+            8953.318,
+            8940.339,
+            8996.986,
+            9043.699,
+            9025.908,
+            9033.463,
+            8982.003,
+            8955.242,
+            8987.013,
+            8973.39,
+            8940.356,
+            8934.378,
+            9003.882,
+            8910.852,
+            8956.417,
+            8942.544,
+            8946.468,
+            8943.743,
+            9009.877,
+            8959.403
+          ],
+          "01-tile-dispatch": [
+            8731.983,
+            8735.54,
+            8734.07,
+            8754.874,
+            8715.515,
+            8738.132,
+            8815.805,
+            8796.765,
+            8716.142,
+            8792.637,
+            8752.245,
+            8734.05,
+            8702.139,
+            8716.082,
+            8723.099,
+            8730.316,
+            8780.029,
+            8737.614,
+            8736.391,
+            8752.476,
+            8749.006
+          ],
+          "vllm-triton": [
+            12393.346,
+            12182.745,
+            12287.481,
+            12434.99,
+            12593.787,
+            12337.425,
+            12355.73,
+            12278.511,
+            12258.362,
+            12283.36,
+            12293.797,
+            11981.53,
+            12206.01,
+            12147.861,
+            12260.256,
+            12191.586,
+            12325.592,
+            12438.654,
+            12467.383,
+            12363.432,
+            12291.636
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0255,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4069,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q192s": {
+      "shape": [
+        192,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 198,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 8357.355,
+          "01-tile-dispatch": 7228.194,
+          "vllm-triton": 10394.967
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            8346.38,
+            8267.25,
+            8329.487,
+            8394.467,
+            8365.871,
+            8450.068,
+            8357.355,
+            8235.813,
+            8325.847,
+            8390.482,
+            8294.406,
+            8334.42,
+            8388.285,
+            8314.208,
+            8369.819,
+            8392.957,
+            8373.496,
+            8329.584,
+            8296.524,
+            8380.954,
+            8409.957
+          ],
+          "01-tile-dispatch": [
+            7264.601,
+            7257.494,
+            7228.194,
+            7185.985,
+            7178.855,
+            7199.341,
+            7280.859,
+            7231.701,
+            7281.417,
+            7286.593,
+            7194.208,
+            7205.005,
+            7224.079,
+            7159.741,
+            7232.936,
+            7213.125,
+            7276.991,
+            7234.155,
+            7257.16,
+            7207.3,
+            7224.75
+          ],
+          "vllm-triton": [
+            10415.276,
+            10387.633,
+            10262.708,
+            10417.788,
+            10464.401,
+            10444.76,
+            10321.688,
+            10474.955,
+            10171.171,
+            10474.547,
+            10406.893,
+            10408.543,
+            10330.836,
+            10285.712,
+            10302.828,
+            10333.227,
+            10389.587,
+            10246.319,
+            10445.164,
+            10394.967,
+            10452.535
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.1562,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4381,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q192r": {
+      "shape": [
+        192,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 8975.708,
+          "01-tile-dispatch": 8770.734,
+          "vllm-triton": 12306.097
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            8975.708,
+            9031.068,
+            8970.331,
+            8951.347,
+            8955.208,
+            8903.989,
+            8928.273,
+            9018.377,
+            9026.561,
+            8972.51,
+            8989.57,
+            8994.459,
+            8975.663,
+            8975.452,
+            8983.855,
+            8921.862,
+            8984.58,
+            8992.282,
+            8973.476,
+            9028.756,
+            9005.207
+          ],
+          "01-tile-dispatch": [
+            8801.067,
+            8762.328,
+            8784.308,
+            8736.612,
+            8799.798,
+            8770.734,
+            8761.313,
+            8768.387,
+            8759.588,
+            8744.292,
+            8770.279,
+            8816.639,
+            8759.689,
+            8758.46,
+            8796.226,
+            8785.185,
+            8785.017,
+            8788.05,
+            8787.993,
+            8722.34,
+            8783.868
+          ],
+          "vllm-triton": [
+            12347.658,
+            12340.808,
+            12341.028,
+            12206.294,
+            12270.061,
+            12400.169,
+            12306.508,
+            12216.497,
+            12097.403,
+            12120.388,
+            12024.746,
+            12271.056,
+            12246.582,
+            12306.097,
+            12256.591,
+            12398.188,
+            12051.718,
+            12357.546,
+            12436.759,
+            12312.245,
+            12313.154
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0234,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4031,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q224": {
+      "shape": [
+        224,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9016.272,
+          "01-tile-dispatch": 8794.589,
+          "vllm-triton": 12418.962
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9108.477,
+            9008.57,
+            9103.213,
+            9041.948,
+            9045.194,
+            9013.583,
+            9074.741,
+            9169.999,
+            8990.311,
+            8997.175,
+            9053.861,
+            8976.455,
+            8998.397,
+            9010.153,
+            9062.003,
+            9016.272,
+            8985.412,
+            9020.349,
+            9008.871,
+            8992.309,
+            9035.255
+          ],
+          "01-tile-dispatch": [
+            8781.274,
+            8823.408,
+            8791.847,
+            8823.699,
+            8771.034,
+            8794.589,
+            8892.983,
+            8868.329,
+            8793.928,
+            8813.703,
+            8849.318,
+            8796.617,
+            8778.876,
+            8780.252,
+            8795.458,
+            8777.015,
+            8806.232,
+            8794.188,
+            8805.497,
+            8786.831,
+            8791.674
+          ],
+          "vllm-triton": [
+            12012.455,
+            12272.248,
+            12540.036,
+            12418.962,
+            11969.232,
+            12463.945,
+            12185.079,
+            12510.412,
+            12292.287,
+            12351.535,
+            12169.82,
+            12646.512,
+            12169.052,
+            12646.034,
+            12435.734,
+            12611.247,
+            12358.027,
+            12508.879,
+            12240.386,
+            12422.509,
+            12760.286
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0252,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4121,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q224s": {
+      "shape": [
+        224,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 228,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.005859375,
+        "01-tile-dispatch": 0.005859375,
+        "vllm-triton": 0.005859375
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9498.411,
+          "01-tile-dispatch": 8167.122,
+          "vllm-triton": 11641.511
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9530.717,
+            9558.056,
+            9521.816,
+            9559.853,
+            9446.634,
+            9540.583,
+            9550.572,
+            9577.962,
+            9471.566,
+            9406.35,
+            9498.411,
+            9518.62,
+            9440.863,
+            9509.613,
+            9475.019,
+            9533.87,
+            9413.34,
+            9485.783,
+            9389.547,
+            9422.387,
+            9427.116
+          ],
+          "01-tile-dispatch": [
+            8279.863,
+            8244.438,
+            8157.039,
+            8139.859,
+            8163.966,
+            8190.851,
+            8216.421,
+            8325.789,
+            8171.317,
+            8183.731,
+            8155.099,
+            8131.079,
+            8142.838,
+            8167.122,
+            8213.315,
+            8166.37,
+            8206.769,
+            8121.16,
+            8113.288,
+            8201.986,
+            8152.921
+          ],
+          "vllm-triton": [
+            11841.388,
+            11777.735,
+            11744.848,
+            11521.983,
+            11612.108,
+            11433.465,
+            11621.252,
+            11683.045,
+            11745.876,
+            11669.639,
+            11499.175,
+            11515.708,
+            11641.511,
+            11768.433,
+            11702.162,
+            11678.312,
+            11596.614,
+            11657.869,
+            11635.449,
+            11458.48,
+            11567.378
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.163,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4254,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q224r": {
+      "shape": [
+        224,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9039.32,
+          "01-tile-dispatch": 8816.318,
+          "vllm-triton": 12310.816
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9058.603,
+            9040.769,
+            8994.713,
+            9015.29,
+            9034.717,
+            8987.85,
+            9099.473,
+            9074.985,
+            9181.695,
+            8974.37,
+            9027.467,
+            9121.792,
+            9068.382,
+            9012.831,
+            9039.32,
+            9040.358,
+            8987.078,
+            9007.187,
+            9064.665,
+            9037.242,
+            9141.821
+          ],
+          "01-tile-dispatch": [
+            8859.218,
+            8829.287,
+            8774.24,
+            8834.266,
+            8807.628,
+            8814.681,
+            8822.26,
+            8892.081,
+            8819.317,
+            8801.85,
+            8821.324,
+            8769.574,
+            8811.596,
+            8835.682,
+            8808.843,
+            8816.094,
+            8816.318,
+            8791.931,
+            8848.741,
+            8813.466,
+            8851.232
+          ],
+          "vllm-triton": [
+            12367.308,
+            12547.34,
+            12125.257,
+            12282.411,
+            12319.576,
+            12223.043,
+            12369.155,
+            12331.853,
+            12391.803,
+            12224.476,
+            12310.816,
+            12286.696,
+            11936.669,
+            12101.24,
+            12222.886,
+            12328.62,
+            12321.56,
+            12520.432,
+            12343.883,
+            12036.024,
+            12179.963
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0253,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.3964,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q256": {
+      "shape": [
+        256,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9058.64,
+          "01-tile-dispatch": 8839.747,
+          "vllm-triton": 12468.895
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9037.773,
+            9064.692,
+            9061.195,
+            8981.307,
+            9098.571,
+            9161.065,
+            9022.771,
+            9055.4,
+            9033.966,
+            9086.487,
+            9038.207,
+            9017.18,
+            9012.858,
+            9051.423,
+            9069.628,
+            9081.805,
+            9087.546,
+            9054.689,
+            9086.357,
+            9058.64,
+            9133.709
+          ],
+          "01-tile-dispatch": [
+            8879.38,
+            8808.393,
+            8865.744,
+            8839.747,
+            8917.474,
+            8856.84,
+            8859.081,
+            8844.79,
+            8803.613,
+            8805.891,
+            8840.702,
+            8818.472,
+            8788.761,
+            8822.68,
+            8857.424,
+            8845.354,
+            8787.098,
+            8803.49,
+            8793.36,
+            8856.165,
+            8824.728
+          ],
+          "vllm-triton": [
+            12311.491,
+            12510.282,
+            12363.007,
+            12427.729,
+            12377.585,
+            12461.998,
+            12514.934,
+            12299.641,
+            12372.141,
+            12499.548,
+            12378.68,
+            12578.824,
+            12700.63,
+            12629.563,
+            12407.563,
+            12474.88,
+            12468.895,
+            12522.612,
+            12275.137,
+            12522.569,
+            12733.901
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0248,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4105,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q256s": {
+      "shape": [
+        256,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 10482.649,
+          "01-tile-dispatch": 9334.223,
+          "vllm-triton": 13218.425
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            10515.716,
+            10388.143,
+            10413.098,
+            10482.649,
+            10576.978,
+            10454.484,
+            10425.144,
+            10507.898,
+            10476.183,
+            10541.459,
+            10519.647,
+            10470.656,
+            10570.028,
+            10445.59,
+            10486.496,
+            10430.251,
+            10490.324,
+            10418.091,
+            10486.59,
+            10437.635,
+            10500.066
+          ],
+          "01-tile-dispatch": [
+            9352.936,
+            9366.269,
+            9327.06,
+            9354.235,
+            9336.17,
+            9321.011,
+            9332.086,
+            9373.476,
+            9343.418,
+            9348.548,
+            9334.223,
+            9304.109,
+            9359.99,
+            9323.703,
+            9341.344,
+            9323.84,
+            9324.418,
+            9357.986,
+            9331.899,
+            9322.641,
+            9317.785
+          ],
+          "vllm-triton": [
+            13205.33,
+            13247.265,
+            13449.653,
+            13218.425,
+            13142.418,
+            13137.679,
+            13080.211,
+            13236.213,
+            13267.149,
+            13302.281,
+            13334.266,
+            13371.475,
+            13561.122,
+            13213.162,
+            13158.91,
+            13481.735,
+            13074.53,
+            13613.914,
+            13025.703,
+            13047.869,
+            13080.716
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.123,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4161,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q256r": {
+      "shape": [
+        256,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9115.941,
+          "01-tile-dispatch": 8886.737,
+          "vllm-triton": 12325.324
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9155.064,
+            9115.941,
+            9102.862,
+            9138.304,
+            9146.003,
+            9116.896,
+            9085.255,
+            9057.334,
+            9086.948,
+            9118.907,
+            9179.815,
+            9097.806,
+            9195.155,
+            9106.236,
+            9048.751,
+            9157.144,
+            9123.93,
+            9125.813,
+            9113.777,
+            9114.218,
+            9115.046
+          ],
+          "01-tile-dispatch": [
+            8886.737,
+            8953.52,
+            8873.706,
+            8883.588,
+            8933.124,
+            8910.624,
+            8860.68,
+            8910.544,
+            8885.916,
+            8849.395,
+            8879.033,
+            8868.258,
+            8874.564,
+            8871.111,
+            8885.155,
+            8937.072,
+            8923.963,
+            8926.685,
+            8903.023,
+            8926.16,
+            8918.83
+          ],
+          "vllm-triton": [
+            12252.493,
+            12478.961,
+            12137.16,
+            12406.454,
+            12331.633,
+            12238.082,
+            12313.261,
+            12583.607,
+            12107.716,
+            12557.781,
+            12234.659,
+            12112.699,
+            12266.641,
+            12190.874,
+            12481.833,
+            12177.728,
+            12403.135,
+            12602.089,
+            12330.137,
+            12325.324,
+            12378.487
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0258,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.3869,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q257": {
+      "shape": [
+        257,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9259.709,
+          "01-tile-dispatch": 8825.913,
+          "vllm-triton": 12440.858
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9259.709,
+            9226.485,
+            9193.08,
+            9294.804,
+            9291.11,
+            9240.833,
+            9248.695,
+            9258.61,
+            9248.685,
+            9272.871,
+            9257.191,
+            9233.031,
+            9307.131,
+            9298.765,
+            9300.074,
+            9247.125,
+            9282.019,
+            9295.124,
+            9304.823,
+            9261.817,
+            9244.86
+          ],
+          "01-tile-dispatch": [
+            8811.385,
+            8800.975,
+            8813.406,
+            8812.14,
+            8814.618,
+            8813.633,
+            8813.89,
+            8851.904,
+            8877.747,
+            8828.568,
+            8821.785,
+            8825.913,
+            8827.035,
+            8803.563,
+            8840.067,
+            8846.53,
+            8839.353,
+            8835.238,
+            8839.967,
+            8815.069,
+            8837.148
+          ],
+          "vllm-triton": [
+            12225.497,
+            12304.794,
+            12441.078,
+            12440.858,
+            12203.812,
+            12266.36,
+            12500.553,
+            12486.846,
+            12503.883,
+            12459.737,
+            12276.189,
+            12232.865,
+            12445.026,
+            12432.224,
+            12321.924,
+            12498.549,
+            12326.747,
+            12514.326,
+            12426.243,
+            12490.186,
+            12484.492
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0492,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4096,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q257s": {
+      "shape": [
+        257,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 10753.539,
+          "01-tile-dispatch": 9306.186,
+          "vllm-triton": 13146.106
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            10749.512,
+            10642.762,
+            10760.193,
+            10706.756,
+            10767.416,
+            10744.642,
+            10747.271,
+            10771.838,
+            10745.203,
+            10753.72,
+            10760.971,
+            10753.539,
+            10724.119,
+            10792.832,
+            10766.084,
+            10748.91,
+            10740.645,
+            10759.411,
+            10776.187,
+            10765.573,
+            10715.423
+          ],
+          "01-tile-dispatch": [
+            9362.121,
+            9287.276,
+            9273.142,
+            9338.271,
+            9339.958,
+            9358.951,
+            9333.589,
+            9285.619,
+            9268.95,
+            9329.191,
+            9296.484,
+            9276.582,
+            9257.158,
+            9311.092,
+            9331.358,
+            9296.407,
+            9345.839,
+            9306.186,
+            9304.696,
+            9298.307,
+            9320.717
+          ],
+          "vllm-triton": [
+            13067.279,
+            13443.932,
+            13333.655,
+            12813.629,
+            12981.153,
+            13299.335,
+            13038.38,
+            13097.889,
+            13229.594,
+            13327.947,
+            13509.879,
+            12995.24,
+            13118.612,
+            13156.372,
+            13146.106,
+            13412.144,
+            13328.769,
+            13066.1,
+            13008.703,
+            12916.514,
+            13333.742
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.1555,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4126,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q257r": {
+      "shape": [
+        257,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9338.993,
+          "01-tile-dispatch": 8874.888,
+          "vllm-triton": 12395.847
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9353.447,
+            9300.949,
+            9343.481,
+            9332.123,
+            9329.508,
+            9341.297,
+            9371.953,
+            9317.839,
+            9355.812,
+            9368.269,
+            9355.378,
+            9315.24,
+            9338.993,
+            9363.073,
+            9280.433,
+            9343.281,
+            9277.878,
+            9332.637,
+            9321.078,
+            9319.161,
+            9367.912
+          ],
+          "01-tile-dispatch": [
+            8875.426,
+            8883.107,
+            8888.357,
+            8844.823,
+            8832.817,
+            8839.52,
+            8849.743,
+            8831.738,
+            8825.499,
+            8906.362,
+            8908.209,
+            8897.445,
+            8868.582,
+            8891.153,
+            8888.15,
+            8874.888,
+            8847.726,
+            8960.17,
+            8863.349,
+            8849.636,
+            8888.531
+          ],
+          "vllm-triton": [
+            12597.938,
+            12370.722,
+            12575.344,
+            12289.789,
+            12285.537,
+            12526.236,
+            12395.847,
+            12596.756,
+            12310.135,
+            12334.866,
+            12254.089,
+            12591.526,
+            12268.674,
+            12128.737,
+            12497.07,
+            12125.324,
+            12421.603,
+            12153.932,
+            12613.835,
+            12487.551,
+            12526.096
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0523,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.3967,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q320": {
+      "shape": [
+        320,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9379.187,
+          "01-tile-dispatch": 8930.339,
+          "vllm-triton": 12504.908
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9366.583,
+            9383.302,
+            9398.157,
+            9381.752,
+            9349.35,
+            9429.888,
+            9379.371,
+            9375.159,
+            9305.611,
+            9358.106,
+            9379.187,
+            9356.273,
+            9355.364,
+            9387.039,
+            9372.317,
+            9372.735,
+            9360.802,
+            9437.022,
+            9423.503,
+            9390.713,
+            9568.169
+          ],
+          "01-tile-dispatch": [
+            8921.321,
+            8966.108,
+            8943.264,
+            8973.736,
+            8965.844,
+            8921.538,
+            8896.954,
+            8929.3,
+            8920.66,
+            8908.904,
+            8967.277,
+            8923.853,
+            8930.339,
+            8968.459,
+            8921.101,
+            8916.432,
+            8903.65,
+            8954.639,
+            8935.615,
+            8978.782,
+            9097.649
+          ],
+          "vllm-triton": [
+            12486.957,
+            12480.985,
+            12509.09,
+            12413.558,
+            12654.608,
+            12269.209,
+            12304.5,
+            12539.361,
+            12776.28,
+            12444.207,
+            12546.509,
+            12600.086,
+            12765.345,
+            12411.33,
+            12324.459,
+            12316.577,
+            12504.908,
+            12772.877,
+            12313.074,
+            12714.607,
+            12631.343
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0503,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4003,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q320s": {
+      "shape": [
+        320,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.005859375,
+        "01-tile-dispatch": 0.005859375,
+        "vllm-triton": 0.005859375
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 11603.143,
+          "01-tile-dispatch": 9511.47,
+          "vllm-triton": 13647.145
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            11422.931,
+            11671.706,
+            11525.6,
+            11603.143,
+            11689.066,
+            11784.534,
+            11790.065,
+            11735.667,
+            11757.592,
+            11616.259,
+            11690.142,
+            11546.317,
+            11492.727,
+            11678.967,
+            11562.157,
+            11532.393,
+            11707.442,
+            11602.886,
+            11485.372,
+            11532.924,
+            11573.062
+          ],
+          "01-tile-dispatch": [
+            9502.228,
+            9528.636,
+            9476.385,
+            9506.407,
+            9706.935,
+            9845.816,
+            9649.246,
+            9669.716,
+            9527.42,
+            9489.758,
+            9561.38,
+            9494.941,
+            9470.928,
+            9511.47,
+            9548.374,
+            9584.251,
+            9506.367,
+            9495.111,
+            9529.007,
+            9505.137,
+            9494.487
+          ],
+          "vllm-triton": [
+            13585.539,
+            13709.172,
+            13546.063,
+            13647.145,
+            13990.195,
+            13892.343,
+            13766.022,
+            13755.514,
+            13633.118,
+            13413.463,
+            13502.218,
+            13623.416,
+            13880.767,
+            13575.887,
+            13857.312,
+            13540.261,
+            13422.721,
+            14090.226,
+            13492.132,
+            13725.83,
+            13852.172
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.2199,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4348,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q320r": {
+      "shape": [
+        320,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9587.129,
+          "01-tile-dispatch": 9215.009,
+          "vllm-triton": 12432.732
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9547.099,
+            9565.541,
+            9552.706,
+            9606.52,
+            9583.285,
+            9612.328,
+            9552.125,
+            9587.129,
+            9577.795,
+            9550.225,
+            9595.389,
+            9553.658,
+            9579.06,
+            9641.875,
+            9634.297,
+            9615.908,
+            9610.291,
+            9598.615,
+            9570.464,
+            9664.887,
+            9623.039
+          ],
+          "01-tile-dispatch": [
+            9243.151,
+            9196.116,
+            9225.173,
+            9197.476,
+            9217.938,
+            9230.386,
+            9240.268,
+            9158.116,
+            9235.506,
+            9213.577,
+            9212.361,
+            9178.115,
+            9205.995,
+            9235.262,
+            9255.982,
+            9215.009,
+            9194.737,
+            9209.115,
+            9230.787,
+            9222.4,
+            9209.138
+          ],
+          "vllm-triton": [
+            12413.762,
+            12383.43,
+            12527.161,
+            12541.232,
+            12478.09,
+            12224.165,
+            12814.16,
+            12306.013,
+            12291.95,
+            12717.416,
+            12095.643,
+            12458.004,
+            12432.732,
+            12443.042,
+            12472.576,
+            12657.971,
+            12410.278,
+            12601.572,
+            12286.479,
+            12393.796,
+            12216.073
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0404,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.3492,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q384": {
+      "shape": [
+        384,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9465.337,
+          "01-tile-dispatch": 8991.854,
+          "vllm-triton": 12496.926
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9476.362,
+            9375.446,
+            9465.337,
+            9498.321,
+            9433.228,
+            9460.608,
+            9409.943,
+            9441.979,
+            9522.701,
+            9446.828,
+            9512.235,
+            9487.924,
+            9474.836,
+            9526.158,
+            9460.701,
+            9453.27,
+            9407.248,
+            9513.911,
+            9480.209,
+            9430.57,
+            9469.348
+          ],
+          "01-tile-dispatch": [
+            8978.692,
+            9011.773,
+            9037.285,
+            8964.047,
+            8961.486,
+            9024.604,
+            8993.381,
+            8991.854,
+            9071.355,
+            8985.455,
+            8946.44,
+            9006.286,
+            8977.527,
+            8989.707,
+            9003.383,
+            8993.28,
+            8982.059,
+            9014.137,
+            8986.988,
+            8955.066,
+            9001.961
+          ],
+          "vllm-triton": [
+            12702.908,
+            12745.941,
+            12337.561,
+            12638.851,
+            12360.138,
+            12378.891,
+            12474.229,
+            12512.703,
+            12446.214,
+            12585.153,
+            12408.091,
+            12437.912,
+            12471.333,
+            12753.068,
+            12662.85,
+            12397.136,
+            12496.926,
+            12594.608,
+            12487.491,
+            12579.509,
+            12618.889
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0527,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.3898,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q384s": {
+      "shape": [
+        384,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 12012.175,
+          "01-tile-dispatch": 9400.806,
+          "vllm-triton": 13873.439
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            12025.858,
+            11870.357,
+            11994.885,
+            12098.225,
+            11941.745,
+            11968.721,
+            11888.011,
+            12208.645,
+            12071.58,
+            11882.971,
+            12012.175,
+            12253.445,
+            12347.42,
+            12121.136,
+            12134.428,
+            12000.98,
+            12033.667,
+            11966.513,
+            11902.943,
+            12067.812,
+            11936.228
+          ],
+          "01-tile-dispatch": [
+            9418.941,
+            9368.42,
+            9332.737,
+            9340.743,
+            9411.219,
+            9362.428,
+            9416.292,
+            9466.249,
+            9443.542,
+            9408.687,
+            9361.316,
+            9754.537,
+            9501.263,
+            9537.44,
+            9415.457,
+            9378.706,
+            9397.649,
+            9392.657,
+            9400.806,
+            9347.619,
+            9390.726
+          ],
+          "vllm-triton": [
+            13866.857,
+            13869.695,
+            13716.472,
+            13660.791,
+            13626.017,
+            13963.019,
+            13869.765,
+            14086.826,
+            13846.681,
+            13655.878,
+            14016.289,
+            14113.203,
+            14090.008,
+            13857.064,
+            13873.439,
+            13673.239,
+            13909.623,
+            13886.0,
+            13991.204,
+            14068.981,
+            13977.314
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.2778,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4758,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q384r": {
+      "shape": [
+        384,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9863.16,
+          "01-tile-dispatch": 9501.19,
+          "vllm-triton": 12555.443
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9810.174,
+            9831.168,
+            9820.788,
+            9906.935,
+            9963.848,
+            9867.425,
+            9744.116,
+            9815.829,
+            9916.54,
+            9858.478,
+            9847.617,
+            9863.16,
+            9843.302,
+            9829.288,
+            9838.142,
+            9933.039,
+            10007.72,
+            10060.919,
+            9963.384,
+            9895.416,
+            9974.987
+          ],
+          "01-tile-dispatch": [
+            9488.428,
+            9513.784,
+            9501.19,
+            9516.877,
+            9486.805,
+            9497.526,
+            9510.367,
+            9471.406,
+            9432.059,
+            9515.795,
+            9461.88,
+            9471.863,
+            9423.683,
+            9518.757,
+            9478.476,
+            9477.274,
+            9534.942,
+            9680.524,
+            9652.633,
+            9617.986,
+            9686.472
+          ],
+          "vllm-triton": [
+            12568.558,
+            12532.475,
+            12542.324,
+            12605.296,
+            12519.289,
+            12576.761,
+            12316.888,
+            12462.339,
+            12563.942,
+            12442.147,
+            12376.797,
+            12407.623,
+            12431.189,
+            12632.161,
+            12630.291,
+            12300.509,
+            12592.144,
+            12558.044,
+            12574.399,
+            12555.443,
+            12663.208
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0381,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.3215,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q448": {
+      "shape": [
+        448,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9565.608,
+          "01-tile-dispatch": 9117.995,
+          "vllm-triton": 12545.153
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9546.551,
+            9571.73,
+            9630.447,
+            9518.847,
+            9564.078,
+            9549.313,
+            9587.774,
+            9605.191,
+            9568.878,
+            9590.346,
+            9563.63,
+            9550.114,
+            9607.181,
+            9565.107,
+            9540.656,
+            9537.617,
+            9585.216,
+            9529.859,
+            9565.608,
+            9624.739,
+            9590.953
+          ],
+          "01-tile-dispatch": [
+            9107.037,
+            9120.066,
+            9068.736,
+            9129.981,
+            9123.322,
+            9126.552,
+            9117.995,
+            9143.528,
+            9147.242,
+            9099.499,
+            9094.934,
+            9085.035,
+            9104.933,
+            9124.311,
+            9125.693,
+            9127.28,
+            9105.691,
+            9135.459,
+            9091.648,
+            9076.652,
+            9105.11
+          ],
+          "vllm-triton": [
+            12420.241,
+            12609.441,
+            12503.218,
+            12423.09,
+            12587.959,
+            12498.322,
+            12802.127,
+            12690.387,
+            12642.618,
+            12637.595,
+            12499.02,
+            12520.946,
+            12881.754,
+            12603.422,
+            12342.731,
+            12331.472,
+            12621.948,
+            12750.229,
+            12447.033,
+            12443.656,
+            12545.153
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0491,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.3759,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q448s": {
+      "shape": [
+        448,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 12215.522,
+          "01-tile-dispatch": 9507.689,
+          "vllm-triton": 14089.668
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            12240.65,
+            12208.281,
+            12215.522,
+            12116.697,
+            12203.896,
+            12217.536,
+            12256.698,
+            12317.522,
+            12172.241,
+            12211.437,
+            12261.531,
+            12199.718,
+            12096.411,
+            12179.786,
+            12296.628,
+            12156.457,
+            12232.889,
+            12257.296,
+            12151.821,
+            12222.539,
+            12223.19
+          ],
+          "01-tile-dispatch": [
+            9659.079,
+            9511.269,
+            9494.567,
+            9487.35,
+            9551.444,
+            9493.448,
+            9526.008,
+            9529.675,
+            9497.99,
+            9502.993,
+            9475.47,
+            9512.585,
+            9470.233,
+            9514.218,
+            9485.242,
+            9538.208,
+            9507.689,
+            9512.889,
+            9522.949,
+            9485.553,
+            9497.8
+          ],
+          "vllm-triton": [
+            14243.512,
+            13894.457,
+            14195.856,
+            14227.668,
+            13984.184,
+            14074.632,
+            13946.517,
+            14089.668,
+            14066.082,
+            14173.653,
+            13878.733,
+            14041.181,
+            14168.353,
+            14140.533,
+            14216.259,
+            14279.719,
+            14091.565,
+            14186.973,
+            14080.907,
+            13995.155,
+            13819.739
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.2848,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4819,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q448r": {
+      "shape": [
+        448,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 10455.239,
+          "01-tile-dispatch": 9781.472,
+          "vllm-triton": 12589.816
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            10497.604,
+            10610.66,
+            10384.926,
+            10414.4,
+            10487.926,
+            10335.982,
+            10302.119,
+            10497.982,
+            10443.503,
+            10457.38,
+            10381.326,
+            10455.239,
+            10507.784,
+            10315.041,
+            10407.49,
+            10432.131,
+            10485.544,
+            10425.829,
+            10468.244,
+            10489.555,
+            10474.66
+          ],
+          "01-tile-dispatch": [
+            9889.438,
+            9766.79,
+            9767.752,
+            9768.14,
+            9829.031,
+            9800.275,
+            9944.297,
+            9799.527,
+            9895.469,
+            9751.173,
+            9744.217,
+            9786.058,
+            9747.814,
+            9781.472,
+            9762.428,
+            9819.709,
+            9786.074,
+            9773.423,
+            9719.068,
+            9769.208,
+            9820.047
+          ],
+          "vllm-triton": [
+            12788.721,
+            12755.854,
+            12338.817,
+            12386.412,
+            12509.15,
+            12774.042,
+            12700.406,
+            12505.753,
+            12589.816,
+            12453.388,
+            12637.802,
+            12527.315,
+            12814.494,
+            12524.893,
+            12406.07,
+            12365.792,
+            12637.428,
+            12522.008,
+            12827.706,
+            12601.495,
+            12647.451
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0689,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.2871,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q512": {
+      "shape": [
+        512,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 9687.931,
+          "01-tile-dispatch": 9207.184,
+          "vllm-triton": 12558.706
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            9685.941,
+            9694.701,
+            9723.166,
+            9703.969,
+            9679.538,
+            9687.931,
+            9661.49,
+            9667.411,
+            9685.647,
+            9663.741,
+            9662.702,
+            9652.436,
+            9692.243,
+            9662.301,
+            9825.741,
+            9773.944,
+            9875.551,
+            9752.723,
+            9753.324,
+            9633.689,
+            9697.102
+          ],
+          "01-tile-dispatch": [
+            9210.18,
+            9214.455,
+            9222.073,
+            9190.893,
+            9207.184,
+            9243.204,
+            9207.876,
+            9151.643,
+            9161.703,
+            9156.69,
+            9183.872,
+            9168.499,
+            9168.276,
+            9502.542,
+            9287.81,
+            9305.01,
+            9335.846,
+            9307.435,
+            9185.646,
+            9165.951,
+            9193.024
+          ],
+          "vllm-triton": [
+            12548.92,
+            12361.187,
+            12299.324,
+            12400.539,
+            12434.575,
+            12426.416,
+            12714.303,
+            12470.184,
+            12606.264,
+            12559.076,
+            12787.946,
+            12712.029,
+            12611.892,
+            12675.214,
+            12723.448,
+            12486.386,
+            12764.758,
+            12460.692,
+            12471.333,
+            12660.519,
+            12558.706
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0522,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.364,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q512s": {
+      "shape": [
+        512,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 13190.989,
+          "01-tile-dispatch": 9670.714,
+          "vllm-triton": 14302.078
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            13264.949,
+            13213.97,
+            13292.061,
+            13160.987,
+            13138.387,
+            13251.97,
+            13312.056,
+            13168.806,
+            13274.614,
+            13328.525,
+            13153.92,
+            13270.229,
+            13107.651,
+            13026.938,
+            13181.287,
+            13126.344,
+            13284.493,
+            13169.607,
+            13190.989,
+            13093.677,
+            13292.692
+          ],
+          "01-tile-dispatch": [
+            9827.695,
+            9751.187,
+            9665.538,
+            9653.989,
+            9655.184,
+            9654.236,
+            9648.328,
+            9670.714,
+            9646.641,
+            9684.11,
+            9628.723,
+            9652.957,
+            9668.033,
+            9723.64,
+            9694.233,
+            9686.913,
+            9703.127,
+            9758.928,
+            9666.693,
+            9688.786,
+            9772.505
+          ],
+          "vllm-triton": [
+            14401.581,
+            14242.316,
+            14586.359,
+            14094.654,
+            14174.809,
+            14302.078,
+            14193.786,
+            14093.234,
+            14296.872,
+            14315.822,
+            14133.813,
+            14458.411,
+            14658.298,
+            14483.867,
+            14494.421,
+            14327.571,
+            14035.984,
+            14580.945,
+            14112.372,
+            14498.706,
+            14291.502
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.364,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.4789,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q512r": {
+      "shape": [
+        512,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "01-tile-dispatch",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "01-tile-dispatch": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "07-route-ranks": 11149.856,
+          "01-tile-dispatch": 10367.125,
+          "vllm-triton": 12632.552
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            11256.333,
+            11208.156,
+            11066.154,
+            11149.856,
+            11141.724,
+            11145.114,
+            11182.623,
+            11032.506,
+            11009.939,
+            11218.095,
+            11156.766,
+            11043.474,
+            11187.9,
+            11156.296,
+            11056.359,
+            11152.541,
+            11091.333,
+            11152.107,
+            11154.776,
+            11125.209,
+            11075.606
+          ],
+          "01-tile-dispatch": [
+            10320.595,
+            10268.11,
+            10334.429,
+            10222.255,
+            10384.846,
+            10276.954,
+            10367.125,
+            10377.318,
+            10421.58,
+            10445.32,
+            10413.338,
+            10374.72,
+            10311.681,
+            10420.001,
+            10421.955,
+            10332.846,
+            10364.123,
+            10385.725,
+            10403.977,
+            10334.536,
+            10252.413
+          ],
+          "vllm-triton": [
+            12741.486,
+            12568.401,
+            12511.184,
+            12667.503,
+            12537.575,
+            12765.248,
+            12523.841,
+            12600.146,
+            12607.246,
+            12757.186,
+            12739.973,
+            12780.565,
+            12583.818,
+            12576.891,
+            12713.375,
+            12740.805,
+            12730.131,
+            12632.552,
+            12763.027,
+            12620.923,
+            12574.215
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "07-route-ranks",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.0755,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "01-tile-dispatch",
+            "wins": 21,
+            "speedup": 1.2185,
+            "passed": true
+          }
+        ]
+      }
+    }
+  }
+}

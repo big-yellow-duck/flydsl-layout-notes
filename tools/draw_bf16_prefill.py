@@ -1,4 +1,4 @@
-"""Draw the prefill example for 70 tokens and two experts. Requires Pillow."""
+"""Draw the BF16 MoE lesson examples and replay speedups. Requires Pillow."""
 
 import itertools
 import json
@@ -95,6 +95,84 @@ def sorted_weights():
     d.save(f"{ROOT}/04-sorted-weights/prefill")
 
 
+def tile_dispatch():
+    d = Diagram(438, "One worklist assigns each tile to a single projection path")
+    d.text(
+        32,
+        66,
+        "70 tokens × 2 slots = 140 routes. Group at most 64 rows of one expert per record.",
+    )
+    for x, label in [
+        (32, "Record"),
+        (146, "Expert"),
+        (265, "Sorted rows"),
+        (450, "Rows"),
+        (552, "Projection path"),
+    ]:
+        d.text(x, 116, label, 19)
+    records = [(0, "0–63", 64), (0, "64–69", 6), (1, "70–133", 64), (1, "134–139", 6)]
+    for i, (expert, span, rows) in enumerate(records):
+        y = 151 + i * 47
+        color = TEAL if rows <= 16 else BLUE
+        path = (
+            f"Fused task {16 * i}   ·   activation in LDS"
+            if rows <= 16
+            else "Grouped gate/up, then down"
+        )
+        d.cell(32, y, i, color, 110)
+        d.cell(146, y, expert, color, 115)
+        d.cell(265, y, span, color, 181)
+        d.cell(450, y, rows, color, 98)
+        d.cell(552, y, path, color, 378)
+    d.text(
+        32,
+        362,
+        "Task 16 processes sorted row 69 at local row 5. Let r = sorted_ids[69].",
+    )
+    d.text(
+        32,
+        396,
+        "At channel 83, both paths store BF16 contributions. Route r contributes 5.28125.",
+    )
+    d.save(f"{ROOT}/medium/01-tile-dispatch/prefill")
+
+
+def valid_routes():
+    d = Diagram(
+        394, "Use the last expert’s prefix to check whether every slot is valid"
+    )
+    d.text(
+        32,
+        66,
+        "The worklist counts valid routes on each replay. There are 70 × 2 = 140 possible slots.",
+    )
+    for i, (prefix, size, action, value, color) in enumerate(
+        [
+            (70, 70, "Read both slots", "5.28125 + 0", TEAL),
+            (69, 69, "Check each ID", "Skip slot 0, sum 0", GOLD),
+        ]
+    ):
+        y = 115 + i * 112
+        d.card(
+            32,
+            y,
+            255,
+            "Prefix + count",
+            f"{prefix} + {size} = {prefix + size} routes",
+            BLUE,
+        )
+        d.arrow(297, y + 43, 331, y + 43)
+        d.card(340, y, 261, "Reduction", action, color)
+        d.arrow(611, y + 43, 645, y + 43)
+        d.card(654, y, 272, "Token 0, channel 83", value, color)
+    d.text(
+        32,
+        346,
+        "Both cases have four row tiles. Only the route count distinguishes these paths.",
+    )
+    d.save(f"{ROOT}/05-valid-routes/prefill")
+
+
 def repeat_padding():
     d = Diagram(375, "Read a real activation for every row of the tile")
     d.text(
@@ -157,12 +235,14 @@ def grid_stride():
     d.save(f"{folder}/assignment")
 
 
-def draw_speedups():
-    """Use the two-way replay sweep for both series."""
+def draw_speedups(*, latest=False):
+    """Plot the powers of two in one complete two-way replay sweep."""
     folder = "01-gpu-programming/15-bf16-moe/expert-ownership/results"
-    path = Path(__file__).resolve().parents[1] / "lessons" / folder / "dispatch.json"
+    source = "dispatch/triton-experts.json" if latest else "dispatch.json"
+    path = Path(__file__).resolve().parents[1] / "lessons" / folder / source
     cases = json.loads(path.read_text())["cases"]
-    d = Diagram(560, "Qwen4 routed experts · graph speedup over vLLM Triton")
+    backend = "TritonExperts.apply" if latest else "vLLM Triton"
+    d = Diagram(560, f"Qwen4 routed experts · graph speedup over {backend}")
     d.text(
         32,
         65,
@@ -198,8 +278,14 @@ def draw_speedups():
         line((88, y), (930, y), "#bdcad9" if i else "#576779", 1 if i else 2)
         d.text(20, y - 10, f"{tick:.2f}×", 16)
     line((691, 149), (691, 446), "#879bb2")
-    d.text(458, 114, "Route ranks", 17)
-    d.text(754, 114, "Prefill", 17)
+    if latest:
+        line((567, 149), (567, 446), "#879bb2")
+        d.text(409, 110, "Route ranks", 17)
+        d.text(578, 110, "Tile dispatch", 17)
+        d.text(740, 110, "Grouped prefill", 17)
+    else:
+        d.text(458, 114, "Route ranks", 17)
+        d.text(754, 114, "Prefill", 17)
     for i in range(14):
         label = str(2**i)
         d.text(102 + 62 * i - len(label) * 5, 460, label, 16)
@@ -223,7 +309,8 @@ def draw_speedups():
         "Token count doubles at each tick. The two routing patterns coincide at one token.",
         17,
     )
-    d.save(f"{folder}/speedup")
+    suffix = "-latest" if latest else ""
+    d.save(f"{folder}/speedup{suffix}")
 
 
 if __name__ == "__main__":
@@ -231,6 +318,9 @@ if __name__ == "__main__":
     contributions()
     reuse_rows()
     sorted_weights()
+    tile_dispatch()
+    valid_routes()
     repeat_padding()
     grid_stride()
     draw_speedups()
+    draw_speedups(latest=True)

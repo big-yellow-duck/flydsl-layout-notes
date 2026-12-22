@@ -1,0 +1,376 @@
+{
+  "device": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "hsa_override": null,
+  "torch": "2.13.0+rocm10.1.0",
+  "hip": "7.16.26385",
+  "flydsl": "0.4.1",
+  "triton": "3.8.0+git669b31ac.rocm10.1.0",
+  "source_sha256": {
+    "07-route-ranks": "a5a363c6ef900362b6ce6ca5c22a989e9ea4272349660905029e141d60d89e74",
+    "01-tile-dispatch": "7f679a05c8ca704f09c12a1c787659e3ba909a502f2eda2654f2bb143f69197f",
+    "04-sorted-weights": "13ec7c0cd7406fbd45a48675c5ae13093dc10742f80084b8f1d99e756946d5c2",
+    "05-valid-routes": "a357d665a8915ae762838fcd258f337aab5e65f7369d781113ecc56bbb6ade12"
+  },
+  "sonicmoe": {
+    "commit": "d89924130f6f7304b5d4a0c89b4dbde08f4af318",
+    "sha256": {
+      "aiter/ops/triton/moe/sonicmoe.py": "6e7d6393387b17e90878401496c6ecaf330a2abb17f53fab69a05952dadcbaf9",
+      "aiter/ops/triton/configs/gfx1151/triton/moe/sonicmoe_bf16/DEFAULT.json": "3ba2e4e79a83fedca0c1de1190de9a16f539872bcd9195755884735f7c80697b",
+      "aiter/ops/triton/_triton_kernels/moe/activations.py": "367016cba702fdfcb21bff0b7cf32c2d906e8cd458c9136fa79a195cb19f7ad8",
+      "aiter/ops/triton/_triton_kernels/moe/moe_routing/bitmatrix_sonicmoe.py": "8d6445ebe79c665422ee8bf655ab4b737eacf3f62ef24ccae78bcc7a89feae3d",
+      "aiter/ops/triton/_triton_kernels/moe/moe_routing/routing_sonicmoe.py": "dd02587c1366523e13769227bab3ea56516d62a7e49759e983c3d5e065db0d59",
+      "aiter/ops/triton/_triton_kernels/moe/sonicmoe/grouped_gemm.py": "e24886ce643de1e674eedbf3922479302365e655040a945a8e473031701880d3",
+      "aiter/ops/triton/_triton_kernels/moe/sonicmoe/token_gather.py": "6d3b6b08fb36c38194763d4c987317b75114509022f2e8c8dcdb766b6a046090"
+    },
+    "gate_up": {
+      "BLOCK_M": 256,
+      "BLOCK_N": 128,
+      "BLOCK_K": 64,
+      "GROUP_SIZE_M": 8,
+      "num_warps": 16,
+      "num_stages": 2
+    },
+    "down": {
+      "BLOCK_M": 256,
+      "BLOCK_N": 128,
+      "BLOCK_K": 64,
+      "GROUP_SIZE_M": 8,
+      "num_warps": 16,
+      "num_stages": 2
+    }
+  },
+  "order": [
+    "07-route-ranks",
+    "01-tile-dispatch",
+    "04-sorted-weights",
+    "05-valid-routes",
+    "aiter-sonicmoe"
+  ],
+  "options": {
+    "cases": [
+      "q8",
+      "q128r",
+      "q129s",
+      "q256r",
+      "q512s",
+      "q513",
+      "q1024",
+      "q2048r",
+      "q4096s",
+      "q8192",
+      "q8192s"
+    ],
+    "weight_layout": "vllm",
+    "order_seed": 97,
+    "routing_seed": 29,
+    "rounds": 21,
+    "profile": 3
+  },
+  "cases": {
+    "q8": {
+      "shape": [
+        8,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 64,
+      "order": [
+        "07-route-ranks",
+        "aiter-sonicmoe"
+      ],
+      "schedules": {},
+      "adapter": {
+        "tokens": 8,
+        "equal_outputs": true,
+        "equal_counts": true
+      },
+      "max_abs_error": {
+        "07-route-ranks": 0.00390625,
+        "aiter-sonicmoe": 0.00390625
+      }
+    },
+    "q128r": {
+      "shape": [
+        128,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 251,
+      "order": [
+        "07-route-ranks",
+        "aiter-sonicmoe"
+      ],
+      "schedules": {},
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "aiter-sonicmoe": 0.0078125
+      }
+    },
+    "q129s": {
+      "shape": [
+        129,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 133,
+      "order": [
+        "01-tile-dispatch",
+        "aiter-sonicmoe"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "max_abs_error": {
+        "01-tile-dispatch": 0.0078125,
+        "aiter-sonicmoe": 0.00390625
+      }
+    },
+    "q256r": {
+      "shape": [
+        256,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "01-tile-dispatch",
+        "aiter-sonicmoe"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "max_abs_error": {
+        "01-tile-dispatch": 0.0078125,
+        "aiter-sonicmoe": 0.0078125
+      }
+    },
+    "q512s": {
+      "shape": [
+        512,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "01-tile-dispatch",
+        "aiter-sonicmoe"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "max_abs_error": {
+        "01-tile-dispatch": 0.0078125,
+        "aiter-sonicmoe": 0.0078125
+      }
+    },
+    "q513": {
+      "shape": [
+        513,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "04-sorted-weights",
+        "aiter-sonicmoe"
+      ],
+      "schedules": {
+        "04-sorted-weights": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "04-sorted-weights": 0.0078125,
+        "aiter-sonicmoe": 0.0078125
+      }
+    },
+    "q1024": {
+      "shape": [
+        1024,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "05-valid-routes",
+        "aiter-sonicmoe"
+      ],
+      "schedules": {
+        "05-valid-routes": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "05-valid-routes": 0.0078125,
+        "aiter-sonicmoe": 0.0078125
+      }
+    },
+    "q2048r": {
+      "shape": [
+        2048,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "05-valid-routes",
+        "aiter-sonicmoe"
+      ],
+      "schedules": {
+        "05-valid-routes": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "05-valid-routes": 0.0078125,
+        "aiter-sonicmoe": 0.0078125
+      }
+    },
+    "q4096s": {
+      "shape": [
+        4096,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "05-valid-routes",
+        "aiter-sonicmoe"
+      ],
+      "schedules": {
+        "05-valid-routes": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "05-valid-routes": 0.0078125,
+        "aiter-sonicmoe": 0.0078125
+      }
+    },
+    "q8192": {
+      "shape": [
+        8192,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "05-valid-routes",
+        "aiter-sonicmoe"
+      ],
+      "schedules": {
+        "05-valid-routes": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "05-valid-routes": 0.0078125,
+        "aiter-sonicmoe": 0.015625
+      }
+    },
+    "q8192s": {
+      "shape": [
+        8192,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "05-valid-routes",
+        "aiter-sonicmoe"
+      ],
+      "schedules": {
+        "05-valid-routes": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "05-valid-routes": 0.0078125,
+        "aiter-sonicmoe": 0.0078125
+      }
+    }
+  }
+}

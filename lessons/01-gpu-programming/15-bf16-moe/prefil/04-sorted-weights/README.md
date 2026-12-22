@@ -68,4 +68,4 @@ The worklist is grouped by expert. The next kernel sums the slots of a token in 
 
 </details>
 
-[AMD WMMA guide](https://gpuopen.com/learn/wmma_on_rdna3/) · [Previous](../03-reuse-rows/README.md) · [Track](../README.md) · [Next · Adaptive dispatch](../../06-adaptive-dispatch/README.md)
+[AMD WMMA guide](https://gpuopen.com/learn/wmma_on_rdna3/) · [Previous](../03-reuse-rows/README.md) · [Track](../README.md) · [Next · Valid routes](../05-valid-routes/README.md)

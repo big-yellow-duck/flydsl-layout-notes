@@ -139,6 +139,10 @@ The [expert ownership track](lessons/01-gpu-programming/15-bf16-moe/expert-owner
 
 The [gfx1151 results](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/results/README.md) include two independent graph comparisons against vLLM Triton. See the [experiment archive](experiments/bf16-expert-ownership/README.md) for settings that missed the progression rule.
 
+### Medium prompts
+
+[01 · Tile dispatch](lessons/01-gpu-programming/15-bf16-moe/prefil/medium/01-tile-dispatch/README.md) uses eight launches. Workgroups resolve the live tile size, run a fused expert for at most 16 rows and leave larger tiles to grouped projections. The [medium comparison](lessons/01-gpu-programming/15-bf16-moe/prefil/medium/README.md) starts from ownership 07.
+
 ### Prefill
 
 Begin with the [grouped scheduler](lessons/01-gpu-programming/15-bf16-moe/05-expert-scheduling/README.md). On long prompts, compare [each complete graph](lessons/01-gpu-programming/15-bf16-moe/prefil/README.md) against its predecessor. Every replay rebuilds the expert worklist and reduces all slots.
@@ -149,6 +153,7 @@ Begin with the [grouped scheduler](lessons/01-gpu-programming/15-bf16-moe/05-exp
 | [02 · BF16 contributions](lessons/01-gpu-programming/15-bf16-moe/prefil/02-bf16-contributions/README.md) | 7 | Store the rounded route results in two bytes each. |
 | [03 · Reuse rows](lessons/01-gpu-programming/15-bf16-moe/prefil/03-reuse-rows/README.md) | 7 | Retain the input row indices across K stages. |
 | [04 · Sorted weights](lessons/01-gpu-programming/15-bf16-moe/prefil/04-sorted-weights/README.md) | 7 | Read the coefficient and destination at the same sorted position. |
+| [05 · Valid routes](lessons/01-gpu-programming/15-bf16-moe/prefil/05-valid-routes/README.md) | 7 | Use the valid route total to skip ID checks in the reduction. |
 
 ## 16 · Attention
 

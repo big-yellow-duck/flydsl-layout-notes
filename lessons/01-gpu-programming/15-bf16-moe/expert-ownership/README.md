@@ -49,7 +49,7 @@ Median microseconds per complete graph replay on AMD Radeon 8060S (`gfx1151`), F
 
 All 28 comparisons passed in both the [first run](results/gfx1151.csv) and [confirmation](results/gfx1151-confirm.csv). The largest absolute error in the first run was 0.00390625. The earlier runs through lesson 04 remain available [here](gfx1151.csv) and [here](gfx1151-confirm.csv).
 
-The [Qwen4 graph comparison](results/README.md) adds a second set of route patterns, vLLM Triton and hardware counters. The [prefill track](../prefil/README.md) starts from lesson 07's timings on longer prompts.
+The [Qwen4 graph comparison](results/README.md) adds a second set of route patterns, vLLM Triton and hardware counters. The [medium branch](../prefil/medium/README.md) compares a workgroup schedule selected from each tile’s row count with lesson 07. The [prefill track](../prefil/README.md) starts from lesson 07's timings on longer prompts.
 
 - **16 tokens** use H=2048, I=512, E=256 and top-8. With balanced routing, each active expert gets one route. One window per expert covers the entire list of 128 routes.
 - **337 tokens** use H=128, I=64, E=16 and top-4. The 1,348 routes need 11 windows. More than one block can work on a busy expert.

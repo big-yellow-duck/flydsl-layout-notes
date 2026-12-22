@@ -35,40 +35,52 @@ CASES = ("q1", "q16", "q16s", "q64", "c16", "c16s", "c337", "c337s")
 PREFILL_CASES = tuple(
     f"q{t}{suffix}" for t in (1024, 2048, 4096, 8192) for suffix in ("", "s")
 )
-DISPATCH_CASES = (
-    "q1",
-    "q2",
-    "q2s",
-    "q4",
-    "q4s",
-    "q8",
-    "q8s",
-    "q16",
-    "q16s",
-    "q32",
-    "q32s",
-    "q64",
-    "q64s",
-    "q128",
-    "q128s",
-    "q256",
-    "q256s",
-    "q512",
-    "q512s",
-    *PREFILL_CASES,
+MEDIUM_TOKENS = (129, 160, 192, 224, 256, 257, 320, 384, 448, 512)
+MEDIUM_CASES = tuple(
+    f"q{t}{suffix}" for t in MEDIUM_TOKENS for suffix in ("", "s", "r")
+)
+DISPATCH_TOKENS = (
+    1,
+    2,
+    4,
+    8,
+    16,
+    32,
+    64,
+    128,
+    *MEDIUM_TOKENS,
+    513,
+    768,
+    1023,
+    1024,
+    2048,
+    2049,
+    3072,
+    4096,
+    6144,
+    8192,
+)
+DISPATCH_CASES = tuple(
+    f"q{t}{suffix}"
+    for t in DISPATCH_TOKENS
+    for suffix in ("", "s", "r")
+    if not (t == 1 and suffix == "s")  # The balanced and skewed IDs coincide.
 )
 GROUPED = "05-expert-scheduling"
 SINGLE = "01-one-row-wave"
 OWNERSHIP = ROOT / "expert-ownership"
 PREFILL = ROOT / "prefil"
+MEDIUM = PREFILL / "medium"
+EARLY_PREFILL = PREFILL / "04-sorted-weights" / "solution.py"
 
 
 def lesson_paths(args):
     small = sorted(OWNERSHIP.glob("*/solution.py"))
+    middle = sorted(MEDIUM.glob("*/solution.py"))
     large = sorted(PREFILL.glob("*/solution.py"))
     if args.candidate:
         # Test a file outside the course before deciding whether to promote it.
-        stages = large if args.track == "prefil" else small
+        stages = {"ownership": small, "medium": middle, "prefil": large}[args.track]
         base = [p for p in stages if int(p.parent.name[:2]) == args.start]
         if not base:
             raise ValueError("Use --start to select one existing baseline lesson")
@@ -77,37 +89,53 @@ def lesson_paths(args):
             raise ValueError("Give the candidate its own directory name")
         return [base[0], candidate]
     if args.track == "dispatch":
-        return [small[-1], large[-1]]
+        return [small[-1], middle[-1], EARLY_PREFILL, large[-1]]
     if args.track == "controls":
         return [ROOT / GROUPED / "solution.py", large[0]]
-    if args.track == "prefil":
-        return [small[-1], *large] if not args.start else large[args.start - 1 :]
-    return [p for p in small if int(p.parent.name[:2]) >= args.start]
+    stages = {"ownership": small, "medium": middle, "prefil": large}[args.track]
+    if args.through is not None:
+        stages = [p for p in stages if int(p.parent.name[:2]) <= args.through]
+    if args.track != "ownership" and not args.start:
+        return [small[-1], *stages]
+    return [p for p in stages if int(p.parent.name[:2]) >= args.start]
 
 
 def select(variants, shape, track):
     """Decide before capture. Routing contents never enter the policy."""
     if track != "dispatch":
         return variants
-    small, large = (name for name in variants if name != VLLM)
-    name = large if shape[1:] == QWEN and shape[0] > 512 else small
+    small, medium, early, large = (name for name in variants if name != VLLM)
+    tokens = shape[0]
+    if tuple(shape[1:]) != QWEN or tokens < MEDIUM_TOKENS[0]:
+        name = small
+    elif tokens <= MEDIUM_TOKENS[-1]:
+        name = medium
+    elif tokens < 1024:
+        # Checking the valid-route count did not win throughout this interval.
+        name = early
+    else:
+        name = large
     return {k: v for k, v in variants.items() if k in (name, VLLM)}
 
 
-def inputs(label):
-    """q = fixed-route benchmark, c = ownership course, s = skewed, r = random top-k."""
+def inputs(label, *, routing_seed=29):
+    """q = Qwen4, c = course, s = skewed, r = random top-k, h = same experts."""
     skewed = label.endswith("s")
     random_ids = label.endswith("r")
-    tokens = int(label[1:-1] if random_ids or skewed else label[1:])
+    hot = label.endswith("h")
+    tokens = int(label[1:-1] if random_ids or skewed or hot else label[1:])
     if label.startswith("q") and tokens > 0:
         shape = (tokens, *QWEN)
         cpu = BENCH["make_fixed_route_inputs"](
             *shape, routing="skewed" if skewed else "balanced", seed=15
         )
         if random_ids:
-            generator = torch.Generator().manual_seed(29)
+            generator = torch.Generator().manual_seed(routing_seed)
             scores = torch.rand(tokens, shape[2], generator=generator)
             cpu[-1].copy_(scores.topk(shape[-1], dim=1).indices)
+        if hot:
+            # Every token uses the same distinct experts, in slot order.
+            cpu[-1].copy_(torch.arange(shape[-1]).expand_as(cpu[-1]))
         perm = torch.randperm(shape[2], generator=torch.Generator().manual_seed(15))
         cpu[-1].copy_(perm[cpu[-1].long()])
     elif label in CASES and label.startswith("c"):
@@ -198,6 +226,13 @@ def calls(variants, shape, gpu, schedules, *, modular=False):
                     config = dataclasses.replace(config, row_waves=1)
                     kwargs["config"] = config
                 schedules[name] = dataclasses.asdict(config)
+                if "_fused_workers" in module:
+                    capacity = next(dims[0] for key, dims, _ in spec if key == "tiles")
+                    schedules[name].update(
+                        fuse_rows=module["FUSE_ROWS"],
+                        spacing=module["SPACING"],
+                        workers=module["_fused_workers"](shape[2], capacity),
+                    )
         workspace = {
             key: torch.empty(dims, dtype=dtype, device=gpu[0].device)
             for key, dims, dtype in spec
@@ -286,7 +321,10 @@ def profiler_control(active):
 
 
 def run_case(label, variants, args, *, fixture=None, repeats=None):
-    shape, cpu = inputs(label) if fixture is None else fixture
+    if fixture is None:
+        shape, cpu = inputs(label, routing_seed=getattr(args, "routing_seed", 29))
+    else:
+        shape, cpu = fixture
     variants = select(variants, shape, args.track)
     gpu = tuple(t.cuda() for t in cpu)
     expected = BENCH["fixed_route_reference"](*cpu).cuda()
@@ -406,11 +444,14 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--track",
-        choices=("ownership", "prefil", "controls", "dispatch"),
+        choices=("ownership", "medium", "prefil", "controls", "dispatch"),
         default="ownership",
     )
     parser.add_argument(
         "--start", type=int, help="First numbered lesson in the selected track"
+    )
+    parser.add_argument(
+        "--through", type=int, help="Last retained lesson for a progression replay"
     )
     parser.add_argument(
         "--candidate",
@@ -418,13 +459,24 @@ if __name__ == "__main__":
     )
     parser.add_argument("--rounds", type=int, default=15)
     parser.add_argument("--order-seed", type=int, default=15)
-    parser.add_argument("--cases", nargs="+")
+    parser.add_argument(
+        "--routing-seed",
+        type=int,
+        default=29,
+        help="Random top-k score seed for qTr cases, independent of measurement order",
+    )
+    parser.add_argument(
+        "--cases",
+        nargs="+",
+        help="For example, q512, q512s (skewed), q512r (random) or q512h (same eight experts)",
+    )
     parser.add_argument("--profile", type=int, default=0, metavar="CALLS")
     args = parser.parse_args()
     args.vllm = args.vllm or args.triton_experts
     if args.cases is None:
         args.cases = {
             "ownership": CASES,
+            "medium": MEDIUM_CASES,
             "prefil": PREFILL_CASES,
             "controls": PREFILL_CASES,
             "dispatch": DISPATCH_CASES,
@@ -435,10 +487,16 @@ if __name__ == "__main__":
         args.start < 0 or args.track in ("controls", "dispatch")
     ):
         parser.error(
-            "--start requires a nonnegative number and an ownership or prefil track"
+            "--start requires a nonnegative number and the ownership, medium or prefil track"
         )
     if args.start is None:
         args.start = 4 if args.track == "ownership" else 0
+    if args.through is not None and (
+        args.through < max(1, args.start)
+        or args.candidate
+        or args.track in ("controls", "dispatch")
+    ):
+        parser.error("--through selects an end lesson in the retained progression")
     if args.rounds < 9 or args.profile < 0 or len(set(args.cases)) != len(args.cases):
         parser.error(
             "Use at least nine rounds, nonnegative profile calls and unique cases"

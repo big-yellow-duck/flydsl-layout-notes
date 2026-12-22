@@ -5,6 +5,8 @@ Use the repository root. For example:
       --cases q16 q16s --variant 2,4 --variant 4,8
   pixi run python experiments/bf16-expert-ownership/sweep.py prefil \
       --cases q4096 q4096s --variant 128,32,64,4,4/128,64,64,4,4
+  pixi run python experiments/bf16-expert-ownership/sweep.py medium \
+      --cases q512 q512s q512r --variant 3072 --variant 4096
 """
 
 import argparse
@@ -26,7 +28,9 @@ import compare_expert_ownership as bench
 
 TARGETS = {
     "ownership": bench.OWNERSHIP / "07-route-ranks" / "solution.py",
-    "prefil": bench.PREFILL / "04-sorted-weights" / "solution.py",
+    "medium": bench.MEDIUM / "01-tile-dispatch" / "solution.py",
+    "prefil": bench.PREFILL / "05-valid-routes" / "solution.py",
+    "prefil-04": bench.PREFILL / "04-sorted-weights" / "solution.py",
     "prefil-03": bench.PREFILL / "03-reuse-rows" / "solution.py",
 }
 
@@ -41,6 +45,8 @@ def configure(module, target, label):
     if target == "ownership":
         waves, stripes = map(int, label.split(","))
         options = {"waves": waves, "stripes": stripes}
+    elif target == "medium":
+        options = {"workers": int(label)}
     else:
         first, _, second = label.partition("/")
         gate = tile(module, first)
@@ -87,6 +93,8 @@ def run(args):
             if args.target == "ownership":
                 waves, window, stripes = module["_schedule"](row["shape"], None, None)
                 row["default"] = {"waves": waves, "window": window, "stripes": stripes}
+            elif args.target == "medium":
+                row["default"] = row["schedules"]["default"]
             else:
                 row["default"] = dataclasses.asdict(
                     module["_default_config"](row["shape"])
@@ -111,7 +119,7 @@ if __name__ == "__main__":
         "--variant",
         action="append",
         required=True,
-        help="waves,stripes or M,N,K,row_waves,group_m[/down_tile]",
+        help="waves,stripes for ownership, workers for medium or M,N,K,row_waves,group_m[/down_tile] for prefil",
     )
     parser.add_argument("--rounds", type=int, default=11)
     parser.add_argument("--order-seed", type=int, default=23)

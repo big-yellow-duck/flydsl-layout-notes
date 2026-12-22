@@ -58,6 +58,16 @@ At `q8192s` the busiest expert owns 52 row tiles. Its one workgroup runs 1,664 d
 
 In the second of three [separate profiler calls](counters.csv), the 40-worker variant fetched 1,619,820 KiB for the `q8192s` down projection versus 791,608 KiB in prefill 03. The gate/up register count rose from 128 to 200 VGPRs per lane and down rose from 104 to 160. Both versions executed 171,343,872 LDS instructions across the full call. Equalizing task counts still leaves different cache behavior and register costs. The [worker metadata](counters.json) and [additional sweeps](../README.md) include other lengths and traversal choices.
 
+### Change the tile and the size of the worker grid
+
+The [short screens](../screening.csv) include two separate checks at 8,192 skewed tokens. In `gridtilewide` reducing row waves from four to two with 2,560 workers helped, from 34.008 to 31.035 ms. The original grouped kernel still took 29.355 ms in the same screen.
+
+In `grid4` the [sorted-weights lesson](../../../lessons/01-gpu-programming/15-bf16-moe/prefil/04-sorted-weights/README.md) took 28.874 ms. Grid sizes from 40 to 8,192 workers produced a best median of 32.531 ms. With 2,048 skewed tokens, 8,192 workers brought the median down to 14.379 from 14.815 ms. A fixed worker count did not win at every size.
+
+Giving gate/up and down separate worker counts in `gridproj` also left a gap. At 8,192 skewed tokens, the fastest combination in that screen used 2,560 gate/up and 8,192 down workgroups. It took 33.239 ms against 28.969 ms in prefill 03.
+
+The [fused-batch variant](../08-fused-grid-stride/README.md) asks a different question. Each task includes the full gate/up and down path, so the intermediate values can stay in LDS.
+
 ## Run it
 
 Run the first two commands from the repository root. The last two need the [combined ROCm environment](../../../lessons/01-gpu-programming/15-bf16-moe/expert-ownership/results/README.md#reproduce). The comparison tool records losing trials in the output JSON.
