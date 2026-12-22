@@ -1,6 +1,6 @@
 # BF16 MoE · Expert ownership and fusion
 
-Start with [00 · Naive](../00-naive/README.md). Then follow route 3 through the seven lessons below. The inputs are the original BF16 tokens and weights plus preselected IDs and FP32 coefficients. Every launch count includes all work after routing, from the first scan or worklist initialization through the final store.
+Start with [00 · Naive](../00-naive/README.md). Then follow route 3 through the eight lessons below. The inputs are the original BF16 tokens and weights plus preselected IDs and FP32 coefficients. Every launch count includes all work after routing, from the first scan or worklist initialization through the final store.
 
 | Stage | Launches | What changes |
 | --- | ---: | --- |
@@ -11,12 +11,13 @@ Start with [00 · Naive](../00-naive/README.md). Then follow route 3 through the
 | [05 · Column waves](05-column-waves/README.md) | 2 | Split output columns across waves sharing one activation tile. |
 | [06 · Clamped gather](06-clamped-gather/README.md) | 2 | Repeat a valid input row for WMMA padding and mask the stores. |
 | [07 · Route ranks](07-route-ranks/README.md) | 2 | Count earlier matches with a wave ballot and distribute route batches by rank. |
+| [08 · Workgroup scheduling](08-counted-decode/README.md) | 3 or 2 | Share live batches across experts. Use one GPU preparation pass at the Qwen4 decode shape or build small lists in LDS. |
 
 ## A route through the layer
 
 In `trace_inputs()`, token 1 selects experts 1 and 0. Slot 1 has route ID 3 and coefficient 0.75. Expert 0 gets input 2. Its gate and up dots are 2 and 4. Rounding SiLU to BF16 gives 1.7578125, so SwiGLU gives 7.03125. Down multiplies by 1. Applying the routing coefficient and rounding to BF16 gives 5.28125. Slot 0 contributes zero.
 
-All seven lessons apply the weight in the down epilogue. The preallocated FP32 `contributions` buffer contains BF16-rounded **weighted** results. Each route owns one `[token, slot, :]` row. The last step adds the valid slots in order in FP32 and rounds the result to BF16. Invalid expert IDs skip both the write and the read.
+All eight lessons apply the weight in the down epilogue. The preallocated FP32 `contributions` buffer contains BF16-rounded **weighted** results. Each route owns one `[token, slot, :]` row. The last step adds the valid slots in order in FP32 and rounds the result to BF16. Invalid expert IDs skip both the write and the read.
 
 | Tensor | Shape | Layout |
 | --- | --- | --- |
@@ -28,11 +29,11 @@ All seven lessons apply the weight in the down epilogue. The preallocated FP32 `
 
 Each wave of 32 lanes computes a 16×16 output tile, reducing in steps of 16. A single WMMA operation uses BF16 inputs and FP32 accumulators. The [matrix instruction lesson](../../13-matmul/05-matrix-instructions/README.md) covers the fragment layout. The [original grouped path](../01-grouped-wmma/README.md) distributes output columns across workgroups and uses wider aligned loads.
 
-Lessons 03–07 keep all 16 intermediate rows in LDS alongside the staging buffers and local route list. They check the 64 KiB budget before launching. Lessons 01–04 use a single wave. From 05, the workgroup can contain several waves. Lessons 01–06 pack matches serially. Lesson 07 lets all lanes in the first wave rank matches in parallel. All variants guard partial tiles.
+Lessons 03–08 keep all 16 intermediate rows in LDS alongside the staging buffers and local route list. They check the 64 KiB budget before launching. Lessons 01–04 use a single wave. From 05, the workgroup can contain several waves. Lessons 01–06 pack matches serially. Lesson 07 lets all lanes in the first wave rank matches in parallel. Lesson 08 shares a live task list across workers. All variants guard partial tiles.
 
 ## Measurements
 
-**Keep a lesson only if it beats the preceding retained lesson on every case.** Start with [00 · Naive](../00-naive/README.md). Each column is a separate comparison. The benchmark requires a lower median and wins in at least five of nine paired rounds. Ties fail. The same rule applies when a variant removes a launch.
+**Keep a lesson only if it beats the preceding retained lesson on every case.** Start with [00 · Naive](../00-naive/README.md). Each column is a separate comparison. The original benchmark requires a lower median and wins in at least five of nine paired rounds. Ties fail. The same rule applies when a variant removes a launch.
 
 Median microseconds per complete graph replay on AMD Radeon 8060S (`gfx1151`), FlyDSL 0.4.1. Percentages show the reduction in elapsed time from the row above.
 
@@ -47,12 +48,22 @@ Median microseconds per complete graph replay on AMD Radeon 8060S (`gfx1151`), F
 | 06-clamped-gather | 4,438.45 (−9.6%) | 1,671.90 (−17.6%) | 19.11 (−6.8%) | 24.11 (−9.3%) |
 | 07-route-ranks | 4,272.41 (−3.7%) | 1,650.00 (−1.3%) | 15.70 (−17.9%) | 21.11 (−12.4%) |
 
-All 28 comparisons passed in both the [first run](results/gfx1151.csv) and [confirmation](results/gfx1151-confirm.csv). The largest absolute error in the first run was 0.00390625. The earlier runs through lesson 04 remain available [here](gfx1151.csv) and [here](gfx1151-confirm.csv).
+Through lesson 07, all 28 comparisons passed in both the [first run](results/gfx1151.csv) and [confirmation](results/gfx1151-confirm.csv). The largest absolute error in the first run was 0.00390625. The earlier runs through lesson 04 remain available [here](gfx1151.csv) and [here](gfx1151-confirm.csv).
+
+[08 · Workgroup scheduling](08-counted-decode/README.md) passed all eight cases in the [paired comparison](results/graphs-08.json), [confirmation](results/graphs-08-confirm.json) and [FlyDSL 0.5.5 run](results/graphs-08-flydsl055.json). On 200 more recorded calls at 64 tokens it beat 07 on every case with a 1.026× geometric mean speedup. The [recorded-route benchmark](../../../../experiments/bf16-expert-ownership/08-counted-decode/README.md) includes the IDs, coefficients, raw timings and counter measurements.
+
+The [full run through 08](results/gfx1151-08.csv) also passed all 32 comparisons. These medians in microseconds come from the same nine rounds per case, separately from the earlier table.
+
+| Stage | 16 balanced | 16 skewed | 337 balanced | 337 skewed |
+| --- | ---: | ---: | ---: | ---: |
+| 07-route-ranks | 4,298.36 | 1,605.79 | 15.64 | 20.79 |
+| 08-counted-decode | 4,219.58 | 1,569.71 | 14.73 | 17.44 |
+| Faster pairs for 08 | 9/9 | 8/9 | 9/9 | 9/9 |
 
 The [Qwen4 graph comparison](results/README.md) adds a second set of route patterns, vLLM Triton and hardware counters. The [medium branch](../prefil/medium/README.md) compares a workgroup schedule selected from each tile’s row count with lesson 07. The [prefill track](../prefil/README.md) starts from lesson 07's timings on longer prompts.
 
-- **16 tokens** use H=2048, I=512, E=256 and top-8. With balanced routing, each active expert gets one route. One window per expert covers the entire list of 128 routes.
-- **337 tokens** use H=128, I=64, E=16 and top-4. The 1,348 routes need 11 windows. More than one block can work on a busy expert.
+- **16 tokens** use H=2048, I=512, E=256 and top-8. With balanced routing, each active expert gets one route. Lesson 08 builds one list across all 128 routes.
+- **337 tokens** use H=128, I=64, E=16 and top-4. The 1,348 routes take 11 windows of 128 through lesson 07. Lesson 08 uses six windows of 256. More than one block can work on a busy expert.
 - Balanced IDs cycle through all experts. Skewed IDs send the first `floor(4T/5)` tokens to the same first `TOP_K` experts. Each graph replays both assignments by changing IDs in place.
 
 ### Reproduce the comparison

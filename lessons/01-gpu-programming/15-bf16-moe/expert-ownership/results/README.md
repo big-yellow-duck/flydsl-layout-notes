@@ -1,6 +1,10 @@
 # BF16 routed experts · FlyDSL and vLLM Triton
 
-On AMD Radeon 8060S (`gfx1151`), the selected FlyDSL graph beat vLLM's default BF16 `TritonExperts.apply` graph in **83 of 83 tested cases**. FlyDSL won 1,739 of 1,743 paired rounds. One token took **0.436 ms versus 0.861 ms**. At 8,192 tokens with random top-8 IDs, the medians were **26.787 ms versus 27.483 ms**.
+**Current short graph.** [Workgroup scheduling](../08-counted-decode/README.md) now runs through 128 tokens. On [180 recorded calls](../../../../../experiments/bf16-expert-ownership/08-counted-decode/README.md), it beat both ownership 07 and `TritonExperts.apply`. The original synthetic sweeps below used [route ranks](../07-route-ranks/README.md) at those sizes. The longer branches are unchanged.
+
+The [new dispatch tests](../../../../../experiments/bf16-expert-ownership/08-counted-decode/README.md#synthetic-dispatch-checks) passed 23/23 synthetic short cases and all three switches to the medium graph at 129 tokens. Triton still won at 16, 32 and 64 tokens when every token selected the same eight experts.
+
+In the original sweep on AMD Radeon 8060S (`gfx1151`), the selected FlyDSL graph beat vLLM's default BF16 `TritonExperts.apply` graph in **83 of 83 tested cases**. FlyDSL won 1,739 of 1,743 paired rounds. One token took **0.436 ms versus 0.861 ms**. At 8,192 tokens with random top-8 IDs, the medians were **26.787 ms versus 27.483 ms**.
 
 These cases use balanced, skewed and random top-8 routing. In a [separate stress test](../../../../../experiments/bf16-expert-ownership/README.md#every-token-chooses-the-same-experts), every token selected the same eight experts. The retained dispatch won 7 of 16 sizes there. [AITER SonicMoE](../../../../../experiments/bf16-expert-ownership/sonicmoe/README.md) remains a secondary experiment.
 
@@ -14,7 +18,7 @@ The [comparison harness](../../../../../tools/compare_expert_ownership.py) choos
 
 | Tokens | Selected graph | Launches | How a workgroup gets a tile |
 | ---: | --- | ---: | --- |
-| 1–128 | [Route ranks](../07-route-ranks/README.md) | 2 | Count matches for one expert, then process a stripe of batches. |
+| 1–128 | [Workgroup scheduling](../08-counted-decode/README.md) | 3 | Count live batches on the GPU, then let each worker cross expert boundaries. |
 | 129–512 | [Tile dispatch](../../prefil/medium/01-tile-dispatch/README.md) | 8 | Keep up to 16 live rows in LDS. Give larger tiles to the grouped projections. |
 | 513–1,023 | [Sorted weights](../../prefil/04-sorted-weights/README.md) | 7 | Read a 64-row worklist tile and its sorted FP32 coefficients. |
 | 1,024–2,048 | [Valid routes](../../prefil/05-valid-routes/README.md) | 7 | Use the same tile and check the total route count before reducing slots. |
@@ -100,6 +104,8 @@ The [grid-stride experiment](../../../../../experiments/bf16-expert-ownership/04
 
 ## Check each new lesson
 
+The [comparison of 07 and 08](graphs-08.json) and its [confirmation](graphs-08-confirm.json) cover the same eight cases as the earlier progression below. All 16 passed. The [complete progression](gfx1151-08.csv) runs from the naive baseline through 08.
+
 The promotion test requires a lower median and a strict majority of paired wins on **each** case. The table below is a different run. It interleaves all four ownership lessons with Triton, so these figures differ slightly from the two-way sweep above. Values are **microseconds per replay**. The last column gives wins out of 21 for 05 over 04, 06 over 05, 07 over 06 and 07 over Triton.
 
 | Case | Active experts | 04 | 05 | 06 | 07 | Triton | Wins |
@@ -125,7 +131,7 @@ The [16,384-token diagnostic](../../../../../experiments/bf16-expert-ownership/0
 
 ### Timing and profiling
 
-The primary comparison calls `TritonExperts.apply` with preallocated modular workspaces. The companion run calls [vLLM 0.35.0 `fused_experts`](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/model_executor/layers/fused_moe/fused_moe.py) with its normal BF16 defaults. The installation had no tuned configuration file for this device and shape. Each JSON records the selected tile configuration and whether a tuning override was present. A separate rocprofv3 run confirmed two `fused_moe_kernel` dispatches per vLLM call. Both backend graphs include alignment or worklist creation as applicable, the two projections, activation, weighting and final sum. The ownership implementation uses two launches, tile dispatch eight, grouped prefill seven and vLLM five or six.
+The primary comparison calls `TritonExperts.apply` with preallocated modular workspaces. The companion run calls [vLLM 0.35.0 `fused_experts`](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/model_executor/layers/fused_moe/fused_moe.py) with its normal BF16 defaults. The installation had no tuned configuration file for this device and shape. Each JSON records the selected tile configuration and whether a tuning override was present. A separate rocprofv3 run confirmed two `fused_moe_kernel` dispatches per vLLM call. Both backend graphs include alignment or worklist creation as applicable, the two projections, activation, weighting and final sum. The original ownership graph uses two launches and lesson 08 uses three on short Qwen4 inputs. Tile dispatch uses eight, grouped prefill seven and vLLM five or six.
 
 Graph replay is the only timing boundary. Compilation, buffer allocation, capture, warmup, input creation and correctness checks happen outside it. Each pair of rounds uses a seeded random order followed by its reverse. Device event timestamps on this host gave zero duration. A synchronized host clock covers graph submission through completion. Each sample averages eight replays below 16 tokens, three on Qwen4 inputs with 16 or more tokens and 40 on the 337-token fixture.
 
@@ -139,11 +145,13 @@ For fresh measurements use an idle ROCm GPU. The comparison environment used PyT
 
 ```bash
 export FLYDSL_GPU_ARCH=gfx1151
-python tools/compare_expert_ownership.py --vllm --rounds 21 > /tmp/ownership.json
-python tools/compare_expert_ownership.py --vllm --rounds 21 --order-seed 123 > /tmp/ownership-confirm.json
+python tools/compare_expert_ownership.py --through 7 --vllm --rounds 21 > /tmp/ownership.json
+python tools/compare_expert_ownership.py --through 7 --vllm --rounds 21 --order-seed 123 > /tmp/ownership-confirm.json
 python tools/compare_expert_ownership.py --track dispatch --vllm --rounds 21 --order-seed 97 > /tmp/dispatch.json
 python tools/compare_expert_ownership.py --track dispatch --triton-experts --rounds 21 --order-seed 199 > /tmp/triton-experts.json
 ```
+
+The dispatch commands use the latest lesson for short inputs. To rerun the original short comparisons, replace `--track dispatch` with `--track ownership --start 7 --through 7` and select the same short inputs with `--cases`. The [new short comparison](../../../../../experiments/bf16-expert-ownership/08-counted-decode/README.md#reproduce) includes the current commands for 08.
 
 For the counter run, expose the SDK's `librocprofiler-sdk-roctx.so.1` on the library path. The [counter summarizer](../../../../../tools/summarize_expert_profile.py) checks dispatch order and call boundaries.
 
@@ -157,6 +165,6 @@ python tools/summarize_expert_profile.py /tmp/dispatch-worker.json \
   /tmp/dispatch-prof/profile_counter_collection.csv > /tmp/dispatch-counters.csv
 ```
 
-The [comparison tool](../../../../../tools/compare_expert_ownership.py) exits unsuccessfully if a checked stage loses a case. For the older ownership profile, use `--track ownership --vllm --profile 3` with its default cases. Recreate the figures with `python3 tools/draw_bf16_prefill.py`.
+The [comparison tool](../../../../../tools/compare_expert_ownership.py) exits unsuccessfully if a checked stage loses a case. For the older ownership profile, use `--track ownership --through 7 --vllm --profile 3` with its default cases. Recreate the figures with `python3 tools/draw_bf16_prefill.py`.
 
 [Ownership](../README.md) · [Medium prompts](../../prefil/medium/README.md) · [Grouped prefill](../../prefil/README.md) · [BF16 MoE](../../README.md)

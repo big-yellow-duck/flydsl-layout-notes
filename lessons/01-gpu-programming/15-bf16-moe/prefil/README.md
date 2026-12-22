@@ -20,7 +20,7 @@ The settings below apply to `H=2048, E=256, I=512, TOP_K=8`. The [comparison har
 
 | Tokens | Implementation | M × N × K per stage | Row waves × column waves | Threads |
 | --- | --- | --- | --- | ---: |
-| 1–128 | [Route ranks](../expert-ownership/07-route-ranks/README.md) | 16 × 16 × 16 per wave | Varies with token count | 64 or 128 |
+| 1–128 | [Workgroup scheduling](../expert-ownership/08-counted-decode/README.md) | 16 × 16 × 16 per wave | Varies with token count | 64 or 128 |
 | 129–512 | [Tile dispatch](medium/01-tile-dispatch/README.md) | 16 × 16 × 16 for fused tiles, 64 × 32 × 128 for grouped | 2 fused waves or 4 × 2 grouped | 64 or 256 |
 | 513–1,023 | [Sorted weights](04-sorted-weights/README.md) | 64 × 32 × 128 | 4 × 2 | 256 |
 | 1,024–2,048 | [Valid routes](05-valid-routes/README.md) | 64 × 32 × 128 | 4 × 2 | 256 |

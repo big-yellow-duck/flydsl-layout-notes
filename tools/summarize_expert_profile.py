@@ -79,6 +79,9 @@ def summarize(report, path):
                 elif len(kernels) == 6:
                     # The fused grid-stride experiment prepares a device worklist.
                     expected = (*worklist, main, last)
+                elif len(kernels) == 3:
+                    # Counted decode combines preparation in one workgroup.
+                    expected = ("_schedule_impl", main, last)
                 else:
                     expected = (main, last)
                 if (

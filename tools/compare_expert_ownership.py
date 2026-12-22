@@ -69,6 +69,7 @@ DISPATCH_CASES = tuple(
 GROUPED = "05-expert-scheduling"
 SINGLE = "01-one-row-wave"
 OWNERSHIP = ROOT / "expert-ownership"
+BRANCH_BASELINE = OWNERSHIP / "07-route-ranks" / "solution.py"
 PREFILL = ROOT / "prefil"
 MEDIUM = PREFILL / "medium"
 EARLY_PREFILL = PREFILL / "04-sorted-weights" / "solution.py"
@@ -96,12 +97,14 @@ def lesson_paths(args):
     if args.through is not None:
         stages = [p for p in stages if int(p.parent.name[:2]) <= args.through]
     if args.track != "ownership" and not args.start:
-        return [small[-1], *stages]
+        # Both longer-prompt progressions branched from 07. New decode
+        # lessons apply below their M range and do not replace that control.
+        return [BRANCH_BASELINE, *stages]
     return [p for p in stages if int(p.parent.name[:2]) >= args.start]
 
 
 def select(variants, shape, track):
-    """Decide before capture. Routing contents never enter the policy."""
+    """Choose a graph by shape. Its GPU workgroups can use live routing counts."""
     if track != "dispatch":
         return variants
     small, medium, early, large = (name for name in variants if name != VLLM)

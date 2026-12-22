@@ -206,7 +206,7 @@ def check_report(path, sources, *, progression):
     return count
 
 
-def check_course(path):
+def check_course(path, *, last=7):
     by_case = {}
     with path.open() as f:
         for row in csv.DictReader(f):
@@ -217,7 +217,7 @@ def check_course(path):
     require(len(by_case) == 4, path)
     for case, runs in by_case.items():
         require(
-            [name[:2] for name, _ in runs] == [f"{i:02d}" for i in range(8)],
+            [name[:2] for name, _ in runs] == [f"{i:02d}" for i in range(last + 1)],
             (path, case),
         )
         for (_, old), (name, new) in pairwise(runs):
@@ -352,6 +352,7 @@ def main():
     retained += sum(
         check_course(SHORT / name) for name in ("gfx1151.csv", "gfx1151-confirm.csv")
     )
+    retained += check_course(SHORT / "gfx1151-08.csv", last=8)
     experimental = sum(
         check_report(p, sources, progression=False) for p in EXPERIMENTS.rglob("*.json")
     )

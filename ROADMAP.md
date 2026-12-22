@@ -136,6 +136,7 @@ The [expert ownership track](lessons/01-gpu-programming/15-bf16-moe/expert-owner
 | [05 · Column waves](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/05-column-waves/README.md) | 2 | Split output columns across waves sharing one activation tile. |
 | [06 · Clamped gather](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/06-clamped-gather/README.md) | 2 | Repeat a valid input row for WMMA padding and mask the stores. |
 | [07 · Route ranks](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/07-route-ranks/README.md) | 2 | Count earlier matches with a wave ballot and distribute route batches by rank. |
+| [08 · Workgroup scheduling](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/08-counted-decode/README.md) | 3 or 2 | Share live batches across experts. Use one GPU preparation pass at the Qwen4 decode shape or build small lists in LDS. |
 
 The [gfx1151 results](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/results/README.md) include two independent graph comparisons against vLLM Triton. See the [experiment archive](experiments/bf16-expert-ownership/README.md) for settings that missed the progression rule.
 

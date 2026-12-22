@@ -172,6 +172,8 @@ For direct GEMV, decode a thread with `idx2crd` on the `(wave, K lane, column)` 
 
 In [route ranks](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/07-route-ranks/README.md), `mbcnt_lo` counts matches below the current wave32 lane. Add the number of matches from earlier steps. With `R` rows per batch and `S` stripes, rank `q` goes to stripe `q // R % S` at local row `q // (R * S) * R + q % R`.
 
+[Workgroup scheduling](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/08-counted-decode/README.md) gives expert `e` exactly `ceil(count[e] / rows)` batches. A prefix sum gives each expert its first task. Worker `w` processes `w, w + stride, …` while the task number is below the live total. Keep the whole workgroup on the same task until its down projection finishes.
+
 [Tile dispatch](lessons/01-gpu-programming/15-bf16-moe/prefil/medium/01-tile-dispatch/README.md) assigns short row tiles to fused workgroups. Every wave in a workgroup resolves the same task ID and advances by the grid size. With `SPACING = 16`, only `task % 16 == 0` can own a record. Apply the complementary row test after the grouped tile permutation.
 
 [Valid routes](lessons/01-gpu-programming/15-bf16-moe/prefil/05-valid-routes/README.md) uses `tile_count[1] == T * TOP_K` to prove that every contribution row was written. The first entry counts row tiles and cannot establish this property.

@@ -86,4 +86,4 @@ Each record describes disjoint sorted rows. The destination of every slot is det
 
 </details>
 
-[AMD WMMA guide](https://gpuopen.com/learn/wmma_on_rdna3/) · [Previous · Route ranks](../../../expert-ownership/07-route-ranks/README.md) · [Medium prompts](../README.md) · [Grouped projections](../../README.md)
+[AMD WMMA guide](https://gpuopen.com/learn/wmma_on_rdna3/) · [Previous · Workgroup scheduling](../../../expert-ownership/08-counted-decode/README.md) · [Medium prompts](../README.md) · [Grouped projections](../../README.md)

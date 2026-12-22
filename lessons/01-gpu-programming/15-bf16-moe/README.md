@@ -4,7 +4,7 @@ Start in [00 · Naive MoE](00-naive/README.md). Run the [full PyTorch layer](00-
 
 ## Choose a progression
 
-[Expert ownership and fusion](expert-ownership/README.md) builds a two-launch kernel for short batches. Follow the [seven measured steps](expert-ownership/README.md#measurements) from the scalar baseline through workgroup column splits, clamped loads and wave ballots.
+[Expert ownership and fusion](expert-ownership/README.md) covers short batches in [eight measured steps](expert-ownership/README.md#measurements). [Workgroup scheduling](expert-ownership/08-counted-decode/README.md) uses three launches at the Qwen4 shape. Its first launch assigns batches from the live expert counts.
 
 [Medium prompts](prefil/medium/README.md) use a live worklist. A workgroup can finish a short tile in LDS while separate grouped projections handle the larger tiles in the same graph.
 

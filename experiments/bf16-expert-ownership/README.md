@@ -2,6 +2,10 @@
 
 These runs on Radeon 8060S (`gfx1151`) helped choose the [short sequence lessons](../../lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md) and [prefill lessons](../../lessons/01-gpu-programming/15-bf16-moe/prefil/README.md). Short screens can reject an idea. Promotion requires a separate comparison against the preceding lesson with a lower median and a strict majority of paired wins on **every** declared case. See the [complete graph comparison and raw runs](../../lessons/01-gpu-programming/15-bf16-moe/expert-ownership/results/README.md).
 
+## Workgroup scheduling
+
+[Replay the Qwen4 routing study](08-counted-decode/README.md) to compare live workgroup assignment with ownership 07 and vLLM Triton. Its controls include the [earlier grid stride](08-fused-grid-stride/README.md), a compact list with no staggering and a single-wave worker.
+
 ## Live grouping results
 
 In `grouplive` on FlyDSL 0.4.1, each workgroup reads the tile count for its expert. The control uses 128 × 64 × 64 tiles with four row waves and groups up to four row tiles together. For an expert with eight or more row tiles, `hc8g2d1` groups two tiles for gate/up and one for down. The other experts keep the control order.

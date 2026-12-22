@@ -1,5 +1,9 @@
 """Regenerate the expert ownership walkthroughs with Pillow."""
 
+import csv
+from collections import Counter
+from pathlib import Path
+
 from draw_lesson_visuals import BLUE, GOLD, PURPLE, TEAL, Diagram
 
 ROOT = "01-gpu-programming/15-bf16-moe/expert-ownership"
@@ -116,7 +120,90 @@ def route_ranks():
     d.save(f"{ROOT}/07-route-ranks/ownership")
 
 
+def counted_decode():
+    d = Diagram(437, "Each workgroup takes every fourth live batch")
+    d.text(
+        32,
+        68,
+        "With 16 rows per batch, the expert counts [128, 16, 48, 64] give 8, 1, 3 and 4 batches.",
+    )
+    colors = [BLUE, TEAL, GOLD, PURPLE]
+    jobs = [0] * 8 + [1] + [2] * 3 + [3] * 4
+    for turn in range(4):
+        x = 166 + turn * 192
+        d.text(x + 48, 113, f"Pass {turn + 1}", 19)
+        for worker in range(4):
+            task = worker + 4 * turn
+            expert = jobs[task]
+            y = 150 + 50 * worker
+            if turn == 0:
+                d.text(32, y + 10, f"Worker {worker}", 19)
+            d.cell(x, y, f"Task {task}    E{expert}", colors[expert], 185)
+    d.text(
+        32,
+        370,
+        "Worker 2 reaches task 10 on its third pass. Expert 2 starts at task 9.",
+    )
+    d.text(
+        32,
+        401,
+        "Its second batch starts with route 160, which writes output[160, 83] = 1.4609375.",
+    )
+    d.save(f"{ROOT}/08-counted-decode/ownership")
+
+
+def batch_distribution():
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "experiments/bf16-expert-ownership/08-counted-decode/results/histogram.csv"
+    )
+    bins = Counter()
+    two_pass = 0
+    with source.open() as f:
+        for row in csv.DictReader(f):
+            if row["m"] == "64":
+                live, workers, calls = (
+                    int(row[k]) for k in ("batches", "workers", "calls")
+                )
+                assert 41 <= live <= 208
+                bins[(live - 41) // 4] += calls
+                if workers < live:
+                    two_pass += calls
+    total = sum(bins.values())
+    assert (two_pass, total) == (40053, 44520)
+
+    d = Diagram(437, "How many live batches did a 64-token step need per layer?")
+    d.text(
+        32,
+        65,
+        f"The first queue had {total:,} layer calls at M = 64. Each bar spans four batch counts.",
+    )
+    for pct in (0, 4, 8, 12, 16):
+        y = 334 - 13 * pct
+        d.text(22, y - 10, f"{pct}%", 16)
+        d.box(76, y, 840, 0, "#8294aa")
+    for n in (40, 60, 80, 100, 120, 140, 160, 184, 208):
+        d.text(76 + (n - 40) * 5 - 12, 346, n, 16)
+    for i, n in bins.items():
+        height = 1300 * n / total
+        color = "#118477" if 25 <= i < 36 else "#4979b4"
+        d.box(78 + i * 20, 334 - height, 16, height, color)
+    d.box(99, 143, 389, 91, "#f8fafc")
+    d.text(115, 156, f"{100 * two_pass / total:.1f}% select two passes", 23)
+    d.text(115, 197, f"{two_pass:,} calls had 141–184 batches.", 17)
+    for x, color, label in (
+        (78, "#4979b4", "One pass"),
+        (252, "#118477", "Two passes"),
+    ):
+        d.box(x, 393, 18, 18, color)
+        d.text(x + 28, 391, label, 17)
+    d.text(580, 391, "Live 16-row batches per layer", 18)
+    d.save(f"{ROOT}/08-counted-decode/distribution")
+
+
 def main():
+    counted_decode()
+    batch_distribution()
     column_waves()
     clamped_gather()
     route_ranks()

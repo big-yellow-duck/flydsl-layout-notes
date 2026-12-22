@@ -48,10 +48,34 @@ def kernels(tree):
     ]
 
 
+def kernel_api(kernel, functions):
+    # The LDS tuning lesson uses the WMMA backend directly with a required
+    # output buffer. Its solve() checks all three layouts against a reference.
+    if kernel.name == "_rdna3_nvfp4_wmma" and "packed_wmma" in functions:
+        return "packed_wmma", "_launch_nvfp4_wmma"
+    name = kernel.name[1:]
+    return NVFP4_APIS.get(kernel.name, (name, "_launch_" + name))
+
+
 def unfinished(source):
-    """Find actual guarded TODO assignments, excluding overwritten learner values."""
+    """Find guarded assignments and explicit TODOs replacing a final return."""
     found = []
-    for parent in ast.walk(ast.parse(source)):
+    tree = ast.parse(source)
+    for function in tree.body:
+        if not isinstance(function, ast.FunctionDef):
+            continue
+        tail = function.body[-1]
+        if (
+            isinstance(tail, ast.Raise)
+            and isinstance(tail.exc, ast.Call)
+            and isinstance(tail.exc.func, ast.Name)
+            and tail.exc.func.id == "NotImplementedError"
+            and tail.exc.args
+            and isinstance(tail.exc.args[0], ast.Constant)
+            and str(tail.exc.args[0].value).startswith("TODO ")
+        ):
+            found.append(function)
+    for parent in ast.walk(tree):
         for _, statements in ast.iter_fields(parent):
             if not isinstance(statements, list):
                 continue
@@ -83,14 +107,11 @@ def unfinished(source):
 
 
 def complete_practice(source, solution):
-    """Fill only guarded expressions in a temporary copy; keep learner code intact."""
+    """Fill only unfinished expressions in a temporary copy."""
+    solved = ast.parse(solution)
     assignments = {}
     for node in sorted(
-        (
-            node
-            for node in ast.walk(ast.parse(solution))
-            if isinstance(node, ast.Assign)
-        ),
+        (node for node in ast.walk(solved) if isinstance(node, ast.Assign)),
         key=lambda node: node.lineno,
     ):
         assignments.setdefault(ast.unparse(node.targets[0]), []).append(node.value)
@@ -105,6 +126,23 @@ def complete_practice(source, solution):
         source_assignments.setdefault(ast.unparse(node.targets[0]), []).append(node)
     edits = []
     for node in unfinished(source):
+        if isinstance(node, ast.FunctionDef):
+            fn = next(
+                f
+                for f in solved.body
+                if isinstance(f, ast.FunctionDef) and f.name == node.name
+            )
+            assert ast.dump(fn.args) == ast.dump(node.args), node.name
+            assert isinstance(fn.body[-1], ast.Return), node.name
+            hole = node.body[-1]
+            edits.append(
+                (
+                    offsets[hole.lineno - 1] + hole.col_offset,
+                    offsets[hole.end_lineno - 1] + hole.end_col_offset,
+                    ast.unparse(fn.body[-1]),
+                )
+            )
+            continue
         name = ast.unparse(node.targets[0])
         index = next(
             index
@@ -176,18 +214,25 @@ def structure():
                     for fn in functions.values()
                 ), (path, kernel.name)
                 continue
-            operation, launcher = NVFP4_APIS.get(
-                kernel.name, (operation, "_launch_" + operation)
-            )
+            operation, launcher = kernel_api(kernel, functions)
             assert operation in functions and launcher in functions, path
             assert not functions[operation].decorator_list, path
             bridge = functions[launcher]
             assert any(ast.unparse(d) == "flyc.jit" for d in bridge.decorator_list), (
                 path
             )
-            assert any(
-                isinstance(n, ast.Raise) for n in ast.walk(functions[operation])
-            ), path
+            if operation == "packed_wmma":
+                assert any(
+                    isinstance(n, ast.Call)
+                    and ast.unparse(n.func) == "flyc.compile"
+                    and n.args
+                    and ast.unparse(n.args[0]) == launcher
+                    for n in ast.walk(functions[operation])
+                ), path
+            else:
+                assert any(
+                    isinstance(n, ast.Raise) for n in ast.walk(functions[operation])
+                ), path
         rows.append(
             {
                 "file": str(path.relative_to(ROOT)),
@@ -224,7 +269,12 @@ def public_api_checks():
             module = runpy.run_path(str(path))
         finally:
             sys.path.pop(0)
-        kernel_nodes = kernels(ast.parse(path.read_text()))
+        # Private preparation kernels may precede the public operation.
+        kernel_nodes = [
+            k
+            for k in kernels(ast.parse(path.read_text()))
+            if not k.name.endswith("_impl")
+        ]
         if (
             not kernel_nodes
             or "16-attention" in path.parts
@@ -236,9 +286,12 @@ def public_api_checks():
             print("Check passed:", path.relative_to(LESSONS), flush=True)
             continue
         kernel = kernel_nodes[0]
-        operation = NVFP4_APIS.get(kernel.name, (kernel.name[1:], None))[0]
+        operation, _ = kernel_api(kernel, module)
         launch = module[operation]
-        if "out" not in inspect.signature(launch).parameters:
+        if (
+            operation == "packed_wmma"
+            or "out" not in inspect.signature(launch).parameters
+        ):
             module["solve"]()
             rows.append({"file": str(path.relative_to(ROOT)), "operation": "solve"})
             print("Check passed:", path.relative_to(LESSONS), flush=True)
