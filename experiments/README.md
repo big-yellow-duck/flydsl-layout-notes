@@ -1,5 +1,7 @@
 # GPU experiments
 
+[BF16 expert ownership and prefill](bf16-expert-ownership/README.md) preserves the graph sweeps, profiler evidence and rejected schedules behind the Qwen4 expert lessons.
+
 [RDNA 4 NVFP4 W4A8](nvfp4-rdna4/README.md) records WMMA scheduling, LDS buffering, addressing, cache and checkpoint preparation trials.
 
 ## Skinny GEMM research

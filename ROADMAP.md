@@ -133,8 +133,22 @@ The [expert ownership track](lessons/01-gpu-programming/15-bf16-moe/expert-owner
 | [02 · Register weights](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/02-register-weights/README.md) | 3 | Gather eight aligned BF16 inputs per lane and load full weight tiles directly into WMMA registers. |
 | [03 · Fused expert](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/03-fused-expert/README.md) | 2 | Reuse one complete activation tile in LDS across all down columns. |
 | [04 · Register gather](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/04-register-gather/README.md) | 2 | Gather each complete input row directly into the two gfx11 lanes that consume it. |
+| [05 · Column waves](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/05-column-waves/README.md) | 2 | Split output columns across waves sharing one activation tile. |
+| [06 · Clamped gather](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/06-clamped-gather/README.md) | 2 | Repeat a valid input row for WMMA padding and mask the stores. |
+| [07 · Route ranks](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/07-route-ranks/README.md) | 2 | Count earlier matches with a wave ballot and distribute route batches by rank. |
 
-The [gfx1151 measurements](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md#measurements) include a repeated comparison and rejected alternatives. Revisit persistent worklists and single-launch fusion when cross-workgroup scheduling can beat register gather on both balanced and skewed routes. A candidate must include preparation and reduction in the timed path.
+The [gfx1151 results](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/results/README.md) include two independent graph comparisons against vLLM Triton. See the [experiment archive](experiments/bf16-expert-ownership/README.md) for settings that missed the progression rule.
+
+### Prefill
+
+Begin with the [grouped scheduler](lessons/01-gpu-programming/15-bf16-moe/05-expert-scheduling/README.md). On long prompts, compare [each complete graph](lessons/01-gpu-programming/15-bf16-moe/prefil/README.md) against its predecessor. Every replay rebuilds the expert worklist and reduces all slots.
+
+| Stage | Launches | What changes |
+| --- | ---: | --- |
+| [01 · Row waves](lessons/01-gpu-programming/15-bf16-moe/prefil/01-row-waves/README.md) | 7 | Spread each row tile across waves within a workgroup. |
+| [02 · BF16 contributions](lessons/01-gpu-programming/15-bf16-moe/prefil/02-bf16-contributions/README.md) | 7 | Store the rounded route results in two bytes each. |
+| [03 · Reuse rows](lessons/01-gpu-programming/15-bf16-moe/prefil/03-reuse-rows/README.md) | 7 | Retain the input row indices across K stages. |
+| [04 · Sorted weights](lessons/01-gpu-programming/15-bf16-moe/prefil/04-sorted-weights/README.md) | 7 | Read the coefficient and destination at the same sorted position. |
 
 ## 16 · Attention
 

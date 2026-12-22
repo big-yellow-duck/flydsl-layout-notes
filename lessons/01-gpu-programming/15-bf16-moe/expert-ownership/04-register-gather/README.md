@@ -41,4 +41,4 @@ WMMA assigns the output fragment independently of the A fragment. The C copy pla
 
 </details>
 
-[Previous](../03-fused-expert/README.md) · [Track and sources](../README.md) · [Next](../../06-adaptive-dispatch/README.md)
+[Previous](../03-fused-expert/README.md) · [Track and sources](../README.md) · [Next](../05-column-waves/README.md)

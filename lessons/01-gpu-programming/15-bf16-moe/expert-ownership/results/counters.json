@@ -1,0 +1,258 @@
+{
+  "device": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "hsa_override": null,
+  "torch": "2.13.0+rocm10.1.0",
+  "hip": "7.16.26385",
+  "flydsl": "0.4.1",
+  "vllm": "0.35.0+rocm101",
+  "triton": "3.8.0+git669b31ac.rocm10.1.0",
+  "source_sha256": {
+    "04-register-gather": "a768e41229f3f1570413fc75ef3e0dc19c597eb7ccd2e63a6cc6c9bb6c612d36",
+    "05-column-waves": "8b13597f2ae07f2c01adc8af6a5f9a5f5f0813077a07e4573a1651cfcb98eccb",
+    "06-clamped-gather": "e0d19b1e7d5d5923d86a7eac24ce53484c61dcf0e326843f57f34781dbb779d7",
+    "07-route-ranks": "a5a363c6ef900362b6ce6ca5c22a989e9ea4272349660905029e141d60d89e74"
+  },
+  "order": [
+    "04-register-gather",
+    "05-column-waves",
+    "06-clamped-gather",
+    "07-route-ranks",
+    "vllm-triton"
+  ],
+  "options": {
+    "vllm": true,
+    "start": 4,
+    "rounds": 15,
+    "order_seed": 15,
+    "cases": [
+      "q1",
+      "q16",
+      "q16s",
+      "q64",
+      "c16",
+      "c16s",
+      "c337",
+      "c337s"
+    ],
+    "profile": 3
+  },
+  "cases": {
+    "q1": {
+      "shape": [
+        1,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 8,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 16,
+        "BLOCK_SIZE_N": 64,
+        "BLOCK_SIZE_K": 128,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 4,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-register-gather": 0.00390625,
+        "05-column-waves": 0.00390625,
+        "06-clamped-gather": 0.00390625,
+        "07-route-ranks": 0.00390625,
+        "vllm-triton": 0.00390625
+      }
+    },
+    "q16": {
+      "shape": [
+        16,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 128,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 16,
+        "BLOCK_SIZE_N": 64,
+        "BLOCK_SIZE_K": 128,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 4,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-register-gather": 0.0078125,
+        "05-column-waves": 0.0078125,
+        "06-clamped-gather": 0.0078125,
+        "07-route-ranks": 0.0078125,
+        "vllm-triton": 0.0078125
+      }
+    },
+    "q16s": {
+      "shape": [
+        16,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 23,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 16,
+        "BLOCK_SIZE_N": 64,
+        "BLOCK_SIZE_K": 128,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 4,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-register-gather": 0.0078125,
+        "05-column-waves": 0.0078125,
+        "06-clamped-gather": 0.0078125,
+        "07-route-ranks": 0.0078125,
+        "vllm-triton": 0.0078125
+      }
+    },
+    "q64": {
+      "shape": [
+        64,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 32,
+        "BLOCK_SIZE_N": 64,
+        "BLOCK_SIZE_K": 128,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 4,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-register-gather": 0.00390625,
+        "05-column-waves": 0.00390625,
+        "06-clamped-gather": 0.00390625,
+        "07-route-ranks": 0.00390625,
+        "vllm-triton": 0.00390625
+      }
+    },
+    "c16": {
+      "shape": [
+        16,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 128,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 16,
+        "BLOCK_SIZE_N": 64,
+        "BLOCK_SIZE_K": 128,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 4,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-register-gather": 0.00390625,
+        "05-column-waves": 0.00390625,
+        "06-clamped-gather": 0.00390625,
+        "07-route-ranks": 0.00390625,
+        "vllm-triton": 0.00390625
+      }
+    },
+    "c16s": {
+      "shape": [
+        16,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 40,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 16,
+        "BLOCK_SIZE_N": 64,
+        "BLOCK_SIZE_K": 128,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 4,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-register-gather": 0.00390625,
+        "05-column-waves": 0.00390625,
+        "06-clamped-gather": 0.00390625,
+        "07-route-ranks": 0.00390625,
+        "vllm-triton": 0.00390625
+      }
+    },
+    "c337": {
+      "shape": [
+        337,
+        128,
+        16,
+        64,
+        4
+      ],
+      "active_experts": 16,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-register-gather": 0.00390625,
+        "05-column-waves": 0.00390625,
+        "06-clamped-gather": 0.00390625,
+        "07-route-ranks": 0.00390625,
+        "vllm-triton": 0.00390625
+      }
+    },
+    "c337s": {
+      "shape": [
+        337,
+        128,
+        16,
+        64,
+        4
+      ],
+      "active_experts": 16,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-register-gather": 0.001953125,
+        "05-column-waves": 0.001953125,
+        "06-clamped-gather": 0.001953125,
+        "07-route-ranks": 0.001953125,
+        "vllm-triton": 0.001953125
+      }
+    }
+  }
+}

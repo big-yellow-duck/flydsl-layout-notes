@@ -4,7 +4,9 @@ Start in [00 · Naive MoE](00-naive/README.md). Run the [full PyTorch layer](00-
 
 ## Choose a progression
 
-[Expert ownership and fusion](expert-ownership/README.md) compares four successive WMMA improvements against the scalar baseline. Follow route windows, direct weight loads, LDS fusion and register gathers. Each step passed the [gfx1151 performance comparison](expert-ownership/README.md#measurements) on balanced and skewed routing at both tested shapes.
+[Expert ownership and fusion](expert-ownership/README.md) builds a two-launch kernel for short batches. Follow the [seven measured steps](expert-ownership/README.md#measurements) from the scalar baseline through workgroup column splits, clamped loads and wave ballots.
+
+[Prefill](prefil/README.md) takes the grouped WMMA path to longer prompts. Follow one sorted row through the wave layout, BF16 contribution storage, repeated K stages and the scatter of routing coefficients. See the [graph comparison against vLLM Triton](expert-ownership/results/README.md) for Qwen4-35B-A3B dimensions, replay timings and profiler data.
 
 The original progression below explores alternative schedules, including decode and adaptive dispatch.
 

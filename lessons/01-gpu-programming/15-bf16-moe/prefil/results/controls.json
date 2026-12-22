@@ -1,0 +1,917 @@
+{
+  "device": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "hsa_override": null,
+  "torch": "2.13.0+rocm10.1.0",
+  "hip": "7.16.26385",
+  "flydsl": "0.4.1",
+  "source_sha256": {
+    "05-expert-scheduling": "d8dc1315538056eb991b2a16ac4a6712d9c43f7af6ed482ff9aff337f05b92ff",
+    "01-row-waves": "a6d946915bcb71386808344daf497065f9d4b9ae2c4d68cc3eb4b7212d966dc1"
+  },
+  "order": [
+    "05-expert-scheduling",
+    "01-one-row-wave",
+    "01-row-waves"
+  ],
+  "options": {
+    "vllm": false,
+    "track": "controls",
+    "start": 0,
+    "rounds": 11,
+    "order_seed": 15,
+    "cases": [
+      "q1024",
+      "q1024s",
+      "q2048",
+      "q2048s",
+      "q4096",
+      "q4096s",
+      "q8192",
+      "q8192s"
+    ],
+    "profile": 0
+  },
+  "cases": {
+    "q1024": {
+      "shape": [
+        1024,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "05-expert-scheduling",
+        "01-one-row-wave",
+        "01-row-waves"
+      ],
+      "schedules": {
+        "05-expert-scheduling": {
+          "block_m": 32,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4
+        },
+        "01-one-row-wave": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 1
+        },
+        "01-row-waves": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "05-expert-scheduling": 0.0078125,
+        "01-one-row-wave": 0.0078125,
+        "01-row-waves": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "05-expert-scheduling": 13687.502,
+          "01-one-row-wave": 13985.358,
+          "01-row-waves": 11288.764
+        },
+        "samples_us": {
+          "05-expert-scheduling": [
+            13538.464,
+            13733.361,
+            13855.988,
+            13573.345,
+            13687.502,
+            13325.522,
+            13706.522,
+            13880.285,
+            13576.351,
+            13891.283,
+            13544.589
+          ],
+          "01-one-row-wave": [
+            13972.794,
+            14007.715,
+            13985.358,
+            13985.001,
+            13962.066,
+            13946.386,
+            13961.576,
+            13996.941,
+            14131.621,
+            14497.916,
+            14533.334
+          ],
+          "01-row-waves": [
+            11295.47,
+            11308.862,
+            11270.708,
+            11281.456,
+            11280.708,
+            11293.887,
+            11237.534,
+            11223.487,
+            11405.766,
+            11288.764,
+            11575.869
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "05-expert-scheduling",
+            "candidate": "01-row-waves",
+            "wins": 11,
+            "speedup": 1.2125,
+            "passed": true
+          },
+          {
+            "baseline": "01-one-row-wave",
+            "candidate": "01-row-waves",
+            "wins": 11,
+            "speedup": 1.2389,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q1024s": {
+      "shape": [
+        1024,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "05-expert-scheduling",
+        "01-one-row-wave",
+        "01-row-waves"
+      ],
+      "schedules": {
+        "05-expert-scheduling": {
+          "block_m": 32,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4
+        },
+        "01-one-row-wave": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 1
+        },
+        "01-row-waves": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "05-expert-scheduling": 0.0078125,
+        "01-one-row-wave": 0.0078125,
+        "01-row-waves": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "05-expert-scheduling": 17958.017,
+          "01-one-row-wave": 15412.448,
+          "01-row-waves": 12907.978
+        },
+        "samples_us": {
+          "05-expert-scheduling": [
+            18044.801,
+            17793.465,
+            17969.165,
+            18109.79,
+            17901.688,
+            18053.228,
+            17958.017,
+            17536.753,
+            17849.724,
+            18233.356,
+            17651.237
+          ],
+          "01-one-row-wave": [
+            15393.034,
+            15445.785,
+            15408.193,
+            15412.047,
+            15438.475,
+            15428.939,
+            15412.448,
+            15406.814,
+            15396.747,
+            15465.704,
+            15449.018
+          ],
+          "01-row-waves": [
+            12911.812,
+            12822.459,
+            12819.257,
+            12888.257,
+            12958.729,
+            12839.699,
+            13059.685,
+            12952.691,
+            12888.407,
+            12907.978,
+            13046.432
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "05-expert-scheduling",
+            "candidate": "01-row-waves",
+            "wins": 11,
+            "speedup": 1.3912,
+            "passed": true
+          },
+          {
+            "baseline": "01-one-row-wave",
+            "candidate": "01-row-waves",
+            "wins": 11,
+            "speedup": 1.194,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q2048": {
+      "shape": [
+        2048,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "05-expert-scheduling",
+        "01-one-row-wave",
+        "01-row-waves"
+      ],
+      "schedules": {
+        "05-expert-scheduling": {
+          "block_m": 32,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4
+        },
+        "01-one-row-wave": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 1
+        },
+        "01-row-waves": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "05-expert-scheduling": 0.0078125,
+        "01-one-row-wave": 0.0078125,
+        "01-row-waves": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "05-expert-scheduling": 15940.275,
+          "01-one-row-wave": 18390.226,
+          "01-row-waves": 13173.308
+        },
+        "samples_us": {
+          "05-expert-scheduling": [
+            16287.924,
+            15860.127,
+            15757.061,
+            15845.803,
+            15767.13,
+            15639.624,
+            16047.375,
+            16955.956,
+            15940.275,
+            16022.33,
+            16189.811
+          ],
+          "01-one-row-wave": [
+            18382.598,
+            18423.828,
+            18358.832,
+            18396.538,
+            18387.367,
+            18390.029,
+            18855.035,
+            18656.929,
+            18516.985,
+            18390.226,
+            18380.451
+          ],
+          "01-row-waves": [
+            13118.779,
+            13084.904,
+            13100.393,
+            13027.162,
+            13073.05,
+            13173.308,
+            13307.113,
+            13286.717,
+            13326.223,
+            13248.457,
+            13260.102
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "05-expert-scheduling",
+            "candidate": "01-row-waves",
+            "wins": 11,
+            "speedup": 1.21,
+            "passed": true
+          },
+          {
+            "baseline": "01-one-row-wave",
+            "candidate": "01-row-waves",
+            "wins": 11,
+            "speedup": 1.396,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q2048s": {
+      "shape": [
+        2048,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "05-expert-scheduling",
+        "01-one-row-wave",
+        "01-row-waves"
+      ],
+      "schedules": {
+        "05-expert-scheduling": {
+          "block_m": 32,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4
+        },
+        "01-one-row-wave": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 1
+        },
+        "01-row-waves": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "05-expert-scheduling": 0.0078125,
+        "01-one-row-wave": 0.0078125,
+        "01-row-waves": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "05-expert-scheduling": 19369.112,
+          "01-one-row-wave": 20998.924,
+          "01-row-waves": 15934.257
+        },
+        "samples_us": {
+          "05-expert-scheduling": [
+            19240.25,
+            19638.811,
+            19173.214,
+            19369.112,
+            19285.394,
+            19231.192,
+            19415.479,
+            19468.134,
+            19417.997,
+            19346.779,
+            19598.195
+          ],
+          "01-one-row-wave": [
+            20979.159,
+            21036.544,
+            21222.146,
+            21217.731,
+            21000.911,
+            21032.185,
+            20894.295,
+            20895.103,
+            20925.622,
+            20970.99,
+            20998.924
+          ],
+          "01-row-waves": [
+            15924.067,
+            15943.401,
+            15934.257,
+            15921.235,
+            16077.698,
+            15952.796,
+            15922.411,
+            15965.046,
+            15885.816,
+            15770.126,
+            15955.762
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "05-expert-scheduling",
+            "candidate": "01-row-waves",
+            "wins": 11,
+            "speedup": 1.2156,
+            "passed": true
+          },
+          {
+            "baseline": "01-one-row-wave",
+            "candidate": "01-row-waves",
+            "wins": 11,
+            "speedup": 1.3178,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q4096": {
+      "shape": [
+        4096,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "05-expert-scheduling",
+        "01-one-row-wave",
+        "01-row-waves"
+      ],
+      "schedules": {
+        "05-expert-scheduling": {
+          "block_m": 32,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4
+        },
+        "01-one-row-wave": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 1
+        },
+        "01-row-waves": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "05-expert-scheduling": 0.0078125,
+        "01-one-row-wave": 0.0078125,
+        "01-row-waves": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "05-expert-scheduling": 20565.426,
+          "01-one-row-wave": 26876.831,
+          "01-row-waves": 18043.579
+        },
+        "samples_us": {
+          "05-expert-scheduling": [
+            20674.136,
+            20610.289,
+            20346.463,
+            20767.603,
+            20755.38,
+            20565.426,
+            20429.86,
+            20573.158,
+            20388.47,
+            20521.184,
+            20519.504
+          ],
+          "01-one-row-wave": [
+            26770.856,
+            26669.536,
+            26826.724,
+            26876.831,
+            27001.094,
+            26669.607,
+            27017.877,
+            27085.531,
+            26887.054,
+            27070.923,
+            26760.279
+          ],
+          "01-row-waves": [
+            17969.73,
+            18292.166,
+            17945.289,
+            18034.251,
+            18085.083,
+            17946.966,
+            18106.354,
+            18043.579,
+            18117.683,
+            18105.776,
+            17916.173
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "05-expert-scheduling",
+            "candidate": "01-row-waves",
+            "wins": 11,
+            "speedup": 1.1398,
+            "passed": true
+          },
+          {
+            "baseline": "01-one-row-wave",
+            "candidate": "01-row-waves",
+            "wins": 11,
+            "speedup": 1.4896,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q4096s": {
+      "shape": [
+        4096,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "05-expert-scheduling",
+        "01-one-row-wave",
+        "01-row-waves"
+      ],
+      "schedules": {
+        "05-expert-scheduling": {
+          "block_m": 32,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4
+        },
+        "01-one-row-wave": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 1
+        },
+        "01-row-waves": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "05-expert-scheduling": 0.0078125,
+        "01-one-row-wave": 0.0078125,
+        "01-row-waves": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "05-expert-scheduling": 23861.249,
+          "01-one-row-wave": 28811.772,
+          "01-row-waves": 22721.966
+        },
+        "samples_us": {
+          "05-expert-scheduling": [
+            24011.4,
+            24290.449,
+            23816.019,
+            24046.424,
+            23841.07,
+            23813.46,
+            23779.681,
+            23757.559,
+            23985.76,
+            23994.711,
+            23861.249
+          ],
+          "01-one-row-wave": [
+            29020.423,
+            30096.741,
+            28748.28,
+            28583.885,
+            28996.847,
+            28811.772,
+            28501.636,
+            28801.72,
+            28982.65,
+            28878.999,
+            28595.851
+          ],
+          "01-row-waves": [
+            22721.966,
+            23478.452,
+            22553.54,
+            22804.379,
+            22833.418,
+            22535.345,
+            22650.438,
+            22694.844,
+            22797.385,
+            22800.645,
+            22621.371
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "05-expert-scheduling",
+            "candidate": "01-row-waves",
+            "wins": 11,
+            "speedup": 1.0501,
+            "passed": true
+          },
+          {
+            "baseline": "01-one-row-wave",
+            "candidate": "01-row-waves",
+            "wins": 11,
+            "speedup": 1.268,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q8192": {
+      "shape": [
+        8192,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "05-expert-scheduling",
+        "01-one-row-wave",
+        "01-row-waves"
+      ],
+      "schedules": {
+        "05-expert-scheduling": {
+          "block_m": 32,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4
+        },
+        "01-one-row-wave": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 1
+        },
+        "01-row-waves": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "05-expert-scheduling": 0.0078125,
+        "01-one-row-wave": 0.0078125,
+        "01-row-waves": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "05-expert-scheduling": 38195.833,
+          "01-one-row-wave": 42517.527,
+          "01-row-waves": 30087.079
+        },
+        "samples_us": {
+          "05-expert-scheduling": [
+            38322.782,
+            38510.053,
+            38221.396,
+            37915.564,
+            38148.281,
+            38232.764,
+            38195.833,
+            38168.68,
+            38249.784,
+            37984.324,
+            38169.562
+          ],
+          "01-one-row-wave": [
+            42948.804,
+            43098.473,
+            42515.763,
+            42493.333,
+            42638.751,
+            42451.729,
+            42517.527,
+            42425.676,
+            42704.231,
+            42403.917,
+            42701.092
+          ],
+          "01-row-waves": [
+            30528.566,
+            30156.553,
+            30098.928,
+            30087.079,
+            29988.885,
+            29839.684,
+            29862.087,
+            30427.574,
+            29983.415,
+            30093.01,
+            30020.557
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "05-expert-scheduling",
+            "candidate": "01-row-waves",
+            "wins": 11,
+            "speedup": 1.2695,
+            "passed": true
+          },
+          {
+            "baseline": "01-one-row-wave",
+            "candidate": "01-row-waves",
+            "wins": 11,
+            "speedup": 1.4131,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q8192s": {
+      "shape": [
+        8192,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "05-expert-scheduling",
+        "01-one-row-wave",
+        "01-row-waves"
+      ],
+      "schedules": {
+        "05-expert-scheduling": {
+          "block_m": 32,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4
+        },
+        "01-one-row-wave": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 1
+        },
+        "01-row-waves": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "05-expert-scheduling": 0.0078125,
+        "01-one-row-wave": 0.0078125,
+        "01-row-waves": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "05-expert-scheduling": 34458.539,
+          "01-one-row-wave": 40692.674,
+          "01-row-waves": 32683.867
+        },
+        "samples_us": {
+          "05-expert-scheduling": [
+            34458.539,
+            34294.953,
+            34246.686,
+            34796.86,
+            34293.643,
+            34565.075,
+            34343.974,
+            34540.547,
+            34498.523,
+            34235.137,
+            34604.04
+          ],
+          "01-one-row-wave": [
+            40401.799,
+            40763.652,
+            40692.674,
+            40598.442,
+            40629.609,
+            40603.692,
+            40698.249,
+            40715.124,
+            40771.791,
+            40594.605,
+            40882.765
+          ],
+          "01-row-waves": [
+            32627.331,
+            32929.134,
+            32651.869,
+            34107.139,
+            32667.732,
+            32676.336,
+            32941.111,
+            32789.782,
+            32683.867,
+            32619.807,
+            32704.49
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "05-expert-scheduling",
+            "candidate": "01-row-waves",
+            "wins": 11,
+            "speedup": 1.0543,
+            "passed": true
+          },
+          {
+            "baseline": "01-one-row-wave",
+            "candidate": "01-row-waves",
+            "wins": 11,
+            "speedup": 1.245,
+            "passed": true
+          }
+        ]
+      }
+    }
+  }
+}
