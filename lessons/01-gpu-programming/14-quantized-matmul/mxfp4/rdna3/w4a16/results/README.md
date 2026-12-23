@@ -1,5 +1,7 @@
 # MXFP4 W4A16 results
 
+[Dense branches on gfx1151](dense-branches.md) compares Dot2, General and Pipeline with lesson 07 at M = 1, 80 and 256.
+
 The [historical channel-packed experiment](../../../../../../../experiments/mxfp4-w4a16-optimization/benchmark_channel_packed.py) compares the checkpoint-native and prepared paths on six tuned Quark projection shapes and measures the one-time repack. [B load-width experiments](channel-packed-b-load-widths-gfx1151.json) · [LDS versus register-only B timings](channel-packed-right-registers-gfx1151.json) · [Lane-address timings and AITER comparison](channel-packed-lane-addresses-gfx1151.json) · [Original row-wide copy timings](channel-packed-b-staging-gfx1151.json)
 
 [Checkpoint-to-output timings](../../../../../../../experiments/mxfp4-w4a16-optimization/README.md#independently-tuned-checkpoint-native-and-cooperative-fused-kernels) compare independently tuned checkpoint-native lesson 03 and cooperative fused paired-K across nine projection shapes. [Full GPU timings and configs](../../../../../../../experiments/mxfp4-w4a16-optimization/results/tuned-checkpoint-03-vs-05-gfx1151.json) · [Historical prepared-weight timings](../../../../../../../experiments/mxfp4-w4a16-optimization/results/paired-k-b-staging-gfx1151.json)

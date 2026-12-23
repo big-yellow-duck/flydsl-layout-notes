@@ -56,4 +56,10 @@ Tile 1 goes to slot 1 while any lagging waves still read slot 0. All waves reach
 
 </details>
 
+## Choose a shape
+
+Keep the repacked weights and vary the number of activation rows. Continue with
+[small M](../small/README.md), [medium M](../medium/README.md) or
+[large M](../large/README.md). Each branch starts here.
+
 [Previous · Repack weights once](../06-repacked-weights/README.md) · [MXFP4 W4A16](../README.md) · [RDNA 4 LDS buffering](../../../rdna4/w4a8/13-double-buffered-lds/README.md) · [Next · MXFP8 format](../../../../mxfp8/format/README.md)
