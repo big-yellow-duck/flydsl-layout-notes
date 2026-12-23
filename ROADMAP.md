@@ -119,6 +119,73 @@ The main skinny path is **09 → 10 → 10a → 10b → 10c → 11 → 12 → 13
 
 The [experiment log](experiments/nvfp4-rdna4/README.md) preserves explicit FP32 pairs, early decode, runtime LDS offsets, explicit packed addressing and separate scale cache policies. These trials either spilled registers or lacked a repeatable advantage over the selected schedules. In the [large-M rerun](experiments/nvfp4-rdna4/README.md#bf16-comparison-after-single-pass-packing), fused WMMA beat BF16 decode plus torch.mm on both projections through M=8196, including preparation.
 
+### Dense INT4 × INT8 on RDNA 3, 3.5 and 4 (planned)
+
+Build a FlyDSL W4A8 path for dense linear layers on gfx1100, gfx1151 and
+gfx1200/1201. Here A8 means signed INT8. The RDNA 4 NVFP4 lessons above use
+FP8. Keep W4A8 opt-in for models trained with FP16 or BF16 activations.
+Use Muse Glimmer 1.5 as the first model with a trained INT8 activation recipe.
+
+#### Work through one output element
+
+For one token and one output channel, let `a` be the signed activation codes,
+`s_a` the token scale and `q` the unsigned weight nibbles. Group `g` along K
+has scale `s_g` and offset `o_g`. Each weight is `(q + o_g) * s_g`.
+
+| Weight representation | Offset | Kernel exercise |
+| --- | --- | --- |
+| Symmetric, stored with bias 8 | −8 | Unpack to signed codes and skip the correction. |
+| Asymmetric integer | −zero_point | Compare centering during unpack with a group correction. |
+| Glimmer fractional Q4 | FP16 checkpoint offset | Keep the fractional part when correcting each group. |
+
+For Glimmer's K = 6,656 and group size 256, trace **one activation scale,
+26 activation sums and 26 weight scale/offset pairs**. Reuse each activation
+sum across output channels. The group size describes the weights. It does
+not set the activation scale granularity or the WMMA tile size.
+
+```text
+sum_a[g] = sum(a[i] for i in g)
+dot[g]   = sum(a[i] * q[i] for i in g)
+y        = s_a * sum(s_g * (dot[g] + o_g * sum_a[g]) for g in groups)
+```
+
+If the WMMA operand is centered as `q - 8`, use `o_g + 8` in the correction.
+Accumulate integer products in INT32, then apply group corrections and
+scales in FP32 before the final BF16 store.
+
+#### Implementation sequence
+
+1. **Reference and packing.** Trace two nibbles per byte from checkpoint
+   coordinates to lane registers. Start with Glimmer's even column in the
+   low nibble and group size 256. Test 32, 64 and 128 for conventional
+   formats. Verify packing, scales and offsets against direct dequantization.
+2. **Activation quantization.** Match the [target QAT recipe](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4/blob/a40eef960bfbb0afd41ced4ba1fc168f46d968bf/qat_quantization_spec.json).
+   Compute `s_a = fp16(max(max(abs(x)) / 127, 2^-24))` across each token.
+   Round `x / s_a` to nearest even and clamp to [−127, 127]. Generate
+   group sums from the rounded codes in the same pass that writes INT8.
+   Test zero rows, ties, saturation and fractional offsets.
+3. **Decode and prefill.** Compare packed integer dot products and split-K
+   for small M with INT8 WMMA for larger M. Check each architecture's
+   fragment layout and generated ISA. Tune tile shape, LDS staging and
+   split boundaries independently. Profile spills, stalls and bandwidth.
+4. **Integration.** Reuse shared checkpoint handling from [Intel’s draft](https://github.com/vllm-project/vllm/pull/76202)
+   where possible. Keep ROCm dispatch separate. Preserve BF16 activations
+   for the [DFlash2 assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-INT4-assistant/blob/1966a87abdb368b106ae19d1382667ecf6d0b928/packed_quant_config.json)
+   with a separate fractional W4A16 path.
+5. **Validation.** Compare to an explicit QAT reference for correctness
+   and to HybridW4A16 for speed on compatible conventional weights. Include
+   quantization and correction costs. Measure decode, batched verification
+   and prefill separately, then check answer quality, draft acceptance and
+   serving throughput. Track [packed INT4 GEMMs](https://github.com/vllm-project/vllm/issues/66491)
+   and [Glimmer enablement](https://github.com/vllm-project/vllm/issues/77109).
+
+Keep the first implementation to dynamic symmetric per-token INT8. Defer
+static scales, activation zero points, group-wise activation scales and
+Hadamard rotations. Smaller groups reduced local error in a CPU probe, but
+they change the trained recipe. Rotating both operands also requires a plan
+for preserving the packed weights. Revisit these options with model quality
+and end-to-end measurements.
+
 ## 15 · BF16 MoE
 
 [Lesson 15](lessons/01-gpu-programming/15-bf16-moe/README.md) follows a route from its expert assignment through SwiGLU and the token sum. It moves from scalar dot products to GPU worklist construction and grouped WMMA, then fuses activation and routing weights into the projections. The next four lessons teach adjacent-lane GEMV, prefetch for prefill, expert-local tile scheduling and shape-based dispatch. [Seven-stage comparison](lessons/01-gpu-programming/15-bf16-moe/results/README.md#seven-lesson-comparison) · [gfx1151 measurements](lessons/01-gpu-programming/15-bf16-moe/results/README.md)
