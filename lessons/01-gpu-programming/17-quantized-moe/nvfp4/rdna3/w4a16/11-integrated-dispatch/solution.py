@@ -1,4 +1,7 @@
-"""NVFP4 MoE · select a capture from T, then schedule its slots on the device."""
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+
+"""NVFP4 MoE · select a schedule from shape, then schedule its slots on the device."""
 
 import math
 from enum import Enum
@@ -9,6 +12,11 @@ import torch
 from flydsl._mlir import ir
 from flydsl._mlir.dialects import gpu, llvm
 
+# FlyDSL specializes on (activation, gate beta, up beta). Down is ungated.
+DOWN = ("down", 0.0, 0.0)
+SCALE_CODES = 256
+PALETTE_WORDS = 4
+MAX_LOCAL_ROUTES = 1024
 WAVE = 32
 THREADS = 128
 MMA = 16
@@ -21,8 +29,26 @@ GATE_M = 96
 TAIL_ROWS = 2 * MMA
 
 
-class Config(Enum):
-    """One preset per measured implementation. Values identify their lessons."""
+def dot_layout(k, pair):
+    # A power-of-two lane group must partition the complete K windows.
+    steps = 4 if k % (4 * GROUP_K) == 0 else 1
+    chunks = k // (GROUP_K * steps)
+    return steps, min(WAVE if pair else 8, chunks & -chunks)
+
+
+def wave_layout(k: int) -> tuple[int, int]:
+    """K16 groups per lane and half-waves sharing a packed WMMA window."""
+    if k % 256 == 0:
+        return 8, 2
+    if k % 128 == 0:
+        return 4, 2
+    if k % 64 == 0:
+        return 4, 1
+    return 1, 1
+
+
+class Schedule(Enum):
+    """Each schedule names the lesson that introduced its work assignment."""
 
     DIRECT = "decode/small/07"
     STRIPS = "decode/small/08"
@@ -32,15 +58,16 @@ class Config(Enum):
     LONG = "prefil/10"
 
 
-# Inclusive token limits measured at H=2048, E=256, I=512, S=8.
-POLICY = (
-    (3, Config.DIRECT),
-    (12, Config.STRIPS),
-    (128, Config.BATCHED),
-    (512, Config.MIXED),
-    (1536, Config.MEDIUM),
-    (None, Config.LONG),
-)
+# Inclusive token limits in order of increasing batch size. Only specialize
+# measured shapes. Other RDNA 3/3.5 devices use the original top-8 policy.
+_DEFAULT = (3, 12, 128, 512, 1536)
+_GFX1151_LIMITS = {
+    # (hidden, intermediate, experts, top_k)
+    (2048, 512, 256, 2): (3, 48, 128, 1024, 1536),
+    (2048, 512, 256, 16): (3, 12, 96, 256, 1536),
+    (2048, 512, 512, 8): (3, 12, 128, 640, 1536),
+    (2304, 1152, 128, 8): (2, 8, 40, 192, 1023),
+}
 
 
 def _check_shape(tokens, hidden, experts, intermediate, top_k):
@@ -49,29 +76,60 @@ def _check_shape(tokens, hidden, experts, intermediate, top_k):
     if tokens < 0 or min(hidden, experts, intermediate, top_k) < 1 or top_k > experts:
         raise ValueError("Use T >= 0, positive widths and 1 <= S <= E")
 
-    if hidden % 16 or intermediate % 16 or experts > 256 or top_k > 8:
-        raise ValueError(
-            "Use complete K16 groups, at most 256 experts and up to eight slots"
-        )
+    if hidden % GROUP_K or intermediate % GROUP_K:
+        raise ValueError("H and I must be positive multiples of 16")
+    routes = tokens * top_k
+    if max(routes * hidden, routes * intermediate, hidden * intermediate) >= 2**31:
+        raise ValueError("Intra-expert and workspace indices must fit in signed int32")
 
 
-def select_config(tokens, hidden=2048, experts=256, intermediate=512, top_k=8):
-    """Choose a graph from the tensor dimensions, before expanding the slots."""
+def select_schedule(tokens, hidden=2048, experts=256, intermediate=512, top_k=8):
+    """Choose the graph for (T,H,E,I,S) on the current device."""
     _check_shape(tokens, hidden, experts, intermediate, top_k)
-
-    for upper, schedule in POLICY:
-        fits = upper is None or tokens <= upper
+    key = hidden, intermediate, experts, top_k
+    limits = _DEFAULT
+    if (
+        key in _GFX1151_LIMITS
+        and torch.cuda.is_available()
+        and torch.cuda.get_device_properties().gcnArchName.startswith("gfx1151")
+    ):
+        limits = _GFX1151_LIMITS[key]
+    for upper, schedule in zip(limits, Schedule):
+        fits = tokens <= upper
         if fits:
             return schedule
-    raise AssertionError("The final bucket must be open-ended")
+    return Schedule.LONG
+
+
+# Existing replay drivers use the original selector names.
+Config = Schedule
+select_config = select_schedule
+
+
+def _gate_activation(activation):
+    """Use one immutable specialization key for every gate/up kernel."""
+    if activation in ("silu", "gelu_tanh"):
+        return activation, 0.0, 0.0
+    if (
+        isinstance(activation, tuple)
+        and len(activation) == 3
+        and activation[0] == "situ"
+    ):
+        _, beta, linear_beta = activation
+        if beta is None or not math.isfinite(beta) or beta <= 0:
+            raise ValueError("SiTU requires a finite positive gate cap")
+        if linear_beta is not None and not math.isfinite(linear_beta):
+            raise ValueError("SiTU requires a finite up cap or None")
+        return "situ", float(beta), float(linear_beta or 0.0)
+    raise ValueError("Use 'silu', 'gelu_tanh' or ('situ', gate_cap, up_cap)")
 
 
 def _resolve(shape, config):
     if config is None:
-        return select_config(*shape)
+        return select_schedule(*shape)
     _check_shape(*shape)
-    if not isinstance(config, Config):
-        raise TypeError("Pass a Config member or omit config for automatic dispatch")
+    if not isinstance(config, Schedule):
+        raise TypeError("Pass a Schedule member or omit config for automatic dispatch")
     return config
 
 
@@ -86,8 +144,9 @@ def unpack(weight, scales, factors):
     return (lut[codes.long()] * blocks.repeat_interleave(16, dim=-1)).bfloat16()
 
 
-def reference(x, w1, w2, s1, s2, g1, g2, topk_weights, topk_ids):
+def reference(x, w1, w2, s1, s2, g1, g2, topk_weights, topk_ids, *, activation="silu"):
     """Check each selected expert with PyTorch matmuls."""
+    kind, beta, linear_beta = _gate_activation(activation)
     w_gate_up = unpack(w1, s1, g1)
     w_down = unpack(w2, s2, g2)
     top_k = topk_ids.shape[1]
@@ -103,10 +162,18 @@ def reference(x, w1, w2, s1, s2, g1, g2, topk_weights, topk_ids):
 
         rows = x[token].float()
 
-        # Project to gate and up, then apply SwiGLU.
+        # Project to gate and up, then apply the gated activation.
         gate_up = torch.mm(rows, w_gate_up[expert].float().T)
         gate, up = gate_up.bfloat16().chunk(2, dim=1)
-        activated = torch.nn.functional.silu(gate) * up
+        if kind == "situ":
+            g, u = gate.float(), up.float()
+            if linear_beta > 0:
+                u = linear_beta * torch.tanh(u / linear_beta)
+            activated = (beta * torch.tanh(g / beta) * torch.sigmoid(g) * u).bfloat16()
+        elif kind == "gelu_tanh":
+            activated = torch.nn.functional.gelu(gate, approximate="tanh") * up
+        else:
+            activated = torch.nn.functional.silu(gate) * up
 
         # Project back to hidden width and restore each route to its slot.
         routes[token, slot] = torch.mm(activated.float(), w_down[expert].float().T)
@@ -201,10 +268,7 @@ def prepare(x, w1, w2, s1, s2, g1, g2, topk_weights, topk_ids, out, workspace):
     experts, _, packed_i = w2.shape
     intermediate = packed_i * 2
     top_k = topk_ids.shape[1]
-    if not 1 <= top_k <= min(experts, 8) or experts > 256:
-        raise ValueError("Use 1 to 256 experts with up to eight selected experts")
-    if min(hidden, intermediate) <= 0 or hidden % 16 or intermediate % 16:
-        raise ValueError("H and I must be positive multiples of 16")
+    _check_shape(tokens, hidden, experts, intermediate, top_k)
     for w, s, g, n, k in (
         (w1, s1, g1, 2 * intermediate, hidden),
         (w2, s2, g2, hidden, intermediate),
@@ -279,9 +343,9 @@ def tile_capacity(routes, experts, block_m):
 
 
 def _block_rows(config):
-    if config is Config.LONG:
+    if config is Schedule.LONG:
         return BLOCK
-    if config is Config.MEDIUM:
+    if config is Schedule.MEDIUM:
         return BLOCK_M
     return MMA
 
@@ -297,14 +361,14 @@ def _workspace_spec(shape, config=None):
         ("activated", (routes, intermediate), torch.bfloat16),
         ("parts", (routes, hidden), torch.bfloat16),
     ]
-    if config in (Config.DIRECT, Config.STRIPS):
+    if config in (Schedule.DIRECT, Schedule.STRIPS):
         spec.append(("palette", (2 * min(experts, routes), 256, 4), torch.int32))
         return spec
 
     def descriptors(name, rows):
         return (name, (tile_capacity(routes, experts, rows), 3), torch.int32)
 
-    counters = 4 if config is Config.LONG else 2 if config is Config.MEDIUM else 3
+    counters = 4 if config is Schedule.LONG else 2 if config is Schedule.MEDIUM else 3
     spec.extend(
         [
             ("sorted_ids", (routes,), torch.int32),
@@ -313,14 +377,20 @@ def _workspace_spec(shape, config=None):
             ("palette", (2 * experts, 256, 4), torch.int32),
         ]
     )
-    if config is Config.BATCHED:
+    if config is Schedule.BATCHED:
         spec.append(descriptors("gate_tiles", DOT_ROWS))
-    if config is Config.MIXED:
+    if config is Schedule.MIXED:
         spec.append(("light", (min(routes, experts), 3), torch.int32))
-    if config is Config.LONG:
+    if config is Schedule.LONG:
         spec.append(descriptors("gate_tiles", GATE_M))
         spec.append(("short_down", (experts, 3), torch.int32))
-    if routes > 1024 or config is Config.LONG:
+    # The local scan packs the tile count into ten bits. With 1024 distinct
+    # experts the count can overflow, so use the global worklist.
+    if (
+        routes > MAX_LOCAL_ROUTES
+        or experts >= MAX_LOCAL_ROUTES
+        or config is Schedule.LONG
+    ):
         spec.extend(
             (name, (experts,), torch.int32) for name in ("counts", "offsets", "cursors")
         )
@@ -341,10 +411,12 @@ def moe_nvfp4(
     out=None,
     workspace=None,
     config=None,
+    activation="silu",
 ):
-    """Evaluate a routed W4A16 SwiGLU layer from original NVFP4 checkpoint bytes.
+    """Evaluate a routed W4A16 gated layer from original NVFP4 checkpoint bytes.
 
-    Omit config to select from (T,H,E,I,S), or pin one Config before capture.
+    Use "silu", "gelu_tanh" or ("situ", gate_cap, up_cap) for activation.
+    Omit config to select from (T,H,E,I,S), or pin one Schedule before capture.
     For a preallocated workspace, use _workspace_spec(shape, config).
     """
     supplied_out = out is not None
@@ -356,25 +428,26 @@ def moe_nvfp4(
     out, shape, workspace, buffers = prepare(
         x, w1, w2, s1, s2, g1, g2, topk_weights, topk_ids, out, workspace
     )
-    preset = _resolve(shape, config)
-    T, H, E, I, TOP_K = shape
+    gate_act = _gate_activation(activation)
+    with torch.cuda.device(x.device):
+        schedule = _resolve(shape, config)
+    T, H, E, intermediate, TOP_K = shape
     if T == 0:
         return out
     R = T * TOP_K
-    if max(R * H, R * I, w1.numel(), w2.numel()) >= 2**31:
-        raise ValueError("The lesson uses signed 32-bit element indices")
-    spec = _workspace_spec(shape, preset)
+    spec = _workspace_spec(shape, schedule)
     storage = scratch(spec, x.device, workspace, buffers)
-    act, parts, table = storage["activated"], storage["parts"], storage["palette"]
-    if table.data_ptr() % 16:
+    if storage["palette"].data_ptr() % 16:
         raise ValueError("palette must be 16-byte aligned")
+    act, parts = storage["activated"], storage["parts"]
+    table = storage["palette"]
     ids, weights = topk_ids.view(-1), topk_weights.view(-1)
     with torch.cuda.device(x.device):
         stream = fx.Stream(torch.cuda.current_stream(x.device))
-        if preset in (Config.DIRECT, Config.STRIPS):
+        if schedule in (Schedule.DIRECT, Schedule.STRIPS):
             banks = min(E, R)
-            strips = preset is Config.STRIPS
-            _launch_direct_palette_impl(g1, g2, table, ids, R, E, stream)
+            strips = schedule is Schedule.STRIPS
+            _launch_palette_impl(g1, g2, table, ids, E, banks, False, stream)
             _launch_direct_impl(
                 x,
                 w1,
@@ -385,10 +458,10 @@ def moe_nvfp4(
                 R,
                 E,
                 act,
-                I,
+                intermediate,
                 H,
                 TOP_K,
-                True,
+                gate_act,
                 _aligned(x, w1, s1, 4),
                 strips,
                 stream,
@@ -404,22 +477,48 @@ def moe_nvfp4(
                 E,
                 parts,
                 H,
-                I,
+                intermediate,
                 TOP_K,
-                False,
+                DOWN,
                 _aligned(act, w2, s2, 4),
                 strips,
                 stream,
             )
             _launch_direct_reduce_impl(parts, ids, out, T, H, E, TOP_K, stream)
         else:
-            _schedule(ids, storage, R, E, preset, stream)
-            _launch_palette_impl(g1, g2, table, E, stream)
-            if preset is Config.LONG:
-                _cooperative(x, w1, w2, s1, s2, weights, storage, shape, stream)
+            _schedule(ids, storage, R, E, schedule, stream)
+            # A sparse global worklist already has per-expert counts.
+            sparse = R < E and "counts" in storage
+            _launch_palette_impl(
+                g1,
+                g2,
+                table,
+                storage["counts"] if sparse else ids,
+                E,
+                E,
+                sparse,
+                stream,
+            )
+            if schedule is Schedule.LONG:
+                _cooperative(
+                    x, w1, w2, s1, s2, weights, storage, shape, gate_act, stream
+                )
             else:
-                _grouped(x, w1, w2, s1, s2, weights, storage, shape, preset, stream)
+                _grouped(
+                    x,
+                    w1,
+                    w2,
+                    s1,
+                    s2,
+                    weights,
+                    storage,
+                    shape,
+                    schedule,
+                    gate_act,
+                    stream,
+                )
             _launch_moe_nvfp4(parts, ids, out, storage["total"], T, H, E, TOP_K, stream)
+
     if supplied_out:
         torch.autograd.graph.increment_version(out)
     return out
@@ -433,15 +532,15 @@ def _aligned(a, w, scales, width):
     )
 
 
-def _schedule(ids, storage, routes, experts, preset, stream):
-    rows = _block_rows(preset)
-    mixed = preset is Config.MIXED
+def _schedule(ids, storage, routes, experts, schedule, stream):
+    rows = _block_rows(schedule)
+    mixed = schedule is Schedule.MIXED
     sorted_ids, tiles, total = storage["sorted_ids"], storage["tiles"], storage["total"]
     # The JIT removes unused lists. Pass an existing rank-two
     # tensor for each absent argument, without allocating extra descriptors.
     gate_tiles = storage.get("light", storage.get("gate_tiles", tiles))
-    if routes <= 1024 and preset is not Config.LONG:
-        threads = max(256, WAVE * math.ceil(routes / WAVE))
+    if "counts" not in storage:
+        threads = WAVE * math.ceil(max(routes, experts) / WAVE)
         _launch_schedule_impl(
             ids,
             sorted_ids,
@@ -474,16 +573,16 @@ def _schedule(ids, storage, routes, experts, preset, stream):
         )
 
 
-def _grouped(x, w1, w2, s1, s2, weights, storage, shape, preset, stream):
-    _, H, E, I, TOP_K = shape
-    rows = _block_rows(preset)
+def _grouped(x, w1, w2, s1, s2, weights, storage, shape, schedule, activation, stream):
+    _, H, E, intermediate, TOP_K = shape
+    rows = _block_rows(schedule)
     act, parts, table = storage["activated"], storage["parts"], storage["palette"]
     ids, tiles, total = storage["sorted_ids"], storage["tiles"], storage["total"]
-    mixed = preset is Config.MIXED
+    mixed = schedule is Schedule.MIXED
     light = storage.get("light", tiles)
     # MEDIUM uses only WMMA. BATCHED uses only dot for gate/up.
     # MIXED issues both gates against disjoint subsets of the same worklist.
-    if preset is not Config.BATCHED:
+    if schedule is not Schedule.BATCHED:
         _launch_wave_impl(
             x,
             w1,
@@ -495,17 +594,18 @@ def _grouped(x, w1, w2, s1, s2, weights, storage, shape, preset, stream):
             light,
             total,
             act,
-            I,
+            intermediate,
             H,
             TOP_K,
-            True,
+            activation,
             _aligned(x, w1, s1, 8),
             rows,
             False,
+            w1.numel() >= 2**31,
             tiles.shape[0],
             stream,
         )
-    if preset is not Config.MEDIUM:
+    if schedule is not Schedule.MEDIUM:
         dots = light if mixed else storage["gate_tiles"]
         _launch_dot_gate_impl(
             x,
@@ -516,9 +616,10 @@ def _grouped(x, w1, w2, s1, s2, weights, storage, shape, preset, stream):
             dots,
             total[2:],
             act,
-            I,
+            intermediate,
             H,
             TOP_K,
+            activation,
             _aligned(x, w1, s1, 4),
             dots.shape[0],
             stream,
@@ -535,19 +636,20 @@ def _grouped(x, w1, w2, s1, s2, weights, storage, shape, preset, stream):
         total,
         parts,
         H,
-        I,
+        intermediate,
         TOP_K,
-        False,
+        DOWN,
         _aligned(act, w2, s2, 8),
         rows,
         mixed,
+        w2.numel() >= 2**31,
         tiles.shape[0],
         stream,
     )
 
 
-def _cooperative(x, w1, w2, s1, s2, weights, storage, shape, stream):
-    _, H, E, I, TOP_K = shape
+def _cooperative(x, w1, w2, s1, s2, weights, storage, shape, activation, stream):
+    _, H, E, intermediate, TOP_K = shape
     act, parts, table = storage["activated"], storage["parts"], storage["palette"]
     ids, tiles, total = storage["sorted_ids"], storage["tiles"], storage["total"]
     gate_tiles = storage["gate_tiles"]
@@ -561,10 +663,10 @@ def _cooperative(x, w1, w2, s1, s2, weights, storage, shape, stream):
         gate_tiles,
         total[2:],
         act,
-        I,
+        intermediate,
         H,
         TOP_K,
-        True,
+        activation,
         False,
         _aligned(x, w1, s1, 2),
         gate_tiles.shape[0],
@@ -585,9 +687,9 @@ def _cooperative(x, w1, w2, s1, s2, weights, storage, shape, stream):
             count,
             parts,
             H,
-            I,
+            intermediate,
             TOP_K,
-            False,
+            DOWN,
             tail,
             _aligned(act, w2, s2, 2),
             work.shape[0],
@@ -595,13 +697,98 @@ def _cooperative(x, w1, w2, s1, s2, weights, storage, shape, stream):
         )
 
 
-# All presets decode split nibbles with the same scale lookup.
+@flyc.kernel
+def _moe_nvfp4(
+    contributions: fx.Tensor,
+    ids: fx.Tensor,
+    out: fx.Tensor,
+    tile_count: fx.Tensor,
+    T: fx.Constexpr,
+    H: fx.Constexpr,
+    E: fx.Constexpr,
+    TOP_K: fx.Constexpr,
+):
+    token, channel = _output_coordinates(T, H, THREADS)
+    if channel < H:
+        total = fx.Float32(0)
+        # A full worklist proves that down wrote every route. This test
+        # is uniform for the whole grid and uses the current replay's count.
+        all_valid = tile_count[1] == T * TOP_K
+        if all_valid:
+            for slot in fx.range_constexpr(TOP_K):
+                route = token * TOP_K + slot
+                contribution = contributions[route, channel].to(fx.Float32)
+                total = total + contribution
+        else:
+            # Invalid routes have no initialized contribution. Skip them
+            # even when the caller reuses a buffer from a previous replay.
+            for slot in fx.range_constexpr(TOP_K):
+                route = token * TOP_K + slot
+                expert = ids[route]
+                if (expert >= 0) & (expert < E):
+                    contribution = contributions[route, channel].to(fx.Float32)
+                    total = total + contribution
+        out[token, channel] = total.to(fx.BFloat16)
 
 
-def _silu(gate):
-    # vLLM's pointwise activation rounds SiLU before multiplying by up.
-    value = gate / (1.0 + fx.exp2(gate * -1.4426950408889634))
-    return value.to(fx.BFloat16).to(fx.Float32)
+@flyc.jit
+def _launch_moe_nvfp4(
+    contributions: fx.Tensor,
+    ids: fx.Tensor,
+    out: fx.Tensor,
+    tile_count: fx.Tensor,
+    T: fx.Constexpr,
+    H: fx.Constexpr,
+    E: fx.Constexpr,
+    TOP_K: fx.Constexpr,
+    stream: fx.Stream,
+):
+    _moe_nvfp4(contributions, ids, out, tile_count, T, H, E, TOP_K).launch(
+        grid=(fx.ceildiv(H, THREADS), T, 1),
+        block=(THREADS, 1, 1),
+        stream=stream,
+    )
+
+
+def _expert_rows(packed, scales, expert):
+    # Widen before applying the expert stride, before any buffer descriptor
+    # is built. Offsets within the resulting matrices still fit in int32.
+    index64 = expert.to(fx.Int64)
+    weights = fx.slice(packed, (index64, None, None))
+    factors = fx.slice(scales, (index64, None, None))
+    return weights, factors
+
+
+def _softcap(x, beta):
+    # Compute beta * tanh(x / beta) without a tanhf libcall or exp overflow.
+    z = fx.absf(x) * (1.0 / beta)
+    decay = fx.exp2(z * (-2.0 * math.log2(math.e)))
+    capped = fx.copysign((1.0 - decay) / (1.0 + decay) * beta, x)
+    # Avoid cancellation near zero, where tanh(z) rounds to z in FP32.
+    return (z < 2.0**-12).select(x, capped)
+
+
+def _activate_and_mul(gate, up, act):
+    activation, beta, linear_beta = act
+    # Match vLLM's BF16 projection rounding.
+    gate = gate.to(fx.BFloat16).to(fx.Float32)
+    up = up.to(fx.BFloat16).to(fx.Float32)
+    if activation == "situ":
+        # SiTU uses the original gate for sigmoid and rounds only the product.
+        sigmoid = 1.0 / (1.0 + fx.exp2(gate * -math.log2(math.e)))
+        if linear_beta > 0:
+            up = _softcap(up, linear_beta)
+        return (_softcap(gate, beta) * sigmoid * up).to(fx.BFloat16)
+    if activation == "silu":
+        arg = gate
+    elif activation == "gelu_tanh":
+        # (1 + tanh(x)) / 2 = sigmoid(2x). Avoid a device tanhf libcall.
+        cube = gate * gate * gate
+        arg = (gate + cube * 0.044715) * math.sqrt(8.0 / math.pi)
+    else:
+        raise ValueError(f"Unsupported RDNA 3 NVFP4 MoE activation: {activation}")
+    value = gate / (1.0 + fx.exp2(arg * -math.log2(math.e)))
+    return (value.to(fx.BFloat16).to(fx.Float32) * up).to(fx.BFloat16)
 
 
 def _output_coordinates(rows, columns, threads):
@@ -647,20 +834,6 @@ def _decode_word(word, palette):
     return decoded.load().bitcast(fx.BFloat16)
 
 
-def _dot_bf16_pair(left, right, acc):
-    pair_type = ir.VectorType.get([2], fx.BFloat16.ir_type)
-    left = llvm.bitcast(pair_type, fx.Uint32(left).ir_value())
-    right = llvm.bitcast(pair_type, fx.Uint32(right).ir_value())
-    return fx.Float32(
-        fx.rocdl.fdot2_f32_bf16_(fx.Float32.ir_type, left, right, acc.ir_value())
-    )
-
-
-def _depth_lane(lane, lanes_per_column):
-    k_lane = lane % lanes_per_column
-    return k_lane
-
-
 def _write_palette(table, row, key, scale, factor):
     level = scale * factor
     values = fx.make_rmem_tensor(8, fx.BFloat16)
@@ -679,305 +852,73 @@ def _write_palette(table, row, key, scale, factor):
     fx.copy(fx.make_copy_atom(fx.UniversalCopy128b(), fx.Int32), registers, dest)
 
 
-# Direct decode. The workgroup owns a route and a panel of columns.
-
-
-def _bank(route, expert, routes, experts):
-    bank_row = route if routes < experts else expert
-    return bank_row
-
-
-def _panel(block, band, span, routes):
-    panel_number = (band // routes) * span + block % span
-    return panel_number
-
-
 @flyc.kernel
-def _direct_palette_impl(
+def _palette_impl(
     g1: fx.Tensor,
     g2: fx.Tensor,
     table: fx.Tensor,
-    ids: fx.Tensor,
-    R: fx.Constexpr,
+    routing: fx.Tensor,
     E: fx.Constexpr,
+    BANKS: fx.Constexpr,
+    USE_COUNTS: fx.Constexpr,
 ):
-    bank = fx.block_idx.x // 2
-    plane = fx.block_idx.x % 2
-    # For a short route list each slot writes its own row. Even two slots
-    # choosing the same expert cannot race. Cap the table at E banks per plane.
-    expert = ids[bank] if R < E else bank
-    if (expert >= 0) & (expert < E):
+    # Short direct batches own one bank per route, including duplicate IDs.
+    bank = fx.block_idx.x % BANKS
+    expert = routing[bank] if BANKS < E else bank
+    valid = (expert >= 0) & (expert < E)
+    if fx.const_expr(USE_COUNTS):
+        valid = routing[bank] > 0
+    if valid:
         key = fx.thread_idx.x
-        scale = _decode_e4m3_scale(key)
-        factor = (plane == 0).select(g1[expert], g2[expert])
-        _write_palette(table, plane * min(R, E) + bank, key, scale, factor)
+        factor = (fx.block_idx.x < BANKS).select(g1[expert], g2[expert])
+        _write_palette(table, fx.block_idx.x, key, _decode_e4m3_scale(key), factor)
 
 
 @flyc.jit
-def _launch_direct_palette_impl(
+def _launch_palette_impl(
     g1: fx.Tensor,
     g2: fx.Tensor,
     table: fx.Tensor,
-    ids: fx.Tensor,
-    R: fx.Constexpr,
+    routing: fx.Tensor,
     E: fx.Constexpr,
+    BANKS: fx.Constexpr,
+    USE_COUNTS: fx.Constexpr,
     stream: fx.Stream,
 ):
-    _direct_palette_impl(g1, g2, table, ids, R, E).launch(
-        grid=(2 * min(R, E), 1, 1), block=(256, 1, 1), stream=stream
+    _palette_impl(g1, g2, table, routing, E, BANKS, USE_COUNTS).launch(
+        grid=(2 * BANKS, 1, 1), block=(SCALE_CODES, 1, 1), stream=stream
     )
 
 
-@flyc.kernel
-def _direct_impl(
-    a: fx.Tensor,
-    packed: fx.Tensor,
-    scales: fx.Tensor,
-    palette: fx.Tensor,
-    weights: fx.Tensor,
-    ids: fx.Tensor,
-    R: fx.Constexpr,
-    E: fx.Constexpr,
-    output: fx.Tensor,
-    N: fx.Constexpr,
-    K: fx.Constexpr,
-    TOP_K: fx.Constexpr,
-    PAIR: fx.Constexpr,
-    ALIGNED: fx.Constexpr,
-    STRIPS: fx.Constexpr,
-):
-    # K group j spans 16 activations, eight checkpoint bytes and one scale.
-    # A single lane per column can give the entire wave a common address.
-    # Offset BF16 rows still need a 16-bit load at the exact byte address.
-    source_a = a if ALIGNED else fx.rocdl.make_buffer_tensor(a, max_size=False)
-    a_groups = fx.flat_divide(source_a, (1, GROUP_K))
-    STEPS = 4 if K % (4 * GROUP_K) == 0 else 1
-    groups = fx.flat_divide(packed, (1, 1, 8 * STEPS))
-    scales_view = fx.flat_divide(scales, (1, 1, STEPS))
-    load_a = fx.make_copy_atom(
-        fx.UniversalCopy128b() if ALIGNED else fx.rocdl.BufferCopy16b(0), fx.BFloat16
-    )
-    load_w = fx.make_copy_atom(
-        (fx.UniversalCopy128b() if STEPS > 1 else fx.UniversalCopy64b())
-        if ALIGNED
-        else fx.UniversalCopy8b(),
-        fx.Uint8,
-    )
-    load_s = fx.make_copy_atom(
-        (fx.UniversalCopy32b() if STEPS == 4 else fx.UniversalCopy16b())
-        if ALIGNED and STEPS > 1
-        else fx.UniversalCopy8b(),
-        fx.Uint8,
-    )
-    lane = fx.thread_idx.x
-    # A power-of-two lane group must partition the complete K windows.
-    CHUNKS = K // (GROUP_K * STEPS)
-    SUB = min(32 if PAIR else 8, CHUNKS & -CHUNKS)
-    COLS = WAVE // SUB
-    limb = _depth_lane(lane, SUB)
-    if fx.const_expr(STRIPS):
-        WIDTH = 64
-        COLUMNS = (N + COLS - 1) // COLS
-        SPAN = min(WIDTH, COLUMNS & -COLUMNS)
-        band = fx.block_idx.x // SPAN
-        route = band % R
-        panel = _panel(fx.block_idx.x, band, SPAN, R)
-        requested = panel * COLS + lane // SUB
-    else:
-        route = fx.block_idx.x // fx.ceildiv(N, COLS)
-        requested = (fx.block_idx.x % fx.ceildiv(N, COLS)) * COLS + lane // SUB
-    column = requested if N % COLS == 0 else fx.min(requested, N - 1)
-    activation = fx.make_rmem_tensor(8, fx.Uint32)
-    main_sum = fx.make_rmem_tensor(2, fx.Float32)
-    up_sum = fx.make_rmem_tensor(2, fx.Float32)
-    palette_rows = fx.flat_divide(palette, (1, 1, 4))
-    load_palette = fx.make_copy_atom(fx.UniversalCopy128b(), fx.Int32)
-
-    def read_group(expert, col, block, octets, codes):
-        source = fx.slice(groups, (0, 0, None, expert, col, block))
-        fx.copy(load_w, source, octets)
-        src = fx.slice(scales_view, (0, 0, None, expert, col, block))
-        fx.copy(load_s, src, codes)
-
-    def project_group(octets, codes, step, bank, result):
-        words = octets.load().bitcast(fx.Uint32)
-        key = fx.Int32(codes[step]) & 255
-        source = fx.slice(palette_rows, (0, 0, None, bank, key, 0))
-        entry = fx.make_rmem_tensor(4, fx.Int32)
-        fx.copy(load_palette, source, entry)
-        values = entry.load().bitcast(fx.Uint32)
-        for word in fx.range_constexpr(2):
-            weight = _decode_word(words[step * 2 + word], values).bitcast(fx.Uint32)
-            for pair in fx.range_constexpr(4):
-                idx = pair % 2
-                result[idx] = _dot_bf16_pair(
-                    activation[word * 4 + pair], weight[pair], result[idx]
-                )
-
-    def combine(result):
-        value = result[0] + result[1]
-        for i in fx.range_constexpr(SUB.bit_length() - 1):
-            value = value + fx.Float32(fx.shuffle_xor(value, 1 << i, WAVE))
-        return value
-
-    expert = ids[route]
-    if (expert >= 0) & (expert < E):
-        bank = _bank(route, expert, R, E)
-        input_row = route // TOP_K if PAIR else route
-        main_sum.fill(0)
-        up_sum.fill(0)
-        main = fx.make_rmem_tensor(8 * STEPS, fx.Uint8)
-        codes = fx.make_rmem_tensor(STEPS, fx.Uint8)
-        up_data = fx.make_rmem_tensor(8 * STEPS, fx.Uint8)
-        up_codes = fx.make_rmem_tensor(STEPS, fx.Uint8)
-        for chunk in range(K // (GROUP_K * STEPS * SUB)):
-            block = chunk * SUB + limb
-            read_group(expert, column, block, main, codes)
-            if fx.const_expr(PAIR):
-                read_group(expert, column + N, block, up_data, up_codes)
-            for step in fx.range_constexpr(STEPS):
-                stage = block * STEPS + step
-                gathered = fx.make_rmem_tensor(GROUP_K, fx.BFloat16)
-                src = fx.slice(a_groups, (0, None, input_row, stage))
-                if fx.const_expr(ALIGNED):
-                    fx.copy(load_a, src, gathered)
-                else:
-                    for j in fx.range_constexpr(16):
-                        fx.copy(
-                            load_a,
-                            fx.slice(fx.flat_divide(src, (1,)), (None, j)),
-                            fx.slice(fx.flat_divide(gathered, (1,)), (None, j)),
-                        )
-                packed_a = gathered.load().bitcast(fx.Uint32)
-                for j in fx.range_constexpr(8):
-                    activation[j] = packed_a[j]
-                project_group(main, codes, step, bank, main_sum)
-                if fx.const_expr(PAIR):
-                    project_group(up_data, up_codes, step, bank, up_sum)
-
-        projected = combine(main_sum)
-        other = fx.Float32(0)
-        if fx.const_expr(PAIR):
-            other = combine(up_sum)
-        if (limb == 0) & (requested < N):
-            if fx.const_expr(PAIR):
-                gate = projected.to(fx.BFloat16).to(fx.Float32)
-                up = other.to(fx.BFloat16).to(fx.Float32)
-                output[route, column] = (_silu(gate) * up).to(fx.BFloat16)
-            else:
-                output[route, column] = (projected * weights[route]).to(fx.BFloat16)
+def _lookup_palette(rows, load, bank, code):
+    key = fx.Int32(code) & 255
+    source = fx.slice(rows, (0, 0, None, bank, key, 0))
+    entry = fx.make_rmem_tensor(PALETTE_WORDS, fx.Int32)
+    fx.copy(load, source, entry)
+    return entry.load().bitcast(fx.Uint32)
 
 
-@flyc.jit
-def _launch_direct_impl(
-    a: fx.Tensor,
-    packed: fx.Tensor,
-    scales: fx.Tensor,
-    palette: fx.Tensor,
-    weights: fx.Tensor,
-    ids: fx.Tensor,
-    R: fx.Constexpr,
-    E: fx.Constexpr,
-    output: fx.Tensor,
-    N: fx.Constexpr,
-    K: fx.Constexpr,
-    TOP_K: fx.Constexpr,
-    PAIR: fx.Constexpr,
-    ALIGNED: fx.Constexpr,
-    STRIPS: fx.Constexpr,
-    stream: fx.Stream,
-):
-    STEPS = 4 if K % (4 * GROUP_K) == 0 else 1
-    # A power-of-two lane group must partition the complete K windows.
-    CHUNKS = K // (GROUP_K * STEPS)
-    SUB = min(32 if PAIR else 8, CHUNKS & -CHUNKS)
-    _direct_impl(
-        a,
-        packed,
-        scales,
-        palette,
-        weights,
-        ids,
-        R,
-        E,
-        output,
-        N,
-        K,
-        TOP_K,
-        PAIR,
-        ALIGNED,
-        STRIPS,
-    ).launch(
-        grid=(R * fx.ceildiv(N, WAVE // SUB), 1, 1),
-        block=(WAVE, 1, 1),
-        stream=stream,
-    )
-
-
-@flyc.kernel
-def _direct_reduce_impl(
-    contributions: fx.Tensor,
-    ids: fx.Tensor,
-    out: fx.Tensor,
-    T: fx.Constexpr,
-    H: fx.Constexpr,
-    E: fx.Constexpr,
-    TOP_K: fx.Constexpr,
-):
-    token, channel = _output_coordinates(T, H, THREADS)
-    if channel < H:
-        total = fx.Float32(0)
-        for slot in fx.range_constexpr(TOP_K):
-            route = token * TOP_K + slot
-            expert = ids[route]
-            if (expert >= 0) & (expert < E):
-                total = total + contributions[route, channel].to(fx.Float32)
-        out[token, channel] = total.to(fx.BFloat16)
-
-
-@flyc.jit
-def _launch_direct_reduce_impl(
-    contributions: fx.Tensor,
-    ids: fx.Tensor,
-    out: fx.Tensor,
-    T: fx.Constexpr,
-    H: fx.Constexpr,
-    E: fx.Constexpr,
-    TOP_K: fx.Constexpr,
-    stream: fx.Stream,
-):
-    _direct_reduce_impl(contributions, ids, out, T, H, E, TOP_K).launch(
-        grid=(fx.ceildiv(H, THREADS), T, 1),
-        block=(THREADS, 1, 1),
-        stream=stream,
-    )
-
-
-# Sorted presets. All counts and descriptor lists are rebuilt on the GPU.
-
-
-def _use_dot(rows):
-    use_dot = (rows > 0) & (rows <= DOT_LIMIT)
-    return use_dot
+ROW_BASE = 2 * MAX_LOCAL_ROUTES
+DOT_BASE = ROW_BASE * MAX_LOCAL_ROUTES
+SCAN_THREADS = 256
+SCAN_WAVES = SCAN_THREADS // WAVE
 
 
 def _dot_rows(rows):
-    return _use_dot(rows).select(rows, fx.Int32(0))
-
-
-def _pack_counts(size, wmma, dots):
-    packed_counts = size + wmma * 2048 + dots * 2097152
-    return packed_counts
-
-
-def _remainder(count, span):
-    last_rows = count % span
-    return last_rows
+    return (rows <= DOT_LIMIT).select(rows, fx.Int32(0))
 
 
 def _tail_rows(count, span):
-    last = _remainder(count, span)
+    last = count % span
     return (last <= TAIL_ROWS).select(last, fx.Int32(0))
+
+
+def _wave_sum(value, lane):
+    for j in fx.range_constexpr(WAVE.bit_length() - 1):
+        delta = 1 << j
+        other = fx.shuffle_up(value, delta, WAVE)
+        value = (lane >= delta).select(value + other, value)
+    return value
 
 
 @flyc.kernel
@@ -992,17 +933,24 @@ def _schedule_impl(
     BM: fx.Constexpr,
     MIXED: fx.Constexpr,
 ):
-    # One workgroup sees all routes in a short Qwen4 step. Use the
-    # workgroup-local histogram to give each route a unique row.
+    # A workgroup-local histogram gives each route a unique row.
     tid = fx.thread_idx.x
     wave = tid // WAVE
     lane = tid % WAVE
     alloc = fx.SharedAllocator()
+    WAVES = (E + WAVE - 1) // WAVE
+    PADDED = WAVES * WAVE
     hist = (
-        alloc.allocate(fx.Array[fx.Int32, 256, 16]).peek().view(fx.make_layout(256, 1))
+        alloc.allocate(fx.Array[fx.Int32, PADDED, 16])
+        .peek()
+        .view(fx.make_layout(PADDED, 1))
     )
-    ends = alloc.allocate(fx.Array[fx.Int32, 8, 16]).peek().view(fx.make_layout(8, 1))
-    if tid < 256:
+    ends = (
+        alloc.allocate(fx.Array[fx.Int32, WAVES, 16])
+        .peek()
+        .view(fx.make_layout(WAVES, 1))
+    )
+    if tid < PADDED:
         hist[tid] = fx.Int32(0)
     fx.barrier()
     index = fx.Int32(-1)
@@ -1015,12 +963,13 @@ def _schedule_impl(
             )
     fx.barrier()
 
-    # One Int32 carries up to 1024 rows, 319 WMMA tiles and 511 dot
-    # tiles. MEDIUM has no dot list and uses only the first two fields.
+    # Pack rows, WMMA tiles and dot tiles into 11, 10 and 10 bits.
+    # With fewer than 1024 experts, at least two of 1024 routes
+    # must share a tile. MEDIUM uses only the first two fields.
     size = fx.Int32(0)
     count = fx.Int32(0)
     inclusive = fx.Int32(0)
-    if tid < 256:
+    if tid < PADDED:
         size = hist[tid]
         count = fx.ceildiv(size, BM)
         dots = fx.Int32(0)
@@ -1029,24 +978,19 @@ def _schedule_impl(
             if fx.const_expr(MIXED):
                 count = fx.ceildiv(size - small, BM)
             dots = fx.ceildiv(small, DOT_ROWS)
-        inclusive = _pack_counts(size, count, dots)
-        for j in fx.range_constexpr(5):
-            delta = 1 << j
-            other = fx.shuffle_up(inclusive, delta, WAVE)
-            if lane >= delta:
-                inclusive = inclusive + other
+        inclusive = _wave_sum(size + count * ROW_BASE + dots * DOT_BASE, lane)
         if lane == WAVE - 1:
             ends[wave] = inclusive
     fx.barrier()
-    if tid < 256:
+    if tid < PADDED:
         end = inclusive
         for previous in range(wave):
             end = end + ends[previous]
-        first_row = end % 2048 - size
-        first_tile = end // 2048 % 1024 - count
+        first_row = end % ROW_BASE - size
+        first_tile = end // ROW_BASE % MAX_LOCAL_ROUTES - count
         if fx.const_expr(BM == MMA):
             ng = fx.ceildiv(_dot_rows(size) if MIXED else size, DOT_ROWS)
-            base = end // 2097152 - ng
+            base = end // DOT_BASE - ng
             for j in range(ng):
                 gate_tiles[base + j, 0] = tid
                 gate_tiles[base + j, 1] = first_row + j * DOT_ROWS
@@ -1056,11 +1000,11 @@ def _schedule_impl(
             tiles[first_tile + batch, 0] = tid
             tiles[first_tile + batch, 1] = first_row + batch * BM
             tiles[first_tile + batch, 2] = fx.min(BM, size - batch * BM)
-        if tid == 255:
+        if tid == PADDED - 1:
             total[0] = first_tile + count
-            total[1] = end % 2048
+            total[1] = end % ROW_BASE
             if fx.const_expr(BM == MMA):
-                total[2] = end // 2097152
+                total[2] = end // DOT_BASE
     fx.barrier()
     if (index >= 0) & (index < E):
         sorted_ids[hist[index] + rank] = tid
@@ -1116,68 +1060,86 @@ def _index_impl(
     BM: fx.Constexpr,
     MIXED: fx.Constexpr,
 ):
-    expert = fx.block_idx.x * THREADS + fx.thread_idx.x
-    if expert < E:
-        start = fx.Int32(0)
-        first_tile = fx.Int32(0)
-        gate_base = fx.Int32(0)
-        down_light = fx.Int32(0)
-        for previous in range(expert):
-            rows = counts[previous]
-            start = start + rows
-            separate = fx.Int32(0)
-            if fx.const_expr(BM == BLOCK):
-                separate = _tail_rows(rows, BM)
-                gate_base = gate_base + fx.ceildiv(rows, GATE_M)
-                down_light = down_light + (separate > 0).select(
-                    fx.Int32(1), fx.Int32(0)
-                )
-            elif fx.const_expr(BM == MMA):
-                if fx.const_expr(MIXED):
-                    separate = _dot_rows(rows)
-                gate_base = gate_base + fx.ceildiv(
-                    separate if MIXED else rows, DOT_ROWS
-                )
-            first_tile = first_tile + fx.ceildiv(rows - separate, BM)
+    # One block scans successive tiles of experts. All lanes participate,
+    # including zero-count experts and padding in the last wave.
+    tid = fx.thread_idx.x
+    scratch = (
+        fx.SharedAllocator()
+        .allocate(fx.Array[fx.Int32, SCAN_WAVES, 16])
+        .peek()
+        .view(fx.make_layout(SCAN_WAVES, 1))
+    )
 
-        size = counts[expert]
-        # LONG peels the last 1..32 down rows. MIXED peels an entire
-        # expert of 1..4 rows and reuses its dot descriptor for down.
+    def _scan_tile(value, carry, scratch):
+        """Exclusive prefix per expert and cumulative count through this tile."""
+        lane = tid % WAVE
+        wave = tid // WAVE
+        inclusive = _wave_sum(value, lane)
+        if lane == WAVE - 1:
+            scratch[wave] = inclusive
+        fx.barrier()
+        if wave == 0:
+            subtotal = fx.Int32(0)
+            if lane < SCAN_WAVES:
+                subtotal = scratch[lane]
+            prefix = _wave_sum(subtotal, lane)
+            if lane < SCAN_WAVES:
+                scratch[lane] = prefix
+        fx.barrier()
+        offset = carry + inclusive - value
+        if wave > 0:
+            offset = offset + scratch[wave - 1]
+        total = carry + scratch[SCAN_WAVES - 1]
+        fx.barrier()
+        return offset, total
+
+    rows_total = fx.Int32(0)
+    tiles_total = fx.Int32(0)
+    gates_total = fx.Int32(0)
+    tails_total = fx.Int32(0)
+    for batch in range(fx.ceildiv(E, SCAN_THREADS)):
+        expert = batch * SCAN_THREADS + tid
+        size = fx.Int32(0)
+        if expert < E:
+            size = counts[expert]
         extra = fx.Int32(0)
         if fx.const_expr(BM == BLOCK):
             extra = _tail_rows(size, BM)
-            if extra > 0:
-                short_down[down_light, 0] = expert
-                short_down[down_light, 1] = start + size - extra
-                short_down[down_light, 2] = extra
         elif fx.const_expr(MIXED):
             extra = _dot_rows(size)
         num_tiles = fx.ceildiv(size - extra, BM)
+        start, rows_total = _scan_tile(size, rows_total, scratch)
+        first_tile, tiles_total = _scan_tile(num_tiles, tiles_total, scratch)
+        if fx.const_expr(BM == BLOCK):
+            has_tail = (extra > 0).select(fx.Int32(1), fx.Int32(0))
+            tail, tails_total = _scan_tile(has_tail, tails_total, scratch)
+            if extra > 0:
+                short_down[tail, 0] = expert
+                short_down[tail, 1] = start + size - extra
+                short_down[tail, 2] = extra
         if fx.const_expr(BM != BLOCK_M):
             HEIGHT = GATE_M if BM == BLOCK else DOT_ROWS
             ng = fx.ceildiv(extra if MIXED else size, HEIGHT)
+            gate_base, gates_total = _scan_tile(ng, gates_total, scratch)
             for j in range(ng):
                 gate_tiles[gate_base + j, 0] = expert
                 gate_tiles[gate_base + j, 1] = start + j * HEIGHT
                 gate_tiles[gate_base + j, 2] = fx.min(size - j * HEIGHT, HEIGHT)
-        offsets[expert] = start
-        cursors[expert] = fx.Int32(0)
+        if expert < E:
+            offsets[expert] = start
+            cursors[expert] = fx.Int32(0)
         for tile in range(num_tiles):
             local_start = tile * BM
             tiles[first_tile + tile, 0] = expert
             tiles[first_tile + tile, 1] = start + local_start
             tiles[first_tile + tile, 2] = fx.min(size - local_start, BM)
-        if expert == E - 1:
-            tile_count[0] = first_tile + num_tiles
-            # Exclusive row prefix plus this last count includes duplicates.
-            valid_routes = start + size
-            tile_count[1] = valid_routes
-            if fx.const_expr(BM != BLOCK_M):
-                tile_count[2] = gate_base + ng
-            if fx.const_expr(BM == BLOCK):
-                tile_count[3] = down_light + (extra > 0).select(
-                    fx.Int32(1), fx.Int32(0)
-                )
+    if tid == 0:
+        tile_count[0] = tiles_total
+        tile_count[1] = rows_total
+        if fx.const_expr(BM != BLOCK_M):
+            tile_count[2] = gates_total
+        if fx.const_expr(BM == BLOCK):
+            tile_count[3] = tails_total
 
 
 @flyc.kernel
@@ -1233,59 +1195,27 @@ def _launch_worklist_impl(
         E,
         BM,
         MIXED,
-    ).launch(grid=expert_grid, block=block, stream=stream)
+    ).launch(grid=(1, 1, 1), block=(SCAN_THREADS, 1, 1), stream=stream)
     _scatter_impl(ids, offsets, cursors, sorted_ids, R, E).launch(
         grid=route_grid, block=block, stream=stream
     )
 
 
-@flyc.kernel
-def _palette_impl(
-    g1: fx.Tensor,
-    g2: fx.Tensor,
-    table: fx.Tensor,
-    E: fx.Constexpr,
-):
-    # One lane prepares a lookup row for one scale byte.
-    expert = fx.block_idx.x % E
-    key = fx.thread_idx.x
-    scale = _decode_e4m3_scale(key)
-    factor = (fx.block_idx.x < E).select(g1[expert], g2[expert])
-    _write_palette(table, fx.block_idx.x, key, scale, factor)
-
-
-@flyc.jit
-def _launch_palette_impl(
-    g1: fx.Tensor, g2: fx.Tensor, table: fx.Tensor, E: fx.Constexpr, stream: fx.Stream
-):
-    _palette_impl(g1, g2, table, E).launch(
-        grid=(2 * E, 1, 1), block=(256, 1, 1), stream=stream
+def _dot_bf16_pair(left, right, acc):
+    pair_type = ir.VectorType.get([2], fx.BFloat16.ir_type)
+    left = llvm.bitcast(pair_type, fx.Uint32(left).ir_value())
+    right = llvm.bitcast(pair_type, fx.Uint32(right).ir_value())
+    return fx.Float32(
+        fx.rocdl.fdot2_f32_bf16_(fx.Float32.ir_type, left, right, acc.ir_value())
     )
 
 
-@flyc.kernel
-def _dot_gate_impl(
-    a: fx.Tensor,
-    packed: fx.Tensor,
-    scales: fx.Tensor,
-    palette: fx.Tensor,
-    sorted_ids: fx.Tensor,
-    tiles: fx.Tensor,
-    total: fx.Tensor,
-    output: fx.Tensor,
-    N: fx.Constexpr,
-    K: fx.Constexpr,
-    TOP_K: fx.Constexpr,
-    ALIGNED: fx.Constexpr,
-):
+def _dot_loads(a, STEPS, ALIGNED):
     # K group j spans 16 activations, eight checkpoint bytes and one scale.
     # A single lane per column can give the entire wave a common address.
     # Offset BF16 rows still need a 16-bit load at the exact byte address.
     source_a = a if ALIGNED else fx.rocdl.make_buffer_tensor(a, max_size=False)
-    a_groups = fx.flat_divide(source_a, (1, MMA))
-    STEPS = 4 if K % (4 * MMA) == 0 else 1
-    groups = fx.flat_divide(packed, (1, 1, 8 * STEPS))
-    scales_view = fx.flat_divide(scales, (1, 1, STEPS))
+    a_groups = fx.flat_divide(source_a, (1, GROUP_K))
     load_a = fx.make_copy_atom(
         fx.UniversalCopy128b() if ALIGNED else fx.rocdl.BufferCopy16b(0), fx.BFloat16
     )
@@ -1296,101 +1226,209 @@ def _dot_gate_impl(
         fx.Uint8,
     )
     load_s = fx.make_copy_atom(
-        (fx.UniversalCopy32b() if STEPS == 4 else fx.UniversalCopy16b())
-        if ALIGNED and STEPS > 1
-        else fx.UniversalCopy8b(),
+        fx.UniversalCopy32b() if ALIGNED and STEPS > 1 else fx.UniversalCopy8b(),
         fx.Uint8,
     )
+    return a_groups, load_a, load_w, load_s
+
+
+def _read_group(groups, scales_view, col, block, load_w, load_s, octets, codes):
+    coord = (0, None, col, block)
+    fx.copy(load_w, fx.slice(groups, coord), octets)
+    fx.copy(load_s, fx.slice(scales_view, coord), codes)
+
+
+def _gather_group(a_groups, row, stage, load_a, aligned):
+    gathered = fx.make_rmem_tensor(GROUP_K, fx.BFloat16)
+    src = fx.slice(a_groups, (0, None, row, stage))
+    if aligned:
+        fx.copy(load_a, src, gathered)
+    else:
+        for j in fx.range_constexpr(GROUP_K):
+            fx.copy(
+                load_a,
+                fx.slice(fx.flat_divide(src, (1,)), (None, j)),
+                fx.slice(fx.flat_divide(gathered, (1,)), (None, j)),
+            )
+    return gathered.load().bitcast(fx.Uint32)
+
+
+def _combine(result, row, lanes):
+    value = result[2 * row] + result[2 * row + 1]
+    for i in fx.range_constexpr(lanes.bit_length() - 1):
+        value = value + fx.Float32(fx.shuffle_xor(value, 1 << i, WAVE))
+    return value
+
+
+@flyc.kernel
+def _dot_impl(
+    a: fx.Tensor,
+    packed: fx.Tensor,
+    scales: fx.Tensor,
+    palette: fx.Tensor,
+    routing,
+    output: fx.Tensor,
+    N: fx.Constexpr,
+    K: fx.Constexpr,
+    TOP_K: fx.Constexpr,
+    ACT: fx.Constexpr,
+    ALIGNED: fx.Constexpr,
+    STRIPS: fx.Constexpr,
+    GROUPED: fx.Constexpr,
+    R: fx.Constexpr,
+    E: fx.Constexpr,
+):
+    # Direct waves receive (ids, weights), grouped waves (sorted_ids, tiles, total).
+    BM = DOT_ROWS if GROUPED else 1
+    PAIR = ACT != DOWN
+    STEPS, SUB = dot_layout(K, PAIR)
+    a_groups, load_a, load_w, load_s = _dot_loads(a, STEPS, ALIGNED)
     lane = fx.thread_idx.x
-    BM = DOT_ROWS
-    # A power-of-two lane group must partition the complete K windows.
-    CHUNKS = K // (MMA * STEPS)
-    SUB = min(32, CHUNKS & -CHUNKS)
     COLS = WAVE // SUB
-    limb = _depth_lane(lane, SUB)
-    tile = fx.block_idx.x // fx.ceildiv(N, COLS)
-    requested = (fx.block_idx.x % fx.ceildiv(N, COLS)) * COLS + lane // SUB
+    limb = lane % SUB
+    if fx.const_expr(STRIPS):
+        WIDTH = 64
+        COLUMNS = (N + COLS - 1) // COLS
+        SPAN = min(WIDTH, COLUMNS & -COLUMNS)
+        band = fx.block_idx.x // SPAN
+        tile = band % R
+        panel = (band // R) * SPAN + fx.block_idx.x % SPAN
+        requested = panel * COLS + lane // SUB
+    else:
+        tile = fx.block_idx.x // fx.ceildiv(N, COLS)
+        requested = (fx.block_idx.x % fx.ceildiv(N, COLS)) * COLS + lane // SUB
     column = requested if N % COLS == 0 else fx.min(requested, N - 1)
-    activation = fx.make_rmem_tensor(BM * 8, fx.Uint32)
-    main_sum = fx.make_rmem_tensor(BM * 2, fx.Float32)
-    up_sum = fx.make_rmem_tensor(BM * 2, fx.Float32)
-    palette_rows = fx.flat_divide(palette, (1, 1, 4))
-    load_palette = fx.make_copy_atom(fx.UniversalCopy128b(), fx.Int32)
-    row_ids = fx.make_rmem_tensor(BM, fx.Int32)
 
-    def read_group(expert, col, block, octets, codes):
-        source = fx.slice(groups, (0, 0, None, expert, col, block))
-        fx.copy(load_w, source, octets)
-        src = fx.slice(scales_view, (0, 0, None, expert, col, block))
-        fx.copy(load_s, src, codes)
+    def project(expert, bank, first, rows, output):
+        activation = fx.make_rmem_tensor(BM * 8, fx.Uint32)
+        main_sum = fx.make_rmem_tensor(BM * 2, fx.Float32)
+        up_sum = fx.make_rmem_tensor(BM * 2, fx.Float32)
+        palette_rows = fx.flat_divide(palette, (1, 1, 4))
+        load_palette = fx.make_copy_atom(fx.UniversalCopy128b(), fx.Int32)
+        row_ids = fx.make_rmem_tensor(BM, fx.Int32)
 
-    def project_group(octets, codes, step, expert, result):
-        words = octets.load().bitcast(fx.Uint32)
-        key = fx.Int32(codes[step]) & 255
-        source = fx.slice(palette_rows, (0, 0, None, expert, key, 0))
-        entry = fx.make_rmem_tensor(4, fx.Int32)
-        fx.copy(load_palette, source, entry)
-        values = entry.load().bitcast(fx.Uint32)
-        for word in fx.range_constexpr(2):
-            weight = _decode_word(words[step * 2 + word], values).bitcast(fx.Uint32)
+        def project_group(octets, codes, step, expert, result):
+            words = octets.load().bitcast(fx.Uint32)
+            values = _lookup_palette(palette_rows, load_palette, expert, codes[step])
+            for word in fx.range_constexpr(2):
+                weight = _decode_word(words[step * 2 + word], values).bitcast(fx.Uint32)
+                for row in fx.range_constexpr(BM):
+                    base = row * 8 + word * 4
+                    for pair in fx.range_constexpr(4):
+                        idx = row * 2 + pair % 2
+                        result[idx] = _dot_bf16_pair(
+                            activation[base + pair], weight[pair], result[idx]
+                        )
+
+        weight_rows, scale_rows = _expert_rows(packed, scales, expert)
+        groups = fx.flat_divide(weight_rows, (1, 8 * STEPS))
+        scales_view = fx.flat_divide(scale_rows, (1, STEPS))
+        if fx.const_expr(GROUPED):
             for row in fx.range_constexpr(BM):
-                base = row * 8 + word * 4
-                for pair in fx.range_constexpr(4):
-                    idx = row * 2 + pair % 2
-                    result[idx] = _dot_bf16_pair(
-                        activation[base + pair], weight[pair], result[idx]
-                    )
-
-    def combine(result, row):
-        value = result[2 * row] + result[2 * row + 1]
-        for i in fx.range_constexpr(SUB.bit_length() - 1):
-            value = value + fx.Float32(fx.shuffle_xor(value, 1 << i, WAVE))
-        return value
-
-    if tile < total[0]:
-        expert = tiles[tile, 0]
-        first = tiles[tile, 1]
-        rows = tiles[tile, 2]
-        for row in fx.range_constexpr(BM):
-            position = first + fx.min(fx.Int32(row), rows - 1)
-            row_ids[row] = sorted_ids[position] // TOP_K
+                position = first + fx.min(fx.Int32(row), rows - 1)
+                row_ids[row] = routing[0][position] // TOP_K
+        else:
+            row_ids[0] = first // TOP_K if PAIR else first
         main_sum.fill(0)
         up_sum.fill(0)
         main = fx.make_rmem_tensor(8 * STEPS, fx.Uint8)
         codes = fx.make_rmem_tensor(STEPS, fx.Uint8)
         up_data = fx.make_rmem_tensor(8 * STEPS, fx.Uint8)
         up_codes = fx.make_rmem_tensor(STEPS, fx.Uint8)
-        for chunk in range(K // (MMA * STEPS * SUB)):
+        for chunk in range(K // (GROUP_K * STEPS * SUB)):
             block = chunk * SUB + limb
-            read_group(expert, column, block, main, codes)
-            read_group(expert, column + N, block, up_data, up_codes)
+            _read_group(groups, scales_view, column, block, load_w, load_s, main, codes)
+            if fx.const_expr(PAIR):
+                _read_group(
+                    groups,
+                    scales_view,
+                    column + N,
+                    block,
+                    load_w,
+                    load_s,
+                    up_data,
+                    up_codes,
+                )
             for step in fx.range_constexpr(STEPS):
                 stage = block * STEPS + step
                 for row in fx.range_constexpr(BM):
-                    gathered = fx.make_rmem_tensor(MMA, fx.BFloat16)
-                    src = fx.slice(a_groups, (0, None, row_ids[row], stage))
-                    if fx.const_expr(ALIGNED):
-                        fx.copy(load_a, src, gathered)
-                    else:
-                        for j in fx.range_constexpr(16):
-                            fx.copy(
-                                load_a,
-                                fx.slice(fx.flat_divide(src, (1,)), (None, j)),
-                                fx.slice(fx.flat_divide(gathered, (1,)), (None, j)),
-                            )
-                    packed_a = gathered.load().bitcast(fx.Uint32)
+                    packed_a = _gather_group(
+                        a_groups, row_ids[row], stage, load_a, ALIGNED
+                    )
                     for j in fx.range_constexpr(8):
                         activation[row * 8 + j] = packed_a[j]
-                project_group(main, codes, step, expert, main_sum)
-                project_group(up_data, up_codes, step, expert, up_sum)
+                project_group(main, codes, step, bank, main_sum)
+                if fx.const_expr(PAIR):
+                    project_group(up_data, up_codes, step, bank, up_sum)
 
         for row in fx.range_constexpr(BM):
-            projected = combine(main_sum, row)
-            other = combine(up_sum, row)
+            projected = _combine(main_sum, row, SUB)
+            other = fx.Float32(0)
+            if fx.const_expr(PAIR):
+                other = _combine(up_sum, row, SUB)
             if (limb == 0) & (rows > row) & (requested < N):
-                gate = projected.to(fx.BFloat16).to(fx.Float32)
-                up = other.to(fx.BFloat16).to(fx.Float32)
-                output[first + row, column] = (_silu(gate) * up).to(fx.BFloat16)
+                if fx.const_expr(PAIR):
+                    output[first + row, column] = _activate_and_mul(
+                        projected, other, ACT
+                    )
+                else:
+                    output[first, column] = (projected * routing[1][first]).to(
+                        fx.BFloat16
+                    )
+
+    if fx.const_expr(GROUPED):
+        _, tiles, total = routing
+        if tile < total[0]:
+            expert = tiles[tile, 0]
+            project(expert, expert, tiles[tile, 1], tiles[tile, 2], output)
+    else:
+        ids, _ = routing
+        expert = ids[tile]
+        if (expert >= 0) & (expert < E):
+            project(expert, tile if R < E else expert, tile, fx.Int32(1), output)
+
+
+@flyc.jit
+def _launch_direct_impl(
+    a: fx.Tensor,
+    packed: fx.Tensor,
+    scales: fx.Tensor,
+    palette: fx.Tensor,
+    weights: fx.Tensor,
+    ids: fx.Tensor,
+    R: fx.Constexpr,
+    E: fx.Constexpr,
+    output: fx.Tensor,
+    N: fx.Constexpr,
+    K: fx.Constexpr,
+    TOP_K: fx.Constexpr,
+    ACT: fx.Constexpr,
+    ALIGNED: fx.Constexpr,
+    STRIPS: fx.Constexpr,
+    stream: fx.Stream,
+):
+    _, SUB = dot_layout(K, ACT != DOWN)
+    _dot_impl(
+        a,
+        packed,
+        scales,
+        palette,
+        (ids, weights),
+        output,
+        N,
+        K,
+        TOP_K,
+        ACT,
+        ALIGNED,
+        STRIPS,
+        False,
+        R,
+        E,
+    ).launch(
+        grid=(R * fx.ceildiv(N, WAVE // SUB), 1, 1),
+        block=(WAVE, 1, 1),
+        stream=stream,
+    )
 
 
 @flyc.jit
@@ -1406,27 +1444,28 @@ def _launch_dot_gate_impl(
     N: fx.Constexpr,
     K: fx.Constexpr,
     TOP_K: fx.Constexpr,
+    ACT: fx.Constexpr,
     ALIGNED: fx.Constexpr,
     CAPACITY: fx.Constexpr,
     stream: fx.Stream,
 ):
-    STEPS = 4 if K % (4 * MMA) == 0 else 1
-    # A power-of-two lane group must partition the complete K windows.
-    CHUNKS = K // (MMA * STEPS)
-    SUB = min(32, CHUNKS & -CHUNKS)
-    _dot_gate_impl(
+    _, SUB = dot_layout(K, True)
+    _dot_impl(
         a,
         packed,
         scales,
         palette,
-        sorted_ids,
-        tiles,
-        total,
+        (sorted_ids, tiles, total),
         output,
         N,
         K,
         TOP_K,
+        ACT,
         ALIGNED,
+        False,
+        True,
+        0,
+        0,
     ).launch(
         grid=(CAPACITY * fx.ceildiv(N, WAVE // SUB), 1, 1),
         block=(WAVE, 1, 1),
@@ -1434,19 +1473,43 @@ def _launch_dot_gate_impl(
     )
 
 
-def _lane_block(block, lane):
-    source_window = block * 2 + lane // MMA
-    return source_window
+@flyc.kernel
+def _direct_reduce_impl(
+    contributions: fx.Tensor,
+    ids: fx.Tensor,
+    out: fx.Tensor,
+    T: fx.Constexpr,
+    H: fx.Constexpr,
+    E: fx.Constexpr,
+    TOP_K: fx.Constexpr,
+):
+    token, channel = _output_coordinates(T, H, THREADS)
+    if channel < H:
+        total = fx.Float32(0)
+        for slot in fx.range_constexpr(TOP_K):
+            route = token * TOP_K + slot
+            expert = ids[route]
+            if (expert >= 0) & (expert < E):
+                total = total + contributions[route, channel].to(fx.Float32)
+        out[token, channel] = total.to(fx.BFloat16)
 
 
-def _band_row(band, lane):
-    source_row = band * MMA + lane % MMA
-    return source_row
-
-
-def _activation_copies(elements):
-    row_chunks = elements * 2 // 16
-    return row_chunks
+@flyc.jit
+def _launch_direct_reduce_impl(
+    contributions: fx.Tensor,
+    ids: fx.Tensor,
+    out: fx.Tensor,
+    T: fx.Constexpr,
+    H: fx.Constexpr,
+    E: fx.Constexpr,
+    TOP_K: fx.Constexpr,
+    stream: fx.Stream,
+):
+    _direct_reduce_impl(contributions, ids, out, T, H, E, TOP_K).launch(
+        grid=(fx.ceildiv(H, THREADS), T, 1),
+        block=(THREADS, 1, 1),
+        stream=stream,
+    )
 
 
 @flyc.kernel
@@ -1464,33 +1527,38 @@ def _wave_impl(
     N: fx.Constexpr,
     K: fx.Constexpr,
     TOP_K: fx.Constexpr,
-    PAIR: fx.Constexpr,
+    ACT: fx.Constexpr,
     ALIGNED: fx.Constexpr,
     ROWS: fx.Constexpr,
     JOIN: fx.Constexpr,
+    REBASE: fx.Constexpr,
 ):
+    PAIR = ACT != DOWN
     # K group j spans 16 activations, eight checkpoint bytes and one scale.
     source_a = fx.rocdl.make_buffer_tensor(a, max_size=False) if ALIGNED else a
     a_groups = fx.flat_divide(source_a, (1, MMA))
-    # If K has no complete pair of windows, issue a single K16 at a time.
-    SHARED = K % 256 == 0
-    STEPS = 8 if SHARED else 1
-    HALVES = 2 if SHARED else 1
-    # A 128-bit buffer atom transfers exactly 16 bytes. Keep the ordinary
-    # scalar path for unaligned offsets and the single-group shape fallback.
-    WIDE = SHARED and ALIGNED
-    source_w = fx.rocdl.make_buffer_tensor(packed, max_size=False) if WIDE else packed
-    source_s = fx.rocdl.make_buffer_tensor(scales, max_size=False) if WIDE else scales
-    groups = fx.flat_divide(source_w, (1, 1, 8 * STEPS))
-    scales_view = fx.flat_divide(source_s, (1, 1, STEPS))
+    STEPS, HALVES = wave_layout(K)
+    SHARED = HALVES == 2
+    WIDE = STEPS > 1 and ALIGNED
+    # Keep one buffer descriptor for the whole projection when it fits.
+    if fx.const_expr(not REBASE):
+        source_w = (
+            fx.rocdl.make_buffer_tensor(packed, max_size=False) if WIDE else packed
+        )
+        source_s = (
+            fx.rocdl.make_buffer_tensor(scales, max_size=False) if WIDE else scales
+        )
+        all_groups = fx.flat_divide(source_w, (1, 1, 8 * STEPS))
+        all_scales = fx.flat_divide(source_s, (1, 1, STEPS))
     load_a = fx.make_copy_atom(
         fx.rocdl.BufferCopy128b(0) if ALIGNED else fx.UniversalCopy16b(), fx.BFloat16
     )
     load_w = fx.make_copy_atom(
         fx.rocdl.BufferCopy128b(0) if WIDE else fx.UniversalCopy8b(), fx.Uint8
     )
+    scale_copy = fx.rocdl.BufferCopy64b if STEPS == 8 else fx.rocdl.BufferCopy32b
     load_s = fx.make_copy_atom(
-        fx.rocdl.BufferCopy64b(0) if WIDE else fx.UniversalCopy8b(), fx.Uint8
+        scale_copy(0) if WIDE else fx.UniversalCopy8b(), fx.Uint8
     )
     lane = fx.thread_idx.x
     tile = fx.block_idx.x // (N // MMA)
@@ -1526,8 +1594,11 @@ def _wave_impl(
             temp[i] = (lane // MMA == half).select(u32[i], remote[i])
         output.store(temp.load().bitcast(fx.Uint8))
 
-    def read_group(expert, column, block, octets, codes):
-        source = fx.slice(groups, (0, 0, None, expert, column, block))
+    def read_group(groups, scales_view, expert, column, block, octets, codes):
+        coord = (
+            (0, None, column, block) if REBASE else (0, 0, None, expert, column, block)
+        )
+        source = fx.slice(groups, coord)
         if fx.const_expr(WIDE):
             pieces = fx.flat_divide(source, (16,))
             destinations = fx.flat_divide(octets, (16,))
@@ -1539,7 +1610,7 @@ def _wave_impl(
                 )
         else:
             fx.copy(load_w, source, octets)
-        src = fx.slice(scales_view, (0, 0, None, expert, column, block))
+        src = fx.slice(scales_view, coord)
         fx.copy(load_s, src, codes)
 
     palette_rows = fx.flat_divide(
@@ -1549,11 +1620,7 @@ def _wave_impl(
 
     def project_group(octets, codes, step, expert, result):
         words = octets.load().bitcast(fx.Uint32)
-        key = fx.Int32(codes[step]) & 255
-        source = fx.slice(palette_rows, (0, 0, None, expert, key, 0))
-        entry = fx.make_rmem_tensor(4, fx.Int32)
-        fx.copy(load_palette, source, entry)
-        values = entry.load().bitcast(fx.Uint32)
+        values = _lookup_palette(palette_rows, load_palette, expert, codes[step])
         for word in fx.range_constexpr(2):
             decoded = _decode_word(words[step * 2 + word], values)
             for offset in fx.range_constexpr(8):
@@ -1583,11 +1650,21 @@ def _wave_impl(
             expert = tiles[tile, 0]
             first = tiles[tile, 1]
             rows = tiles[tile, 2]
+        if fx.const_expr(REBASE):
+            weight_rows, scale_rows = _expert_rows(packed, scales, expert)
+            if fx.const_expr(WIDE):
+                weight_rows = fx.rocdl.make_buffer_tensor(weight_rows, max_size=False)
+                scale_rows = fx.rocdl.make_buffer_tensor(scale_rows, max_size=False)
+            groups = fx.flat_divide(weight_rows, (1, 8 * STEPS))
+            scales_view = fx.flat_divide(scale_rows, (1, STEPS))
+        else:
+            groups = all_groups
+            scales_view = all_scales
         column = n_base + lane % MMA
         # Repeat the final valid row in any padding lanes. Mask their stores.
         input_rows = fx.make_rmem_tensor(FOLD, fx.Int32)
         for band in fx.range_constexpr(FOLD):
-            position = first + fx.min(_band_row(band, lane), rows - 1)
+            position = first + fx.min(band * MMA + lane % MMA, rows - 1)
             if fx.const_expr(PAIR):
                 input_rows[band] = sorted_ids[position] // TOP_K
             else:
@@ -1599,10 +1676,18 @@ def _wave_impl(
         up_data = fx.make_rmem_tensor(8 * STEPS, fx.Uint8)
         up_codes = fx.make_rmem_tensor(STEPS, fx.Uint8)
         for block in range(K // (MMA * STEPS * HALVES)):
-            source_block = _lane_block(block, lane) if SHARED else block
-            read_group(expert, column, source_block, main, codes)
+            source_block = block * 2 + lane // MMA if SHARED else block
+            read_group(groups, scales_view, expert, column, source_block, main, codes)
             if fx.const_expr(PAIR):
-                read_group(expert, column + N, source_block, up_data, up_codes)
+                read_group(
+                    groups,
+                    scales_view,
+                    expert,
+                    column + N,
+                    source_block,
+                    up_data,
+                    up_codes,
+                )
             other_m = fx.make_rmem_tensor(STEPS * 2, fx.Uint32)
             other_u = fx.make_rmem_tensor(STEPS * 2, fx.Uint32)
             other_s = fx.make_rmem_tensor(STEPS // 4 if SHARED else 1, fx.Uint32)
@@ -1630,7 +1715,7 @@ def _wave_impl(
                         gathered = fx.make_rmem_tensor(MMA, fx.BFloat16)
                         src = fx.slice(a_groups, (0, None, input_rows[band], stage))
                         if fx.const_expr(ALIGNED):
-                            for part in fx.range_constexpr(_activation_copies(MMA)):
+                            for part in fx.range_constexpr(MMA // 8):
                                 src8 = fx.slice(fx.flat_divide(src, (8,)), (None, part))
                                 dst8 = fx.slice(
                                     fx.flat_divide(gathered, (8,)), (None, part)
@@ -1649,9 +1734,9 @@ def _wave_impl(
             channel = n_base + fx.get_scalar(owned[element][1])
             if row < rows:
                 if fx.const_expr(PAIR):
-                    gate = values[element].to(fx.BFloat16).to(fx.Float32)
-                    up = up_values[element].to(fx.BFloat16).to(fx.Float32)
-                    output[first + row, channel] = (_silu(gate) * up).to(fx.BFloat16)
+                    output[first + row, channel] = _activate_and_mul(
+                        values[element], up_values[element], ACT
+                    )
                 else:
                     route = sorted_ids[first + row]
                     output[route, channel] = (values[element] * weights[route]).to(
@@ -1674,10 +1759,11 @@ def _launch_wave_impl(
     N: fx.Constexpr,
     K: fx.Constexpr,
     TOP_K: fx.Constexpr,
-    PAIR: fx.Constexpr,
+    ACT: fx.Constexpr,
     ALIGNED: fx.Constexpr,
     ROWS: fx.Constexpr,
     JOIN: fx.Constexpr,
+    REBASE: fx.Constexpr,
     CAPACITY: fx.Constexpr,
     stream: fx.Stream,
 ):
@@ -1695,31 +1781,17 @@ def _launch_wave_impl(
         N,
         K,
         TOP_K,
-        PAIR,
+        ACT,
         ALIGNED,
         ROWS,
         JOIN,
+        REBASE,
     ).launch(grid=(CAPACITY * (N // MMA), 1, 1), block=(WAVE, 1, 1), stream=stream)
-
-
-def _projection_rows(pair):
-    tile_rows = GATE_M if pair else BLOCK
-    return tile_rows
 
 
 def _row_in_stage(thread, iteration, threads, steps):
     stage_row = thread // steps + iteration * (threads // steps)
     return stage_row
-
-
-def _palette_word(item, q):
-    palette_slot = item * 4 + q
-    return palette_slot
-
-
-def _active_wave(first, rows):
-    run_wave = first < rows
-    return run_wave
 
 
 @flyc.kernel
@@ -1736,17 +1808,18 @@ def _cooperative_impl(
     N: fx.Constexpr,
     K: fx.Constexpr,
     TOP_K: fx.Constexpr,
-    PAIR: fx.Constexpr,
+    ACT: fx.Constexpr,
     TAIL: fx.Constexpr,
     ALIGNED: fx.Constexpr,
 ):
+    PAIR = ACT != DOWN
     spaces = ir.ArrayAttr.get([ir.Attribute.parse("#gpu.address_space<workgroup>")])
 
     def sync():
         fx.barrier(address_spaces=spaces, scope=gpu.BarrierScope.Workgroup)
 
     # Stage one block of the packed checkpoint at a time.
-    BM = TAIL_ROWS if TAIL else _projection_rows(PAIR)
+    BM = TAIL_ROWS if TAIL else (GATE_M if PAIR else BLOCK)
     BN = BLOCK
     BK = BLOCK
     RW = 2
@@ -1768,7 +1841,6 @@ def _cooperative_impl(
     n_offset = wave % CW * GN
     source_a = fx.rocdl.make_buffer_tensor(a, max_size=False) if ALIGNED else a
     a_groups = fx.flat_divide(source_a, (1, MMA))
-    groups = fx.flat_divide(packed, (1, 1, 8))
     palette_rows = fx.flat_divide(
         fx.rocdl.make_buffer_tensor(palette, max_size=False), (1, 1, 4)
     )
@@ -1826,7 +1898,7 @@ def _cooperative_impl(
     chunk = tid % STEPS
     row0 = tid // STEPS
 
-    def load_chunk(expert, stage):
+    def load_chunk(groups, scale_rows, stage):
         for plane in fx.range_constexpr(REPS):
             for j in fx.range_constexpr(B_LOADS):
                 offset = n_base + _row_in_stage(tid, j, NT, STEPS)
@@ -1834,9 +1906,9 @@ def _cooperative_impl(
                     offset = fx.min(offset, N - 1)
                 col = plane * N + offset
                 idx = plane * B_LOADS + j
-                source = fx.slice(groups, (0, 0, None, expert, col, stage))
+                source = fx.slice(groups, (0, None, col, stage))
                 fx.copy(load_w, source, fx.slice(b_dst, (None, idx)))
-                keys[idx] = scales[expert, col, stage]
+                keys[idx] = scale_rows[col, stage]
         for j in fx.range_constexpr(A_LOADS):
             src = fx.slice(a_groups, (0, None, a_rows[j], stage))
             gathered = fx.slice(a_dst, (None, j))
@@ -1848,17 +1920,17 @@ def _cooperative_impl(
             else:
                 fx.copy(load_a, src, gathered)
 
-    def fetch(expert, block):
+    def fetch(groups, scale_rows, block):
         stage = block * STEPS + chunk
         if fx.const_expr(K % BK == 0):
-            load_chunk(expert, stage)
+            load_chunk(groups, scale_rows, stage)
         else:
             # A partial K stage still has to reach both workgroup barriers.
             a_buffer.fill(0)
             b_buffer.fill(0)
             keys.fill(0)
             if stage < K // MMA:
-                load_chunk(expert, stage)
+                load_chunk(groups, scale_rows, stage)
 
     def lookup(expert):
         for item in fx.range_constexpr(B_LOADS * REPS):
@@ -1875,7 +1947,7 @@ def _cooperative_impl(
         for item in fx.range_constexpr(B_LOADS * REPS):
             cached = fx.make_rmem_tensor(4, fx.Int32)
             for q in fx.range_constexpr(4):
-                cached[q] = lookups[_palette_word(item, q)]
+                cached[q] = lookups[item * 4 + q]
             entry = cached.load().bitcast(fx.Uint32)
             for word in fx.range_constexpr(2):
                 vals = _decode_word(words[item * 2 + word], entry)
@@ -1920,7 +1992,9 @@ def _cooperative_impl(
                 a_rows[j] = position
         accum.fill(0)
         up_accum.fill(0)
-        fetch(expert, 0)
+        weight_rows, scale_rows = _expert_rows(packed, scales, expert)
+        groups = fx.flat_divide(weight_rows, (1, 8))
+        fetch(groups, scale_rows, 0)
         lookup(expert)
         # The next fetch uses private registers. Neither barrier has to
         # wait for unrelated global traffic to retire.
@@ -1928,11 +2002,11 @@ def _cooperative_impl(
             sync()
             stage_values()
             sync()
-            fetch(expert, block + 1)
+            fetch(groups, scale_rows, block + 1)
             # A wave-row can skip private WMMA operations. It still helps
             # the other waves fill LDS and must reach both barriers.
             if fx.const_expr(PAIR):
-                if _active_wave(m_offset, rows):
+                if m_offset < rows:
                     compute()
             else:
                 compute()
@@ -1942,7 +2016,7 @@ def _cooperative_impl(
         stage_values()
         sync()
         if fx.const_expr(PAIR):
-            if _active_wave(m_offset, rows):
+            if m_offset < rows:
                 compute()
         else:
             compute()
@@ -1952,9 +2026,9 @@ def _cooperative_impl(
             channel = n_base + n_offset + fx.get_scalar(owned[element][1])
             if (row < rows) & (channel < N):
                 if fx.const_expr(PAIR):
-                    gate = values[element].to(fx.BFloat16).to(fx.Float32)
-                    up = up_values[element].to(fx.BFloat16).to(fx.Float32)
-                    output[first + row, channel] = (_silu(gate) * up).to(fx.BFloat16)
+                    output[first + row, channel] = _activate_and_mul(
+                        values[element], up_values[element], ACT
+                    )
                 else:
                     route = sorted_ids[first + row]
                     output[route, channel] = (values[element] * weights[route]).to(
@@ -1976,7 +2050,7 @@ def _launch_cooperative_impl(
     N: fx.Constexpr,
     K: fx.Constexpr,
     TOP_K: fx.Constexpr,
-    PAIR: fx.Constexpr,
+    ACT: fx.Constexpr,
     TAIL: fx.Constexpr,
     ALIGNED: fx.Constexpr,
     CAPACITY: fx.Constexpr,
@@ -1997,7 +2071,7 @@ def _launch_cooperative_impl(
         N,
         K,
         TOP_K,
-        PAIR,
+        ACT,
         TAIL,
         ALIGNED,
     ).launch(
@@ -2005,66 +2079,24 @@ def _launch_cooperative_impl(
     )
 
 
-@flyc.kernel
-def _moe_nvfp4(
-    contributions: fx.Tensor,
-    ids: fx.Tensor,
-    out: fx.Tensor,
-    tile_count: fx.Tensor,
-    T: fx.Constexpr,
-    H: fx.Constexpr,
-    E: fx.Constexpr,
-    TOP_K: fx.Constexpr,
-):
-    token, channel = _output_coordinates(T, H, THREADS)
-    if channel < H:
-        total = fx.Float32(0)
-        # A full worklist proves that down wrote every route. This test
-        # is uniform for the whole grid and uses the current replay's count.
-        all_valid = tile_count[1] == T * TOP_K
-        if all_valid:
-            for slot in fx.range_constexpr(TOP_K):
-                route = token * TOP_K + slot
-                contribution = contributions[route, channel].to(fx.Float32)
-                total = total + contribution
-        else:
-            # Invalid routes have no initialized contribution. Skip them
-            # even when the caller reuses a buffer from a previous replay.
-            for slot in fx.range_constexpr(TOP_K):
-                route = token * TOP_K + slot
-                expert = ids[route]
-                if (expert >= 0) & (expert < E):
-                    contribution = contributions[route, channel].to(fx.Float32)
-                    total = total + contribution
-        out[token, channel] = total.to(fx.BFloat16)
-
-
-@flyc.jit
-def _launch_moe_nvfp4(
-    contributions: fx.Tensor,
-    ids: fx.Tensor,
-    out: fx.Tensor,
-    tile_count: fx.Tensor,
-    T: fx.Constexpr,
-    H: fx.Constexpr,
-    E: fx.Constexpr,
-    TOP_K: fx.Constexpr,
-    stream: fx.Stream,
-):
-    _moe_nvfp4(contributions, ids, out, tile_count, T, H, E, TOP_K).launch(
-        grid=(fx.ceildiv(H, THREADS), T, 1),
-        block=(THREADS, 1, 1),
-        stream=stream,
-    )
-
-
 def solve():
-    assert select_config(0) is select_config(3) is Config.DIRECT
-    assert select_config(4) is select_config(12) is Config.STRIPS
-    assert select_config(13) is select_config(128) is Config.BATCHED
-    assert select_config(129) is select_config(512) is Config.MIXED
-    assert select_config(513) is select_config(1536) is Config.MEDIUM
-    assert select_config(1537) is Config.LONG
+    assert select_schedule(0) is select_schedule(3) is Schedule.DIRECT
+    assert select_schedule(4) is select_schedule(12) is Schedule.STRIPS
+    assert select_schedule(13) is select_schedule(128) is Schedule.BATCHED
+    assert select_schedule(129) is select_schedule(512) is Schedule.MIXED
+    assert select_schedule(513) is select_schedule(1536) is Schedule.MEDIUM
+    assert select_schedule(1537) is Schedule.LONG
+
+    assert wave_layout(2304) == (8, 2)
+    assert wave_layout(1152) == (4, 2)
+    assert wave_layout(704) == (4, 1)
+    assert wave_layout(80) == (1, 1)
+    if torch.cuda.get_device_properties().gcnArchName.startswith("gfx1151"):
+        for edge, left, right in zip(
+            (2, 8, 40, 192, 1023), Schedule, list(Schedule)[1:]
+        ):
+            assert select_schedule(edge, 2304, 128, 1152, 8) is left
+            assert select_schedule(edge + 1, 2304, 128, 1152, 8) is right
 
     # Pin each graph on the same trace. Only the shape selects a default.
     cpu = trace_inputs()
@@ -2074,11 +2106,11 @@ def solve():
     shape = (2, 256, 3, 256, 2)
     workspace = {
         key: torch.empty(size, dtype=dtype, device="cuda")
-        for key, size, dtype in _workspace_spec(shape, Config.LONG)
+        for key, size, dtype in _workspace_spec(shape, Schedule.LONG)
     }
-    for config in (None, *Config):
+    for config in (None, *Schedule):
         out.fill_(float("nan"))
-        scratch_space = workspace if config is Config.LONG else None
+        scratch_space = workspace if config is Schedule.LONG else None
         actual = moe_nvfp4(*inputs, out=out, workspace=scratch_space, config=config)
         assert actual is out
         torch.testing.assert_close(actual.cpu(), expected, rtol=0, atol=0)
@@ -2088,10 +2120,21 @@ def solve():
     # valid routes on the device, even on this deliberately tiny example.
     inputs[-1][0, 0] = -1
     workspace["parts"].fill_(float("nan"))
-    masked = moe_nvfp4(*inputs, workspace=workspace, config=Config.LONG)
+    masked = moe_nvfp4(*inputs, workspace=workspace, config=Schedule.LONG)
     torch.testing.assert_close(masked, reference(*inputs), rtol=0, atol=0)
     assert workspace["total"][1].item() == 3
     assert masked[0, 5].item() == 0.73046875
+    # Grouped gate/up and down use different four-group layouts here.
+    for shape, activation in [
+        ((129, 384, 9, 192, 3), ("situ", 4.0, 25.0)),
+        ((513, 192, 9, 384, 3), "gelu_tanh"),
+    ]:
+        args = make_inputs(*shape)
+        result = moe_nvfp4(*args, activation=activation)
+        target = reference(*args, activation=activation)
+        torch.testing.assert_close(
+            result.float(), target.float(), rtol=0.018, atol=0.008
+        )
     torch.cuda.synchronize()
     return f"out[0, 5] = {out[0, 5].item()}, masked = {masked[0, 5].item()}"
 

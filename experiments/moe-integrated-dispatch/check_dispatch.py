@@ -37,7 +37,9 @@ def contract(kind, module):
     for invalid in (1.5, False, None):
         reject(TypeError, choose, invalid)
     if kind == "nvfp4":
-        for dims in [(1, 31), (1, 32, 257), (1, 32, 256, 32, 9)]:
+        assert choose(1, 32, 257, 32, 9) is module.Schedule.DIRECT
+        assert choose(1, 2048, 513, 2048, 16) is module.Schedule.DIRECT
+        for dims in [(1, 31), (1, 32, 257, 31), (1, 65536, 1, 32768, 1)]:
             reject(ValueError, choose, *dims)
     shape = (2, 32, 4, 32, 2)
     args = tuple(x.cuda() for x in module.make_inputs(*shape))
@@ -79,6 +81,8 @@ def contract(kind, module):
             config=config,
         )
     if kind == "nvfp4":
+        for activation in ("unknown", ("situ", 0, None), ("situ", 4, float("inf"))):
+            reject(ValueError, api, *args, activation=activation)
         palette = env.allocate(module, shape)["palette"]
         reject(
             ValueError, api, *args, workspace={"palette": check.offset_view(palette)}
@@ -118,8 +122,10 @@ def bf16_tiles(workspace, ids, weights, shape, preset):
     assert workspace["tiles"][: len(expected)].tolist() == expected
 
 
-def capture(module, kind, shape, inputs, config=None, offset=False):
+def capture(module, kind, shape, inputs, config=None, offset=False, activation=None):
     kwargs = {} if config is None else {"config": config}
+    if activation is not None:
+        kwargs["activation"] = activation
     ws = env.allocate(module, shape, config)
     out = torch.empty_like(inputs[0])
     if offset:
@@ -180,6 +186,49 @@ def exercise(kind, module, shape, config):
     return errors
 
 
+def nvfp4_layouts(module):
+    """Check new K windows and sparse worklists after changing captured routes."""
+    errors = {}
+    for shape, activation in [
+        ((3, 64, 513, 128, 16), ("situ", 1.75, None)),
+        ((64, 128, 1025, 64, 16), "gelu_tanh"),
+        ((129, 384, 9, 192, 3), ("situ", 4.0, 25.0)),
+        ((513, 192, 9, 384, 3), "gelu_tanh"),
+        ((1537, 64, 5, 128, 2), ("situ", 4.0, 25.0)),
+    ]:
+        inputs = tuple(check.offset_view(x) for x in module.make_inputs(*shape))
+        graph, out, ws = capture(
+            module, "nvfp4", shape, inputs, offset=True, activation=activation
+        )
+        ids = inputs[-1]
+        ids[:, 0] = shape[2] - 1
+        ids[::2, -1] = -1
+        if shape[2] == 1025:
+            assert "counts" in ws
+        out.fill_(float("nan"))
+        graph.replay()
+        errors[str(shape)] = compare.check(
+            out, module.reference(*inputs, activation=activation)
+        )
+    return errors
+
+
+def nvfp4_expert_offset(module):
+    """Make expert 512 begin at byte 2**31 without expanding the full bank."""
+    compact = module.make_inputs(129, 2048, 2, 2048, 2)
+    x, *weights, coefficients, ids = compact
+    bank = []
+    for tensor in weights:
+        expanded = tensor.new_empty((513, *tensor.shape[1:]))
+        expanded[0].copy_(tensor[0])
+        expanded[512].copy_(tensor[1])
+        bank.append(expanded)
+    assert bank[0][512].data_ptr() - bank[0].data_ptr() == 2**31
+    inputs = (x, *bank, coefficients, ids * 512)
+    reference = module.reference(*compact)
+    return compare.check(module.moe_nvfp4(*inputs), reference)
+
+
 def edges():
     checkpoint = compare.tensors()
     dense = compare.expand(checkpoint)
@@ -234,6 +283,9 @@ def main():
                         kind, module, shape, config
                     )
             result[kind] = {"files": check.standalone(path), "forced": forced}
+        nvfp4 = env.load(env.CAPSTONES["nvfp4"])
+        result["nvfp4_layouts"] = nvfp4_layouts(nvfp4)
+        result["nvfp4_expert_offset"] = nvfp4_expert_offset(nvfp4)
         result["edges"] = edges()
     env.save(args.output, result)
 

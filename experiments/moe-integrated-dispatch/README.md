@@ -4,6 +4,8 @@ The [BF16 lesson](../../lessons/01-gpu-programming/15-bf16-moe/07-integrated-dis
 
 **Each integration matched its own selected implementation bit for bit** on 125 fixed entries and 372 changing calls. The median ratio of integrated to original graph time was 1.00008 for BF16 and 1.00011 for NVFP4. These results support using the single-file launchers. They count as integration checks, separate from the [BF16](../bf16-expert-ownership/README.md) and [NVFP4](../nvfp4-moe-rdna3/README.md) optimization comparisons.
 
+The original Qwen4 timings and profiler pairs use the integration in Git revision `6ec8a11`. The [current GPU checks](results/validation.json) and [one-route example](results/switch.json) use the updated lesson. The checks include offset views, top-16 routing, a sparse worklist with 1025 experts and a gate/up bank where expert 512 starts at byte 2³¹.
+
 ## Native vLLM comparison
 
 We also ran [the two integrated launchers against vLLM](native.py) at eight recorded sizes covering every preset. Both won all 12 interleaved rounds on all eight inputs. The median speedup across entries was **1.26× for BF16** and **3.79× for NVFP4 W4A16**. Times are medians in milliseconds per complete routed layer. Each gain divides the corresponding Triton time by the integrated time, using the unrounded [samples](results/native.json).
@@ -23,9 +25,31 @@ This pass used FlyDSL 0.5.5, Triton 3.8.0 and the [native ROCm vLLM checkout at 
 
 BF16 uses [`TritonExperts.apply`](../../tools/compare_expert_ownership.py). NVFP4 uses the [packed emulation projection twice](../nvfp4-moe-rdna3/compare.py), with BF16 activations, GPU route alignment, SiLU and reduction. Both sides use the same inputs for each pair. The NVFP4 control isolates weight-only execution and omits simulated activation quantization. These are captured expert computations. No vLLM backend was installed or changed. [Native validation](results/native-validation.json) also repeats all 15 boundary lengths per precision, the forced schedules and the isolated practice checks.
 
+## Inkling 2 Mini
+
+Lesson 11 now separates the schedule from the packed load layout. At 54 tokens, Inkling 2 Mini has 432 slots across 128 experts. For the gate projection, K = 2304 fills nine 256-value windows. The down projection has K = 1152, so it uses nine 128-value windows with four scale bytes per lane. The [lesson walkthrough](../../lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/11-integrated-dispatch/README.md#choose-a-wmma-load-for-each-projection) follows one pair of lanes.
+
+The table summarizes an earlier run of the corresponding vLLM FlyDSL backend on Radeon 8060S, gfx1151, FlyDSL 0.4.1 and BF16 activations. The [49 measurements](results/inkling-flydsl.csv) include a sweep, prefixes of a second 128-request batch and the boundary checks. The baseline already supported SiTU. Each timing is the median of eight interleaved HIP graph replays divided by 44 NVFP4 calls. The 20 physical layers include repeated layers. Each version used the same checkpoint weights in gate-then-up order, real hidden states, top-k IDs and FP32 coefficients. Timings cover the worklist, palettes, both projections, SiTU and the final combine. They exclude routing, one-time checkpoint conversion, MXFP8 layers and the rest of inference.
+
+| Tokens | Previous FlyDSL µs | Updated kernels, previous schedule µs | Updated kernels and schedule µs | Selected schedule |
+| ---: | ---: | ---: | ---: | --- |
+| 1 | 208.23 | 207.68 | 207.68 | DIRECT |
+| 16 | 1884.72 | 917.28 | 917.28 | BATCHED |
+| 54 | 3193.43 | 1675.70 | 1529.03 | MIXED |
+| 128 | 5038.98 | 3030.41 | 2353.15 | MIXED |
+| 512 | 8270.02 | 5310.35 | 4574.67 | MEDIUM |
+| 1024 | 10389.92 | 7592.20 | 7252.41 | LONG |
+| 2048 | 11891.51 | 11921.01 | 11921.01 | LONG |
+
+At 54 tokens, the kernel changes saved 1517.73 µs with the original schedule. Switching to MIXED saved another 146.67 µs. Every fixed-schedule comparison gave zero relative L2 error. Switching schedules changed the accumulation order, with a maximum per-call relative L2 difference of 0.113%. At 2048 tokens both versions used the same cooperative kernel and the new median was 0.25% higher. This is a shape-specific calibration outside the specialist lesson progression.
+
+At 769 tokens, MEDIUM took 5995 µs versus 6068 µs for LONG. At 1024 tokens the final boundary check favored LONG at 7261 µs versus 7573 µs for MEDIUM. This is why the selector keeps MEDIUM through 1023 for this shape. A [separate five-round comparison](results/inkling-triton.csv) measured 1.60× to 1.95× speedup over Inkling's native Triton NVFP4 experts at 16, 32, 54, 64 and 128 tokens. The CSV includes timings with the gate and router.
+
+For a separate correctness check we replayed activations and routes from [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini/tree/5703cc202c340ac1bfcaa761345d5fd4cfc1d21c) against both the standalone solution and the vLLM backend. The outputs matched bit for bit on all 44 NVFP4 calls at each of 1, 4, 16, 54, 256 and 1024 tokens, covering the six schedules in order.
+
 ## What gets selected?
 
-[The original BF16 selector](../../tools/compare_expert_ownership.py) takes a shape. [The original NVFP4 selector](../nvfp4-moe-rdna3/replay.py) takes a token count. The integrated launchers implement these policies locally. A Python `Config` override can pin a family before capture. The graphs read the current device inputs on every replay.
+[The original BF16 selector](../../tools/compare_expert_ownership.py) takes a shape. [The original NVFP4 selector](../nvfp4-moe-rdna3/replay.py) takes a token count. For the recorded Qwen4 shape both integrated launchers implement these policies locally. Pin an NVFP4 schedule before capture with `config=Schedule.MIXED` or another member of `Schedule`. The graphs read the current device inputs on every replay.
 
 The table gives the number of entries in the [paired sample file](results/paired.json) and the distribution of ratios. Each ratio divides the integrated median by the original median for one entry. Below 1 means the integrated graph took less time. A row with some higher times and some lower times establishes no consistent speedup.
 
@@ -74,7 +98,7 @@ We inverted the scatter permutation and compared those same four rows with separ
 
 ## Reproduce
 
-From the repository root, use the pinned environment. The first command after setting `bench` audits the checked-in reports without running the GPU kernels. The remaining commands write new observations to a temporary directory. Use a quiet device and run the timing and profiling commands separately.
+From the repository root, use the pinned environment. The first command after setting `bench` checks the recorded dispatch experiments without running GPU kernels. The audit reads the original NVFP4 lesson and driver from Git revision `6ec8a11`, so include that commit in the local history. The remaining commands write new observations to a temporary directory. Use a quiet device and run the timing and profiling commands separately.
 
 ```bash
 bench=experiments/moe-integrated-dispatch

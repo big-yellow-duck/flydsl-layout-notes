@@ -1,11 +1,14 @@
 """Check the archived selector decisions, examples, graph samples and profiler pairs."""
 
 import csv
+import hashlib
 import json
 import math
 import statistics
+import subprocess
 import zipfile
 from collections import Counter
+from functools import cache
 
 import integration as env
 import numpy as np
@@ -19,10 +22,29 @@ from switch_route import CASE
 RESULTS = env.HERE / "results"
 
 
+# The archived timings refer to the original capstone and validation driver.
+# Verify those three files against the Git objects that produced the recordings.
+@cache
+def archived_digest(path):
+    relative = path.relative_to(env.ROOT)
+    blob = subprocess.check_output(
+        ["git", "show", f"6ec8a11164ca890eb45db9818c4592b15a20ffb8:{relative}"],
+        cwd=env.ROOT,
+    )
+    return hashlib.sha256(blob).hexdigest()
+
+
 def read(file, driver):
     data = json.loads((RESULTS / f"{file}.json").read_text())
-    assert data["driver"] == compare.digest(env.HERE / f"{driver}.py")
-    assert data["sources"] == env.sources()
+    path = env.HERE / f"{driver}.py"
+    sources = env.sources()
+    if file not in ("validation", "switch"):
+        solution = env.CAPSTONES["nvfp4"]
+        for lesson in (solution, solution.with_name("practice.py")):
+            sources[str(lesson.relative_to(env.ROOT))] = archived_digest(lesson)
+    digest = archived_digest if file == "native-validation" else compare.digest
+    assert data["driver"] == digest(path)
+    assert data["sources"] == sources
     assert data["software"]["arch"] == "gfx1151"
     return data
 
@@ -37,6 +59,8 @@ def validation():
     assert data["software"]["flydsl"] == "0.4.1"
     assert native["software"]["flydsl"] == "0.5.5"
     assert all(data[k] == native[k] for k in ("edges", *env.KINDS))
+    assert len(data["nvfp4_layouts"]) == 5
+    finite([data["nvfp4_expert_offset"], *data["nvfp4_layouts"].values()])
     assert list(data["edges"]) == list(map(str, EDGES))
     for kind in env.KINDS:
         auto = env.load(env.CAPSTONES[kind])

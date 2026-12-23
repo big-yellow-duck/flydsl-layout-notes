@@ -18,7 +18,7 @@ All three ran together in the same native ROCm environment with FlyDSL 0.5.5, Tr
 
 ## Which lesson runs?
 
-The [integrated launcher](../11-integrated-dispatch/README.md) now makes the same choice internally. The numbers below come from the original specialist runs. [Separate paired replays](../../../../../../../experiments/moe-integrated-dispatch/README.md) check for changes introduced by integration.
+The [integrated launcher](../11-integrated-dispatch/README.md) uses these schedules for the recorded Qwen4 shape. See the [other measured shapes](../11-integrated-dispatch/README.md#shape-specific-limits-on-gfx1151) for different cutoffs. The numbers below come from the original specialist runs. [Separate paired replays](../../../../../../../experiments/moe-integrated-dispatch/README.md) check for changes introduced by integration.
 
 `T` counts tokens before top-k expansion. Choose a shape once before capture. Inside a graph, the GPU reads each invocation's IDs. The two tiny paths work directly from slots. Sorted paths construct workgroups from live counts. In [common down](../decode/batched/09-common-down/README.md), an expert with one to four routes gets a four-row dot product for gate/up. Five or more routes use 16-row WMMA tiles. Workgroups keep their own fixed wave layout.
 

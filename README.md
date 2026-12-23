@@ -28,7 +28,7 @@ The examples keep layout construction, thread ownership, and memory access visib
 
 The Pixi environment pins FlyDSL 0.4.1, ROCm 10.1.0, and PyTorch 2.13.0+rocm10.1.0 for Linux x86-64 (glibc 2.35 or newer). On activation, it reads the AMD GPU targets from the Linux KFD driver and installs the matching ROCm and PyTorch device wheels from AMD's wheel index. The first activation may take a while. GPU targets need matching wheels in both pinned releases.
 
-Install [Pixi](https://pixi.sh/) 0.81.0 or newer, ensure the host GPU driver and permissions for `/dev/kfd` and the render nodes are available, then open a shell from the repository:
+Use a [Pixi](https://pixi.sh/) release that supports [named platforms with `subdir`](https://pixi.prefix.dev/latest/reference/pixi_manifest/#platforms). [Pixi 0.87.0](https://github.com/prefix-dev/pixi/releases/tag/v0.87.0) was tested with this lockfile. If Pixi rejects `subdir`, update the CLI with `pixi self-update`. Check that the host GPU driver is installed and you can access `/dev/kfd` and the render nodes. Then open a shell from the repository.
 
 ```bash
 pixi shell
