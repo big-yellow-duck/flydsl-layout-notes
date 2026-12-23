@@ -324,7 +324,7 @@ def public_api_checks():
                 b = b.T.contiguous().T
             args = (a, b)
             reference = (a_cpu.float() @ b_cpu.float()).bfloat16()
-        elif operation == "moe_bf16":
+        elif operation in ("moe_bf16", "moe_nvfp4"):
             inputs = module["trace_inputs"]()
             args = tuple(tensor.cuda() for tensor in inputs)
             reference = module["reference"](*inputs)

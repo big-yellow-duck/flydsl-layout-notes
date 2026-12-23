@@ -1,5 +1,7 @@
 # BF16 routed experts · FlyDSL and vLLM Triton
 
+[07 · Integrated dispatch](../../07-integrated-dispatch/README.md) puts the four selected schedules in one file. Its [graph replay checks](../../../../../experiments/moe-integrated-dispatch/README.md) compare the bundled paths with the original standalone launchers used for the shape policy.
+
 **Current short graph.** [Workgroup scheduling](../08-counted-decode/README.md) now runs through 128 tokens. On [180 recorded calls](../../../../../experiments/bf16-expert-ownership/08-counted-decode/README.md), it beat both ownership 07 and `TritonExperts.apply`. The original synthetic sweeps below used [route ranks](../07-route-ranks/README.md) at those sizes. The longer branches are unchanged.
 
 The [new dispatch tests](../../../../../experiments/bf16-expert-ownership/08-counted-decode/README.md#synthetic-dispatch-checks) passed 23/23 synthetic short cases and all three switches to the medium graph at 129 tokens. Triton still won at 16, 32 and 64 tokens when every token selected the same eight experts.

@@ -90,4 +90,4 @@ The following alternatives were tested with the register gather and direct weigh
 
 The [DeepGEMM scheduler](https://github.com/deepseek-ai/DeepGEMM/blob/09e7d8e7edfb12b84042526bff814844b2c1dbbf/deep_gemm/include/deep_gemm/scheduler/mega_moe/inference.cuh) tracks dependencies across workgroups. Its multi-GPU communication schedule was outside this single-device experiment.
 
-[MoE index](../README.md) · [Prefill](../prefil/README.md) · [Alternative dispatch strategies](../06-adaptive-dispatch/README.md)
+[MoE index](../README.md) · [Prefill](../prefil/README.md) · [Alternative dispatch strategies](../06-adaptive-dispatch/README.md) · [Integrated dispatch](../07-integrated-dispatch/README.md)

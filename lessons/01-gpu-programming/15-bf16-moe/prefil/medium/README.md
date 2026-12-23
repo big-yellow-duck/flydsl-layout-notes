@@ -84,4 +84,4 @@ python tools/summarize_expert_profile.py /tmp/medium-worker.json \
   /tmp/medium-prof/profile_counter_collection.csv > /tmp/medium-counters.csv
 ```
 
-[Short prompts](../../expert-ownership/README.md) · [Grouped prefill](../README.md) · [All sizes against vLLM](../../expert-ownership/results/README.md)
+[Short prompts](../../expert-ownership/README.md) · [Grouped prefill](../README.md) · [All sizes against vLLM](../../expert-ownership/results/README.md) · [Integrated dispatch](../../07-integrated-dispatch/README.md)

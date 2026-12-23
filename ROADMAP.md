@@ -22,7 +22,7 @@ The course now has two sections. Work through each lesson's README and practice 
 - [12-inspect-and-tune](lessons/01-gpu-programming/12-inspect-and-tune/README.md)
 - [13-matmul](lessons/01-gpu-programming/13-matmul/README.md): BF16 GPU optimization, twenty-three stages complete through 16, including the 07a buffer-access, 07b operand-staging, and 07c grouped-traversal bridges
 
-The native programs cover layout algebra, BF16 and quantized matmul, BF16 MoE, and attention. Mixed-width edge loads are validated on Radeon 8060S `gfx1151` with the pinned FlyDSL 0.4.1 / ROCm environment. Earlier gfx1152 validation covers 36 programs. Run `pixi run lessons-check`, or `pixi run gpu-check` to include the extra layout and sliced-view checks. Lesson 12 runs a small copy benchmark. Individual matmul files print local timing comparisons, and `pixi run matmul-bench` compares the twelve 1024³ kernels. Stage 14 has a matched multi-shape guard comparison.
+The native programs cover layout algebra, BF16 and quantized matmul, BF16 MoE, attention and quantized MoE. Mixed-width edge loads are validated on Radeon 8060S `gfx1151` with the pinned FlyDSL 0.4.1 / ROCm environment. Earlier gfx1152 validation covers 36 programs. Run `pixi run lessons-check`, or `pixi run gpu-check` to include the extra layout and sliced-view checks. Lesson 12 runs a small copy benchmark. Individual matmul files print local timing comparisons, and `pixi run matmul-bench` compares the twelve 1024³ kernels. Stage 14 has a matched multi-shape guard comparison.
 
 The vector-add lesson uses per-value guarded scalar accesses for both full tiles and tails. The full-tile fragment lesson separately teaches tiled copies. A full-block vectorized path plus a guarded tail path is a useful next optimization, not a prerequisite for correctness.
 
@@ -156,6 +156,10 @@ Begin with the [grouped scheduler](lessons/01-gpu-programming/15-bf16-moe/05-exp
 | [04 · Sorted weights](lessons/01-gpu-programming/15-bf16-moe/prefil/04-sorted-weights/README.md) | 7 | Read the coefficient and destination at the same sorted position. |
 | [05 · Valid routes](lessons/01-gpu-programming/15-bf16-moe/prefil/05-valid-routes/README.md) | 7 | Use the valid route total to skip ID checks in the reduction. |
 
+### Integrated BF16 dispatch
+
+[07 · Choose a BF16 graph](lessons/01-gpu-programming/15-bf16-moe/07-integrated-dispatch/README.md) combines the four selected schedules. Compare the fused and grouped grids before and after one expert crosses 16 rows in a captured 316-token call.
+
 ## 16 · Attention
 
 Start on Radeon 8060S (`gfx1151`) with Qwen3.8-27B, which alternates three Gated DeltaNet (GDN) layers with one gated full-attention layer for a total of 48 GDN and 16 full-attention layers. [Qwen3.8-27B configuration](https://huggingface.co/Qwen/Qwen3.8-27B/blob/main/config.json)
@@ -180,3 +184,15 @@ Start on Radeon 8060S (`gfx1151`) with Qwen3.8-27B, which alternates three Gated
 | Inkling 2 Mini static local attention | Batch 1 at 512, 1,024, and 8,193 context. Batches 8 and 16 at 8,193. 24 query heads, 8 KV heads, head dimension 128, window 1,024. | Projected inputs through clipping, short convolution, cache writes, attention, and gated merge. Compare against the draft vLLM RDNA kernels. [Inkling configuration](https://huggingface.co/thinkingmachines/Inkling-2-Mini/blob/main/config.json) · [vLLM RDNA draft](https://github.com/vllm-project/vllm/pull/70848) |
 
 Verify outputs and state or cache updates before timing. Run each path from the same original tensors, capture every required preparation launch, and keep the required preparation inside the fused kernel for fusion experiments. Tune the launch geometry on each declared workload, then retest selected configurations with fresh inputs and interleaved GPU graph timings. Report the gap to the fastest matched baseline on each shape and retain the measured trade-offs with the results. [Attention chapter](lessons/01-gpu-programming/16-attention/README.md) · [gfx1151 benchmark results](lessons/01-gpu-programming/16-attention/results/README.md)
+
+## 17 · Quantized MoE
+
+[Route one NVFP4 W4A16 layer](lessons/01-gpu-programming/17-quantized-moe/README.md) from top-k choices to a BF16 output. Carry forward the [NVFP4 format exercises](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/format/README.md) and the [BF16 route worklist](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md).
+
+| Track | What to measure |
+| --- | --- |
+| [Common path](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/README.md) | Start with packed WMMA, widen K loads, build per-expert palettes and share packed data between half waves. |
+| [Decode](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/decode/README.md) | Split K across lanes, restrict palette work for short calls and size the two projection grids independently. |
+| [Prefill](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/prefil/README.md) | Share decoded weights across row bands and compare shared-memory staging on long prompts. |
+| [11 · Integrated dispatch](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/11-integrated-dispatch/README.md) | Choose among six schedules and inspect a live switch from four-row dots to WMMA. Verify [paired replays](experiments/moe-integrated-dispatch/README.md) against each selected standalone path. |
+| [Replay and profile](experiments/nvfp4-moe-rdna3/README.md) | Use the recorded Qwen4-35B-A3B route choices and weights. Include all GPU work in graph time and verify outputs again after changing the routes. |

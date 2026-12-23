@@ -1,0 +1,1025 @@
+{
+  "software": {
+    "device": "AMD Radeon 8060S Graphics",
+    "arch": "gfx1151",
+    "torch": "2.13.0+rocm10.1.0",
+    "hip": "7.16.26385",
+    "flydsl": "0.5.5",
+    "harness": "61aaecaa3ee77bc231448f46a5e34a5d7530ac867ba1f2e615f7ed0da648908e",
+    "vllm": "0.1.dev92+gc99f1a285",
+    "triton": "3.8.0",
+    "vllm_commit": "591087e9addd6ab73c4d4f2caf384af4c21b3f33",
+    "vllm_kernel_sha256": "115e08c47f8549fab9e286e39346f0f4e73622528cc1e3b263f9aa338e9f84b5"
+  },
+  "sources": {
+    "experiments/moe-integrated-dispatch/integration.py": "4a599420972ab7475498b5a30f5c367286925deeb8157a0bcb165e0b3e3c7976",
+    "experiments/nvfp4-moe-rdna3/changing.py": "521c60711fbd5cc8cb0e74705def674739f8a286d568d558ec32fe0a1fbaef28",
+    "experiments/nvfp4-moe-rdna3/check.py": "49b85688df6f221285e4d853fdf172447e155bc9e461c8cdfb442a1a361815c0",
+    "experiments/nvfp4-moe-rdna3/compare.py": "61aaecaa3ee77bc231448f46a5e34a5d7530ac867ba1f2e615f7ed0da648908e",
+    "experiments/nvfp4-moe-rdna3/replay.py": "3d9fed264b5f545694221234339cfef0d3114c337df09a14034a8448dcc59496",
+    "lessons/01-gpu-programming/15-bf16-moe/07-integrated-dispatch/practice.py": "d8c9f90879cb1ac92924fc00523616ddde3f044c0e2d3be6039c2eddcb10ccff",
+    "lessons/01-gpu-programming/15-bf16-moe/07-integrated-dispatch/solution.py": "1653310a4e4acdb1a30808c89d30e34e3b3183df1e9ba659f74c2add83317d13",
+    "lessons/01-gpu-programming/15-bf16-moe/expert-ownership/08-counted-decode/solution.py": "f69f610a70b8ee7814ac8e4f1156bfe1ea6daa10edd87424cc1a11a5ef6152ea",
+    "lessons/01-gpu-programming/15-bf16-moe/prefil/04-sorted-weights/solution.py": "13ec7c0cd7406fbd45a48675c5ae13093dc10742f80084b8f1d99e756946d5c2",
+    "lessons/01-gpu-programming/15-bf16-moe/prefil/05-valid-routes/solution.py": "a357d665a8915ae762838fcd258f337aab5e65f7369d781113ecc56bbb6ade12",
+    "lessons/01-gpu-programming/15-bf16-moe/prefil/medium/01-tile-dispatch/solution.py": "7f679a05c8ca704f09c12a1c787659e3ba909a502f2eda2654f2bb143f69197f",
+    "lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/11-integrated-dispatch/practice.py": "08884f9ca208c54628e1eb526ebc943cd675c456dfd693303c55e1f145826ada",
+    "lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/11-integrated-dispatch/solution.py": "3a04e0a2deecad130bca32d2d2d63b0776ac124717fa5942009deb907aa417e2",
+    "lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/decode/batched/07-buffer-down/solution.py": "15d0c6821ef95c4a11a1742d04f504be0bd45e1c44b38b6ba91b5e8e20e10517",
+    "lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/decode/batched/09-common-down/solution.py": "e0531797e68db8e84145c4d7e7288a0a48722c32f09cf6a40b635286a1a40beb",
+    "lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/decode/small/07-direct-routes/solution.py": "3849e7130d390a86a038d3ee2b26f465e9ea64033cd2dca166e98cae0a27d195",
+    "lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/decode/small/08-column-strips/solution.py": "fa9f21d102744e63300a67a90480e26bd4f7aa5321375d889b93aefe1be4e17e",
+    "lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/prefil/10-down-tails/solution.py": "16d978df295ad5d4ee254889d6e1a0b2a15a0eab78cde1fed716392e3f71442b",
+    "lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/prefil/medium/06-buffer-loads/solution.py": "000d01a98dab186cfe63e9b2b731ab8e497184702c564c31a88cd83744782f79",
+    "tools/compare_expert_ownership.py": "232eb71f2991fba2f6557ad0d6e47ece6e953406c8a74a71343af26764aa04cc"
+  },
+  "driver": "2283742d27c4ac7ca7157717142492dfe851e01c974fe82868fd4c6c1d7d652d",
+  "cases": {
+    "d1": {
+      "tokens": 1,
+      "active": 8,
+      "sha256": "6dc6ca3e8d051010a667bf623326adc5bd19e24370dac7fbdad4faace3491495",
+      "bf16": {
+        "repeats": 12,
+        "median_us": {
+          "triton": 926.828,
+          "integrated": 416.591
+        },
+        "samples_us": {
+          "triton": [
+            914.077,
+            929.984,
+            925.777,
+            938.43,
+            935.838,
+            927.167,
+            926.872,
+            918.252,
+            924.254,
+            930.329,
+            921.361,
+            926.784
+          ],
+          "integrated": [
+            417.887,
+            416.204,
+            415.094,
+            417.858,
+            416.259,
+            416.537,
+            416.645,
+            415.33,
+            416.277,
+            417.385,
+            417.227,
+            417.807
+          ]
+        },
+        "comparison": {
+          "baseline": "triton",
+          "candidate": "integrated",
+          "wins": 12,
+          "speedup": 2.2247912220859307,
+          "passed": true
+        },
+        "preset": "COUNTED",
+        "copies": 2,
+        "max_abs_error": {
+          "triton": [
+            0.001953125,
+            0.00390625
+          ],
+          "integrated": [
+            0.001953125,
+            0.00390625
+          ]
+        }
+      },
+      "nvfp4": {
+        "repeats": 12,
+        "median_us": {
+          "triton": 286.6225,
+          "integrated": 77.6275
+        },
+        "samples_us": {
+          "triton": [
+            286.143,
+            286.641,
+            286.791,
+            286.907,
+            286.563,
+            286.873,
+            287.272,
+            286.621,
+            286.265,
+            285.721,
+            286.624,
+            286.335
+          ],
+          "integrated": [
+            76.875,
+            76.861,
+            77.321,
+            77.413,
+            77.466,
+            77.635,
+            77.672,
+            77.93,
+            77.868,
+            77.876,
+            77.684,
+            77.62
+          ]
+        },
+        "comparison": {
+          "baseline": "triton",
+          "candidate": "integrated",
+          "wins": 12,
+          "speedup": 3.6922804418537245,
+          "passed": true
+        },
+        "preset": "DIRECT",
+        "copies": 5,
+        "max_abs_error": {
+          "triton": [
+            0.001953125,
+            0.00390625
+          ],
+          "integrated": [
+            0.0009765625,
+            0.0
+          ]
+        },
+        "triton_tiles": {
+          "BLOCK_SIZE_M": 16,
+          "BLOCK_SIZE_N": 64,
+          "BLOCK_SIZE_K": 128,
+          "GROUP_SIZE_M": 1
+        }
+      }
+    },
+    "d4": {
+      "tokens": 4,
+      "active": 28,
+      "sha256": "61a8e054175016dca3e0cb1ff22970bcda7ba6ce2a904401c27e8a0c01e15b5d",
+      "bf16": {
+        "repeats": 12,
+        "median_us": {
+          "triton": 2005.963,
+          "integrated": 1081.2745
+        },
+        "samples_us": {
+          "triton": [
+            1994.738,
+            1931.393,
+            1937.465,
+            1997.819,
+            1977.25,
+            2033.498,
+            2094.571,
+            2014.107,
+            2025.332,
+            2023.741,
+            1982.939,
+            2062.368
+          ],
+          "integrated": [
+            1074.371,
+            1057.544,
+            1078.969,
+            1071.027,
+            1072.879,
+            1079.479,
+            1137.715,
+            1089.148,
+            1092.582,
+            1083.07,
+            1090.082,
+            1086.22
+          ]
+        },
+        "comparison": {
+          "baseline": "triton",
+          "candidate": "integrated",
+          "wins": 12,
+          "speedup": 1.8551838594177519,
+          "passed": true
+        },
+        "preset": "COUNTED",
+        "copies": 1,
+        "max_abs_error": {
+          "triton": [
+            0.00390625,
+            0.00390625
+          ],
+          "integrated": [
+            0.00390625,
+            0.00390625
+          ]
+        }
+      },
+      "nvfp4": {
+        "repeats": 12,
+        "median_us": {
+          "triton": 733.017,
+          "integrated": 235.793
+        },
+        "samples_us": {
+          "triton": [
+            762.245,
+            751.8,
+            738.345,
+            740.58,
+            730.952,
+            732.361,
+            734.166,
+            730.001,
+            733.673,
+            726.609,
+            730.952,
+            730.628
+          ],
+          "integrated": [
+            234.912,
+            235.716,
+            236.531,
+            235.395,
+            235.937,
+            235.814,
+            235.605,
+            235.861,
+            235.772,
+            235.839,
+            236.002,
+            235.716
+          ]
+        },
+        "comparison": {
+          "baseline": "triton",
+          "candidate": "integrated",
+          "wins": 12,
+          "speedup": 3.1087309631753275,
+          "passed": true
+        },
+        "preset": "STRIPS",
+        "copies": 2,
+        "max_abs_error": {
+          "triton": [
+            0.00390625,
+            0.00390625
+          ],
+          "integrated": [
+            0.001953125,
+            0.001953125
+          ]
+        },
+        "triton_tiles": {
+          "BLOCK_SIZE_M": 16,
+          "BLOCK_SIZE_N": 64,
+          "BLOCK_SIZE_K": 128,
+          "GROUP_SIZE_M": 1
+        }
+      }
+    },
+    "d64": {
+      "tokens": 64,
+      "active": 170,
+      "sha256": "229d1b31a5edd33ca173e432fb1835649e65d71642c3aa13a2434e3bfff4af03",
+      "bf16": {
+        "repeats": 4,
+        "median_us": {
+          "triton": 7271.619500000001,
+          "integrated": 5772.3655
+        },
+        "samples_us": {
+          "triton": [
+            7300.909,
+            7170.694,
+            7213.913,
+            7323.623,
+            7252.493,
+            7295.358,
+            7295.694,
+            7270.029,
+            7405.769,
+            7273.21,
+            7098.911,
+            7231.169
+          ],
+          "integrated": [
+            5760.2,
+            5752.515,
+            5769.455,
+            5776.484,
+            5776.368,
+            5783.204,
+            5779.006,
+            5780.446,
+            5775.276,
+            5757.868,
+            5761.79,
+            5765.991
+          ]
+        },
+        "comparison": {
+          "baseline": "triton",
+          "candidate": "integrated",
+          "wins": 12,
+          "speedup": 1.2597295684065746,
+          "passed": true
+        },
+        "preset": "COUNTED",
+        "copies": 1,
+        "max_abs_error": {
+          "triton": [
+            0.00390625,
+            0.00390625
+          ],
+          "integrated": [
+            0.00390625,
+            0.00390625
+          ]
+        }
+      },
+      "nvfp4": {
+        "repeats": 4,
+        "median_us": {
+          "triton": 6217.768,
+          "integrated": 1596.76
+        },
+        "samples_us": {
+          "triton": [
+            6173.346,
+            6798.803,
+            7127.02,
+            6812.93,
+            6766.195,
+            6375.595,
+            6207.261,
+            6157.56,
+            6223.475,
+            6212.061,
+            6169.366,
+            6155.008
+          ],
+          "integrated": [
+            1576.513,
+            1619.772,
+            1683.765,
+            1665.954,
+            1600.818,
+            1644.089,
+            1580.651,
+            1573.63,
+            1592.702,
+            1620.45,
+            1573.545,
+            1563.177
+          ]
+        },
+        "comparison": {
+          "baseline": "triton",
+          "candidate": "integrated",
+          "wins": 12,
+          "speedup": 3.893990330419099,
+          "passed": true
+        },
+        "preset": "BATCHED",
+        "copies": 1,
+        "max_abs_error": {
+          "triton": [
+            0.00390625,
+            0.00390625
+          ],
+          "integrated": [
+            0.00390625,
+            0.00390625
+          ]
+        },
+        "triton_tiles": {
+          "BLOCK_SIZE_M": 32,
+          "BLOCK_SIZE_N": 64,
+          "BLOCK_SIZE_K": 128,
+          "GROUP_SIZE_M": 1
+        }
+      }
+    },
+    "m316": {
+      "tokens": 316,
+      "active": 203,
+      "sha256": "20eae633cb7dd003e1098af791c67533454d6253eca97e1e23068dd632b045af",
+      "bf16": {
+        "repeats": 2,
+        "median_us": {
+          "triton": 10582.2855,
+          "integrated": 7952.461
+        },
+        "samples_us": {
+          "triton": [
+            10546.261,
+            10552.654,
+            10656.84,
+            10474.883,
+            10695.59,
+            10848.992,
+            10625.164,
+            10777.067,
+            10570.914,
+            10593.657,
+            10530.49,
+            10284.615
+          ],
+          "integrated": [
+            7956.689,
+            7993.43,
+            7897.766,
+            7948.233,
+            7884.575,
+            7892.971,
+            7906.181,
+            7991.993,
+            7923.445,
+            8016.905,
+            7981.918,
+            8007.537
+          ]
+        },
+        "comparison": {
+          "baseline": "triton",
+          "candidate": "integrated",
+          "wins": 12,
+          "speedup": 1.3306931652981384,
+          "passed": true
+        },
+        "preset": "MIXED",
+        "copies": 1,
+        "max_abs_error": {
+          "triton": [
+            0.0078125,
+            0.00390625
+          ],
+          "integrated": [
+            0.0078125,
+            0.00390625
+          ]
+        }
+      },
+      "nvfp4": {
+        "repeats": 2,
+        "median_us": {
+          "triton": 11370.174,
+          "integrated": 2809.387
+        },
+        "samples_us": {
+          "triton": [
+            11284.614,
+            11413.543,
+            11516.747,
+            11387.933,
+            11233.104,
+            11335.862,
+            11413.312,
+            11275.626,
+            11409.816,
+            11396.89,
+            11177.531,
+            11352.415
+          ],
+          "integrated": [
+            2852.285,
+            2802.323,
+            2856.052,
+            2873.776,
+            2801.456,
+            2780.12,
+            2812.588,
+            2806.186,
+            2824.476,
+            2765.517,
+            2800.124,
+            2865.535
+          ]
+        },
+        "comparison": {
+          "baseline": "triton",
+          "candidate": "integrated",
+          "wins": 12,
+          "speedup": 4.047208163204286,
+          "passed": true
+        },
+        "preset": "MIXED",
+        "copies": 1,
+        "max_abs_error": {
+          "triton": [
+            0.0078125,
+            0.00390625
+          ],
+          "integrated": [
+            0.0078125,
+            0.00390625
+          ]
+        },
+        "triton_tiles": {
+          "BLOCK_SIZE_M": 64,
+          "BLOCK_SIZE_N": 128,
+          "BLOCK_SIZE_K": 64,
+          "GROUP_SIZE_M": 1
+        }
+      }
+    },
+    "m632": {
+      "tokens": 632,
+      "active": 222,
+      "sha256": "f6be98097a57ee399ffcb598950e266e09010ab26483c67158a2341bfdebfe3c",
+      "bf16": {
+        "repeats": 2,
+        "median_us": {
+          "triton": 12248.2345,
+          "integrated": 9733.2415
+        },
+        "samples_us": {
+          "triton": [
+            12367.382,
+            12207.288,
+            12077.106,
+            12289.181,
+            12410.867,
+            12292.552,
+            12036.728,
+            12147.847,
+            12074.08,
+            12114.173,
+            12518.404,
+            12417.935
+          ],
+          "integrated": [
+            9855.846,
+            9761.864,
+            9680.743,
+            9670.713,
+            9701.182,
+            9704.619,
+            9806.836,
+            9699.815,
+            9782.53,
+            9694.369,
+            9783.355,
+            9873.932
+          ]
+        },
+        "comparison": {
+          "baseline": "triton",
+          "candidate": "integrated",
+          "wins": 12,
+          "speedup": 1.2583921296928675,
+          "passed": true
+        },
+        "preset": "SORTED",
+        "copies": 1,
+        "max_abs_error": {
+          "triton": [
+            0.0078125,
+            0.0078125
+          ],
+          "integrated": [
+            0.0078125,
+            0.0078125
+          ]
+        }
+      },
+      "nvfp4": {
+        "repeats": 2,
+        "median_us": {
+          "triton": 20997.9345,
+          "integrated": 3943.337
+        },
+        "samples_us": {
+          "triton": [
+            21207.941,
+            21149.447,
+            20970.912,
+            21085.844,
+            21466.044,
+            21002.839,
+            20962.255,
+            20993.03,
+            21063.521,
+            20893.502,
+            20846.642,
+            20969.9
+          ],
+          "integrated": [
+            3924.057,
+            3954.02,
+            3956.595,
+            3968.023,
+            3985.206,
+            4100.839,
+            3957.381,
+            3876.019,
+            3932.654,
+            3885.557,
+            3883.994,
+            3856.847
+          ]
+        },
+        "comparison": {
+          "baseline": "triton",
+          "candidate": "integrated",
+          "wins": 12,
+          "speedup": 5.324915040231154,
+          "passed": true
+        },
+        "preset": "MEDIUM",
+        "copies": 1,
+        "max_abs_error": {
+          "triton": [
+            0.0078125,
+            0.0078125
+          ],
+          "integrated": [
+            0.0078125,
+            0.0078125
+          ]
+        },
+        "triton_tiles": {
+          "BLOCK_SIZE_M": 128,
+          "BLOCK_SIZE_N": 128,
+          "BLOCK_SIZE_K": 64,
+          "GROUP_SIZE_M": 1
+        }
+      }
+    },
+    "m1224": {
+      "tokens": 1224,
+      "active": 232,
+      "sha256": "953ace9f11abf2a35d40fdfd9b1cfa2c75b4145658e419521997dcfa437997ce",
+      "bf16": {
+        "repeats": 1,
+        "median_us": {
+          "triton": 13423.5545,
+          "integrated": 11569.0985
+        },
+        "samples_us": {
+          "triton": [
+            13677.355,
+            13310.796,
+            13399.418,
+            13509.831,
+            13287.501,
+            13346.134,
+            13092.555,
+            13447.691,
+            13458.442,
+            13397.834,
+            13579.185,
+            13752.902
+          ],
+          "integrated": [
+            11486.78,
+            11652.55,
+            11543.459,
+            11643.112,
+            11600.299,
+            11514.804,
+            11554.671,
+            11504.754,
+            11672.258,
+            11531.145,
+            11583.526,
+            11705.613
+          ]
+        },
+        "comparison": {
+          "baseline": "triton",
+          "candidate": "integrated",
+          "wins": 12,
+          "speedup": 1.1602939070835987,
+          "passed": true
+        },
+        "preset": "VALID",
+        "copies": 1,
+        "max_abs_error": {
+          "triton": [
+            0.0078125,
+            0.0078125
+          ],
+          "integrated": [
+            0.0078125,
+            0.0078125
+          ]
+        }
+      },
+      "nvfp4": {
+        "repeats": 1,
+        "median_us": {
+          "triton": 23616.4015,
+          "integrated": 5361.601000000001
+        },
+        "samples_us": {
+          "triton": [
+            23771.923,
+            23555.795,
+            23597.595,
+            23658.964,
+            23635.208,
+            23491.992,
+            23721.064,
+            23583.288,
+            23742.206,
+            23656.64,
+            23528.332,
+            23519.254
+          ],
+          "integrated": [
+            5615.858,
+            5360.935,
+            5373.279,
+            5590.649,
+            5315.527,
+            5362.267,
+            5342.029,
+            5571.903,
+            5341.939,
+            5700.842,
+            5278.366,
+            5273.606
+          ]
+        },
+        "comparison": {
+          "baseline": "triton",
+          "candidate": "integrated",
+          "wins": 12,
+          "speedup": 4.4047293895983675,
+          "passed": true
+        },
+        "preset": "MEDIUM",
+        "copies": 1,
+        "max_abs_error": {
+          "triton": [
+            0.0078125,
+            0.0078125
+          ],
+          "integrated": [
+            0.0078125,
+            0.0078125
+          ]
+        },
+        "triton_tiles": {
+          "BLOCK_SIZE_M": 128,
+          "BLOCK_SIZE_N": 128,
+          "BLOCK_SIZE_K": 64,
+          "GROUP_SIZE_M": 1
+        }
+      }
+    },
+    "../int4/gsm8k-long-3000-p50": {
+      "tokens": 2342,
+      "active": 208,
+      "sha256": "db6aa732691ec49f9527d8c9e44c95ab8f52a172aafdd764e135c4a3f7128bdd",
+      "bf16": {
+        "repeats": 1,
+        "median_us": {
+          "triton": 14689.933,
+          "integrated": 13505.742999999999
+        },
+        "samples_us": {
+          "triton": [
+            14715.392,
+            14410.813,
+            14528.932,
+            14995.474,
+            14824.412,
+            14573.147,
+            14664.474,
+            14510.375,
+            14591.522,
+            14820.596,
+            14749.518,
+            14804.915
+          ],
+          "integrated": [
+            13308.111,
+            13618.09,
+            13446.158,
+            13599.845,
+            13559.257,
+            13291.779,
+            13452.229,
+            13265.539,
+            13748.462,
+            13568.715,
+            13351.235,
+            13596.338
+          ]
+        },
+        "comparison": {
+          "baseline": "triton",
+          "candidate": "integrated",
+          "wins": 12,
+          "speedup": 1.0876804778530142,
+          "passed": true
+        },
+        "preset": "VALID",
+        "copies": 1,
+        "max_abs_error": {
+          "triton": [
+            0.0078125,
+            0.0078125
+          ],
+          "integrated": [
+            0.0078125,
+            0.0078125
+          ]
+        }
+      },
+      "nvfp4": {
+        "repeats": 1,
+        "median_us": {
+          "triton": 26890.573,
+          "integrated": 7397.448
+        },
+        "samples_us": {
+          "triton": [
+            27089.427,
+            27006.266,
+            27267.622,
+            27003.151,
+            26845.545,
+            26773.947,
+            26785.609,
+            26891.114,
+            26890.032,
+            26881.645,
+            26758.167,
+            27128.162
+          ],
+          "integrated": [
+            7588.092,
+            7440.737,
+            7229.759,
+            7415.688,
+            7436.999,
+            7294.053,
+            7462.789,
+            7328.871,
+            7496.875,
+            7235.68,
+            7207.797,
+            7379.208
+          ]
+        },
+        "comparison": {
+          "baseline": "triton",
+          "candidate": "integrated",
+          "wins": 12,
+          "speedup": 3.6351148396041446,
+          "passed": true
+        },
+        "preset": "LONG",
+        "copies": 1,
+        "max_abs_error": {
+          "triton": [
+            0.0078125,
+            0.0078125
+          ],
+          "integrated": [
+            0.0078125,
+            0.0078125
+          ]
+        },
+        "triton_tiles": {
+          "BLOCK_SIZE_M": 128,
+          "BLOCK_SIZE_N": 128,
+          "BLOCK_SIZE_K": 64,
+          "GROUP_SIZE_M": 1
+        }
+      }
+    },
+    "p8k": {
+      "tokens": 8027,
+      "active": 251,
+      "sha256": "17d07dd4c5894be021ac819efabcd7ed17f30bee1643633078fd42166ba0253f",
+      "bf16": {
+        "repeats": 1,
+        "median_us": {
+          "triton": 27868.689,
+          "integrated": 25867.2245
+        },
+        "samples_us": {
+          "triton": [
+            28343.501,
+            27813.116,
+            28033.933,
+            27700.919,
+            27578.202,
+            27712.162,
+            27877.1,
+            27979.669,
+            28021.239,
+            27860.278,
+            27717.1,
+            28120.08
+          ],
+          "integrated": [
+            25815.925,
+            25838.909,
+            25687.717,
+            25904.576,
+            25954.192,
+            25861.423,
+            25873.026,
+            25705.932,
+            26014.8,
+            25779.765,
+            25999.83,
+            26029.168
+          ]
+        },
+        "comparison": {
+          "baseline": "triton",
+          "candidate": "integrated",
+          "wins": 12,
+          "speedup": 1.0773745362591953,
+          "passed": true
+        },
+        "preset": "VALID",
+        "copies": 1,
+        "max_abs_error": {
+          "triton": [
+            0.015625,
+            0.0078125
+          ],
+          "integrated": [
+            0.015625,
+            0.0078125
+          ]
+        }
+      },
+      "nvfp4": {
+        "repeats": 1,
+        "median_us": {
+          "triton": 58849.750499999995,
+          "integrated": 18816.131
+        },
+        "samples_us": {
+          "triton": [
+            58925.853,
+            59061.766,
+            58817.363,
+            59071.514,
+            58953.636,
+            59057.957,
+            58424.403,
+            58882.138,
+            58768.438,
+            58724.533,
+            58749.602,
+            58646.613
+          ],
+          "integrated": [
+            18679.447,
+            19135.448,
+            18822.103,
+            18924.64,
+            18789.369,
+            18897.047,
+            18810.159,
+            18888.14,
+            19073.368,
+            18493.627,
+            18379.116,
+            18621.945
+          ]
+        },
+        "comparison": {
+          "baseline": "triton",
+          "candidate": "integrated",
+          "wins": 12,
+          "speedup": 3.12762227792738,
+          "passed": true
+        },
+        "preset": "LONG",
+        "copies": 1,
+        "max_abs_error": {
+          "triton": [
+            0.015625,
+            0.0078125
+          ],
+          "integrated": [
+            0.015625,
+            0.0078125
+          ]
+        },
+        "triton_tiles": {
+          "BLOCK_SIZE_M": 128,
+          "BLOCK_SIZE_N": 128,
+          "BLOCK_SIZE_K": 64,
+          "GROUP_SIZE_M": 1
+        }
+      }
+    }
+  },
+  "seed": 5021,
+  "rounds": 12
+}

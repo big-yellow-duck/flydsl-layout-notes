@@ -6,6 +6,10 @@
 
 [RDNA 4 NVFP4 W4A8](nvfp4-rdna4/README.md) records WMMA scheduling, LDS buffering, addressing, cache and checkpoint preparation trials.
 
+[NVFP4 MoE on RDNA 3](nvfp4-moe-rdna3/README.md) replays Qwen4 routing on a seeded packed checkpoint and records the full-graph comparisons, stage counters and rejected experiments.
+
+[Integrated MoE dispatch](moe-integrated-dispatch/README.md) checks the BF16 and NVFP4 selectors against the retained kernels. Follow a one-slot edit through a captured graph, then compare timings, workgroups and resource use.
+
 ## Skinny GEMM research
 
 These experiments preserve the profiling, parameter searches, unsuccessful variants, and source snapshots behind the skinny lessons. The main course follows **09 → 10 → 10a → 10b → 10c → 12** in the [matmul index](../lessons/01-gpu-programming/13-matmul/README.md).

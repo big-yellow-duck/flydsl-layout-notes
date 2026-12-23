@@ -9,7 +9,7 @@ The course begins with small mappings that can be traced by hand, then builds to
 | Section | Lessons | What you learn |
 | --- | --- | --- |
 | [00 · Layout algebra](lessons/00-layout-algebra/README.md) | 00–07 | Shapes, coordinates, composition, coalescing, tiling, block windows, thread/value ownership |
-| [01 · GPU programming](lessons/01-gpu-programming/README.md) | 08–16 | Tiled copies, register fragments, predicates, vector addition, ISA inspection, BF16 and quantized matmul, BF16 MoE, and attention decode |
+| [01 · GPU programming](lessons/01-gpu-programming/README.md) | 08–17 | Tiled copies, register fragments, predicates, vector addition, ISA inspection, BF16 and quantized matmul, BF16 MoE, attention decode and quantized MoE |
 
 Start with layout algebra; lessons 06 and 07 still develop the coordinate and ownership fundamentals. Actual copy plans begin in lesson 08.
 
@@ -78,7 +78,7 @@ Lessons 00–04 use first-mode-fastest thread ownership, so the thread ID also e
 - [Roadmap: vector addition and GPU thread layouts](ROADMAP.md)
 - [Sources and version scope](SOURCES.md)
 
-Run the native programs for layout algebra, BF16 matmul, quantized matmul, and BF16 MoE.
+Run the native programs for layout algebra, BF16 and quantized matmul, BF16 MoE, attention and quantized MoE.
 
 ```bash
 pixi run lessons-check
@@ -121,6 +121,10 @@ After lesson 12, follow [13 · BF16 matmul](lessons/01-gpu-programming/13-matmul
 Then continue to [14 · Quantized matmul](lessons/01-gpu-programming/14-quantized-matmul/README.md). Read the MXFP4 format and learn the [register LUT](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/03-register-lut/README.md). The [optional scaled BF16 lookup](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/06-scaled-bf16-lut/README.md) pairs a split-nibble repack with a scale-specific byte table. Use the LUT to [decode dense BF16 weights for a separate linear call](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/02-dequant-matmul/README.md), then [fuse it into B staging](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/03-fused-dequant-matmul/README.md) and feed WMMA one BF16 tile at a time. The fused kernel uses the mixed-width staging and split-K schedule from the BF16 sequence. [NVFP4 W4A16](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/README.md) uses E4M3 scales every 16 weights and an FP32 multiplier for the entire tensor.
 
 Continue to [15 · BF16 MoE](lessons/01-gpu-programming/15-bf16-moe/README.md) for a full PyTorch routing example and [eight expert ownership lessons](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md). [Workgroup scheduling](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/08-counted-decode/README.md) uses the live expert counts during each graph replay. The [medium branch](lessons/01-gpu-programming/15-bf16-moe/prefil/medium/README.md) chooses a workgroup schedule from each tile’s live row count. The [dedicated prefill track](lessons/01-gpu-programming/15-bf16-moe/prefil/README.md) extends the [vLLM graph comparison](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/results/README.md) to long prompts. The original seven GPU lessons cover scalar experts, grouped WMMA, fusion, decode, prefill, scheduling and adaptive dispatch.
+
+For one standalone expert launcher, use [BF16 integrated dispatch](lessons/01-gpu-programming/15-bf16-moe/07-integrated-dispatch/README.md) or [NVFP4 integrated dispatch](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/11-integrated-dispatch/README.md). Both expose `select_config` and an optional `config=` override. [Replay one changed slot](experiments/moe-integrated-dispatch/README.md) to see how the GPU handles a different expert count inside the same graph.
+
+[17 · Quantized MoE](lessons/01-gpu-programming/17-quantized-moe/README.md) combines NVFP4 weight decoding with expert ownership. Trace one slot into a grouped projection, then compare packed dots and shared WMMA tiles on [replayed Qwen4 routing](experiments/nvfp4-moe-rdna3/README.md).
 
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/00-naive/practice.py

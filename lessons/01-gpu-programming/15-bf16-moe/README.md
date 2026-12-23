@@ -2,6 +2,8 @@
 
 Start in [00 · Naive MoE](00-naive/README.md). Run the [full PyTorch layer](00-naive/reference.py) on CPU to follow one token from router scores through the weighted sum. Then switch to the five expert inputs below. Each GPU lesson contains a standalone expert-only PyTorch reference and a FlyDSL implementation for gfx11.
 
+For one file with automatic kernel selection, use [07 · Integrated dispatch](07-integrated-dispatch/README.md). Its [`moe_bf16` launcher](07-integrated-dispatch/solution.py) selects one of four schedules before capture. The GPU assigns rows from the current expert IDs on every replay.
+
 ## Choose a progression
 
 [Expert ownership and fusion](expert-ownership/README.md) covers short batches in [eight measured steps](expert-ownership/README.md#measurements). [Workgroup scheduling](expert-ownership/08-counted-decode/README.md) uses three launches at the Qwen4 shape. Its first launch assigns batches from the live expert counts.
@@ -22,6 +24,8 @@ The original progression below explores alternative schedules, including decode 
 | [05 · Expert scheduling](05-expert-scheduling/README.md) | Reorder row tiles within an expert and handle the short final group. |
 | [06 · Adaptive dispatch](06-adaptive-dispatch/README.md) | Choose GEMV, direct WMMA or grouped WMMA from the shape before graph capture. |
 
+[07 · Integrated dispatch](07-integrated-dispatch/README.md) brings the measured ownership and prefill branches together. Compare it with the [selected implementation for each shape](../../../experiments/moe-integrated-dispatch/README.md). The seven-stage timing table below covers 00–06.
+
 ## Where the router hands off
 
 The [vLLM v0.32.0 modular runner](https://github.com/vllm-project/vllm/blob/v0.32.0/vllm/model_executor/layers/fused_moe/runner/moe_runner.py#L571-L585) selects experts and computes their coefficients before calling the expert implementation. In the [worked example](00-naive/README.md#why-optimize-the-experts), expert projections account for 48 times the arithmetic of the router projection. Our benchmark holds the routing decisions fixed and times the expert computation through the final token sum.
@@ -41,9 +45,9 @@ Every FlyDSL launcher takes the same five positional tensors as vLLM's Triton `f
 
 The caller supplies routing and adds any shared-expert contribution separately. Quantized weights and distributed expert maps have separate backend contracts. The lesson treats IDs outside `[0,E)` as zero contributions and returns an empty output for zero tokens. All launches use the current GPU stream. Pass `out=` to reuse an output buffer, and use dedicated `workspace=` buffers per concurrent stream or graph.
 
-The grouped and fused stages accept `config=Config(block_m, block_n, stage_k, prefetch, group_m)`. Pass a separate `down_config` to tune the down projection. Both configs share `block_m` because the two projections consume the same worklist.
+In the original progression, the grouped and fused stages accept `config=Config(block_m, block_n, stage_k, prefetch, group_m)`. Pass a separate `down_config` to tune the down projection. Both configs share `block_m` because the two projections consume the same worklist. In [07](07-integrated-dispatch/README.md) a single `config=` selects the full schedule and its internal tile sizes.
 
-## Compare the seven lessons
+## Compare the original seven lessons
 
 See [measured results and trade-offs on gfx1152](results/README.md#seven-lesson-comparison). Lesson 02 keeps its original dispatch options for comparison. Lessons 03–06 change the defaults in turn and introduce no new tuning parameters.
 

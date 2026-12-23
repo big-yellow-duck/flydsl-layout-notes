@@ -180,6 +180,26 @@ In [route ranks](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/07-rout
 
 In [prefill](lessons/01-gpu-programming/15-bf16-moe/prefil/README.md), `fx.make_layout((ROW_WAVES, BN // 16, 1), (1, ROW_WAVES, 0))` assigns consecutive wave IDs down the row dimension. Store weighted down results as BF16, widen each contribution to FP32 for summation and round the final token row once. [Sorted weights](lessons/01-gpu-programming/15-bf16-moe/prefil/04-sorted-weights/README.md) copies each FP32 coefficient to the same position as its route ID. Down reads both arrays at `start + row` and stores the contribution at the original route number.
 
+### NVFP4 routed projections
+
+For [W4A16 MoE on RDNA 3](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/README.md), let `r = token × S + slot`. Route `r` selects expert `e`. Reconstruct each BF16 weight in register from the appropriate nibble, its K16 scale and the expert's FP32 multiplier. Gate and up use rows `j` and `I + j` of the same expert.
+
+- A sorted row `p` holds route `r = sorted_ids[p]`. Read `x[r // S]`, write `activated[p]`, then scatter down to `parts[r]` with the router coefficient applied once. Keep duplicate slots separate.
+- Count rows and tiles separately. One expert with 21 routes needs six four-row gate/up tiles and two sixteen-row down tiles. Both lists address the same compact activation.
+- At K = 256 a four-lane dot group covers 64 values per lane. For WMMA, lanes `l` and `l XOR 16` can exchange packed windows before decoding into duplicated operands.
+- Include scheduling, scale preparation, both projections, activation, weighting and reduction in the [captured graph](experiments/nvfp4-moe-rdna3/README.md).
+
+### MoE graph selection
+
+Both [BF16](lessons/01-gpu-programming/15-bf16-moe/07-integrated-dispatch/solution.py) and [NVFP4](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/11-integrated-dispatch/solution.py) accept an optional `config=` member from their own `Config` enum. Omit it to use `select_config(T,H,E,I,S)`. Use `_workspace_spec((T,H,E,I,S), config)` with the same preset for preallocation. Count tokens before expanding slots.
+
+| At `H=2048, E=256, I=512, S=8` | Inclusive upper bounds in tokens |
+| --- | --- |
+| [BF16](lessons/01-gpu-programming/15-bf16-moe/07-integrated-dispatch/README.md) | `COUNTED` 128, `MIXED` 512, `SORTED` 1,023, then `VALID`. |
+| [NVFP4 W4A16](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/11-integrated-dispatch/README.md) | `DIRECT` 3, `STRIPS` 12, `BATCHED` 128, `MIXED` 512, `MEDIUM` 1,536, then `LONG`. |
+
+Within a captured `MIXED` graph, BF16 fuses tiles with at most 16 live rows. NVFP4 uses gate/up dots for experts with at most four rows. [One changed ID](experiments/moe-integrated-dispatch/README.md) can flip either decision.
+
 ### Attention decode
 
 | Operation | Coordinate or reduction to track |

@@ -129,4 +129,4 @@ python tools/summarize_expert_profile.py /tmp/valid-worker.json \
   /tmp/valid-prof/profile_counter_collection.csv > /tmp/valid-counters.csv
 ```
 
-[BF16 MoE](../README.md) · [Expert ownership](../expert-ownership/README.md) · [Graph comparison](../expert-ownership/results/README.md)
+[BF16 MoE](../README.md) · [Expert ownership](../expert-ownership/README.md) · [Graph comparison](../expert-ownership/results/README.md) · [Integrated dispatch](../07-integrated-dispatch/README.md)
