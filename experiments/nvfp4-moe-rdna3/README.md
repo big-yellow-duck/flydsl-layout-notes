@@ -11,8 +11,13 @@ Run from the repository root with the course Pixi environment. The measurements 
 ```bash
 export FLYDSL_GPU_ARCH=gfx1151 OMP_NUM_THREADS=6
 bench=experiments/nvfp4-moe-rdna3
-pixi run --frozen python "$bench/compare.py" 01 02 03 04 \
+scratch=$(mktemp -d)
+tar -xJf "$bench/results/palette-trials.tar.xz" -C "$scratch" baseline
+pixi run --frozen python "$bench/compare.py" old01 old02 old03 01 02 03 04 \
+  --source-dir "$scratch/baseline" \
   --rounds 12 --seed 801 --output /tmp/nvfp4-common.json
+pixi run --frozen python "$bench/compare.py" 02 03 04 --cases p8k p8h m1224 \
+  --rounds 40 --seed 802 --output /tmp/nvfp4-windows.json
 pixi run --frozen python "$bench/compare.py" prefil/09 prefil/10 \
   --cases ../int4/coding-long-6000-p50 ../int4/gsm8k-long-6000-p95 \
   ../int4/general-long-6000-p50 p8k p8h --rounds 40 --seed 416 \
@@ -29,6 +34,12 @@ pixi run --frozen python "$bench/audit.py"
 ```
 
 To regenerate the CSV summaries from the saved samples, add `--write` to the audit command. Run `python3 tools/draw_nvfp4_moe_results.py` to redraw the plots. Both steps run without GPU work.
+
+## Reuse the format 06 lookup
+
+The [before and after table](results/palette.csv) pairs each archived lesson with its replacement in [one interleaved run](results/lessonsA.json). The previous 01 and 02 decoded in registers, while 03 already used the scaled BF16 table. The new 01 and 02 also change their load widths. Compare `old02` with `old03` to keep widths fixed. In the [extended comparison](results/long-windows.json), `hw82` has the exact source hash of the final 03. Use `03` to reproduce it.
+
+The [trial archive](results/palette-trials.tar.xz) keeps the prior reports in `original/`, the previous lessons in `baseline/` and the trial sources by SHA-256 in `sources/`. In `trials/`, the private wide-load version in `full` lost at four tokens. The candidate in `verified` passed the short run, but 04 failed to improve on it at 8,027 tokens in `longcheck`. Grouping neighboring tiles in `grid` gave inconsistent results. Splitting gate and up between lanes in `extended` also left 04 tied or slower on long prompts. The final 03 shares packed bytes and reads scale keys in both lanes. The compiler assertion in `compile/` ended a buffer-load trial before timing. The original profiler packets for 01–03 describe the archived sources.
 
 ## What was timed
 
@@ -107,6 +118,7 @@ pixi run --frozen python "$bench/stages.py" prefil/09 prefil/10 \
 
 | Record | Contents |
 | --- | --- |
+| [palette.csv](results/palette.csv) | Changes to lessons 01–03 across all 12 cases, including table preparation. |
 | [promotions.csv](results/promotions.csv) | Every declared case and pair. `run` selects the adjacent JSON file with raw samples and hashes. |
 | [replays.csv](results/replays.csv) | Individual call medians, timing ratios, paired wins, useful bandwidth and TFLOP/s, row padding and logical weight panel visits from the actual expert counts. |
 | [choices.csv](results/choices.csv) · [raw samples](results/choices.json.gz) | Sensitivity to the choice of schedule at a fixed 64 tokens as actual expert counts change. |

@@ -7,6 +7,8 @@ The first worked example follows one high nibble through a gate projection, a no
 | Start here | What to follow |
 | --- | --- |
 | [NVFP4](nvfp4/README.md) | Read the two weight matrices and their scales at the router boundary. |
+| [Expert format](nvfp4/format/README.md) | Follow the same byte through scalar, pair and four-weight decoding. |
+| [RDNA 3 format](nvfp4/rdna3/format/README.md) | Compare arithmetic, register lookup and scaled palettes inside a routed dot. |
 | [Routed WMMA](nvfp4/rdna3/w4a16/01-routed-wmma/README.md) | Group routes by expert, compute the two projections and restore the slots. |
 | [Decode](nvfp4/rdna3/w4a16/decode/README.md) | Choose work for experts with few live rows. |
 | [Prefill](nvfp4/rdna3/w4a16/prefil/README.md) | Share a weight fragment across rows, then across waves. |

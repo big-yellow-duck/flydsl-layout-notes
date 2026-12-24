@@ -129,23 +129,39 @@ For 8,027 tokens the gate reads a weight panel once per 96 rows and can skip the
 
 These are medians from separate `rocprofv3` passes over warmed dispatches. The run names in [counters.csv](../../../../../../../experiments/nvfp4-moe-rdna3/results/counters.csv) identify the source of each observation. Summed wave cycles add the cycles of concurrent waves. Only the uninstrumented paired graph timings determine whether a lesson stays.
 
-* **Remove duplicate packed reads.** At 64 tokens, gate/up `FETCH_SIZE` in `mainpro` fell from 4,958 to 2,033 to 1,268 to 340 MiB across lessons 01–04. The wider load in 02 came with 256 VGPRs and a scratch field of 224. Building expert palettes dropped those to 128 and zero in 03. [Half-wave loads](../04-half-wave-loads/README.md) then gave paired lanes disjoint reads.
+* **Remove duplicate packed reads.** In the [original versions of 01–03](../../../../../../../experiments/nvfp4-moe-rdna3/results/palette-trials.tar.xz) and unchanged 04, 64-token gate/up `FETCH_SIZE` in `mainpro` fell from 4,958 to 2,033 to 1,268 to 340 MiB across lessons 01–04. The wider load in 02 came with 256 VGPRs and a scratch field of 224. Building expert palettes dropped those to 128 and zero in 03. [Half-wave loads](../04-half-wave-loads/README.md) then gave paired lanes disjoint reads.
 * **Give different experts different work.** On 316 tokens in `m8pro`, gate/up dropped from 468.79 million instructions to 85.13 million for WMMA plus 57.31 million for the short dot grids. The split increased fetches. The separate down grids still needed 85.33 million instructions. [Combining down](../decode/batched/09-common-down/README.md) in `m9pro` cut that to 76.43 million and removed a dispatch.
 * **Share decoded weights.** On 8,027 tokens in `p6lds`, sharing the decoded tile in LDS reduced gate/up vector ALU instructions from 918.55 to 325.02 million. Later, 96-row gate tiles in `p8pro` brought total instructions from 469.78 to 384.71 million while fetches rose from 1,075 to 1,211 MiB. Skipping private work on empty wave rows in `p9pro` lowered summed gate wave cycles from 7.33 to 6.99 billion.
 * **Keep cooperation on short tails.** In `p10finalpro`, the [short down tile](../prefil/10-down-tails/README.md) needed 152 VGPRs and 13,824 bytes of LDS versus 208 and 18,432 for the main tile. Down went from 412.21 million instructions to 376.35 million plus 31.26 million, with more fetches. A single-wave alternative had lost on the second 8,027-token trace. The retained four-wave version improved all five declared long prompts.
 
+## What did the palette change?
+
+The [paired comparison](../../../../../../../experiments/nvfp4-moe-rdna3/results/palette.csv) times each revised lesson against its previous implementation on the same 12 traces. Each trace contributes one latency reduction, computed as `100 × (1 − new median / old median)`. All three revisions won 144 of 144 paired rounds each. Times in the last two columns are µs for `d64`, with 170 active experts.
+
+| Lesson | Change | Median saving | Range | Before | After |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 01 | Expert palettes and K32 loads | **45.29%** | 36.30–48.45% | 13,665.1 | 7,569.3 |
+| 02 | Expert palettes, K64 gate/up and K32 down | **15.91%** | 10.41–55.83% | 5,162.9 | 4,391.5 |
+| 03 | Share gate/up bytes between lanes, keep the palette | **17.69%** | 5.96–51.02% | 3,999.4 | 3,423.1 |
+
+To hold load widths fixed, compare `old02` and `old03` in the [same run](../../../../../../../experiments/nvfp4-moe-rdna3/results/lessonsA.json). Switching from register lookup to the prepared palette saved a median **22.22%** across traces. At 632 tokens it was 0.56% slower with six wins in 12 rounds. The revised load widths matter. Both revised lessons beat their old versions there.
+
+[Format 06](../../format/06-route-palettes/README.md) prepares one bank per route for a projection. The common lessons use two banks per expert across the two projections, costing 2 MiB at E = 256. Every timed call rebuilds them. Lesson 04, the specialist paths and integrated dispatch already used this lookup. Their code is unchanged.
+
+The [40-round check](../../../../../../../experiments/nvfp4-moe-rdna3/results/long-windows.json) compares 02, 03 (trial name `hw82`) and 04. On the two 8,027-token traces, 04 beat 03 by only 0.93% and 0.49% in latency, with 24 and 31 wins. Treat that small difference as sensitive to clocks and routing. The specialist below gives a much larger gain on those prompts.
+
 ## How much did the whole progression gain?
 
-The [direct comparison](../../../../../../../experiments/nvfp4-moe-rdna3/results/progression.csv) runs [01 · Routed WMMA](../01-routed-wmma/README.md), [04 · Half-wave loads](../04-half-wave-loads/README.md) and the selected specialist together. On the 12 original inputs, the specialist beat both predecessors in every paired round. The median speedup was **8.35× over 01** and **1.35× over 04**. The examples below cover all six paths. Times are in µs using the course environment.
+The [direct comparison](../../../../../../../experiments/nvfp4-moe-rdna3/results/progression.csv) runs [01 · Routed WMMA](../01-routed-wmma/README.md), [04 · Half-wave loads](../04-half-wave-loads/README.md) and the selected specialist together. On the 12 original inputs, the specialist beat both predecessors in every paired round. The median speedup was **4.59× over 01** and **1.37× over 04**. The examples below cover all six paths. Times are in µs using the course environment.
 
 | Case | Tokens | 01 | 04 | Selected | 01 / selected | 04 / selected |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `d1` | 1 | 647.5 | 206.4 | 76.2 | 8.49× | 2.71× |
-| `d4` | 4 | 2,823.9 | 539.8 | 235.6 | 11.99× | 2.29× |
-| `d64` | 64 | 14,204.0 | 1,979.9 | 1,555.2 | 9.13× | 1.27× |
-| `m316` | 316 | 17,284.7 | 3,037.2 | 2,781.8 | 6.21× | 1.09× |
-| `m1224` | 1,224 | 23,680.1 | 6,406.7 | 5,523.5 | 4.29× | 1.16× |
-| `p8k` | 8,027 | 101,603.3 | 35,223.3 | 20,485.3 | 4.96× | 1.72× |
+| `d1` | 1 | 431.4 | 211.3 | 76.3 | 5.66× | 2.77× |
+| `d4` | 4 | 1,621.3 | 547.8 | 243.0 | 6.67× | 2.25× |
+| `d64` | 64 | 7,369.0 | 1,983.2 | 1,518.3 | 4.85× | 1.31× |
+| `m316` | 316 | 9,071.6 | 2,922.7 | 2,694.4 | 3.37× | 1.08× |
+| `m1224` | 1,224 | 12,181.2 | 5,401.4 | 4,848.6 | 2.51× | 1.11× |
+| `p8k` | 8,027 | 40,961.9 | 27,027.5 | 16,562.8 | 2.47× | 1.63× |
 
 ## Which steps earned a lesson?
 
@@ -153,9 +169,9 @@ The [course environment](../../../../../../../SOURCES.md#nvfp4-moe-on-rdna-3-202
 
 | Lesson | Compared with | Cases | Speedup range | Closest |
 | --- | --- | ---: | ---: | ---: |
-| [02 · Wide loads](../02-wide-loads/README.md) | `01` | 12 | 1.174–2.657× | 12/12 |
-| [03 · Expert palettes](../03-expert-palettes/README.md) | `02` | 12 | 1.153–1.667× | 12/12 |
-| [04 · Half wave loads](../04-half-wave-loads/README.md) | `03` | 12 | 1.314–2.308× | 12/12 |
+| [02 · Wide loads](../02-wide-loads/README.md) | `01` | 12 | 1.346–1.724× | 12/12 |
+| [03 · Expert palettes](../03-expert-palettes/README.md) | `02` | 12 | 1.058–1.345× | 12/12 |
+| [04 · Half wave loads](../04-half-wave-loads/README.md) | `03` | 12 | 1.025–1.716× | 10/12 |
 | [decode/05 · Packed dots](../decode/05-packed-dots/README.md) | `04` | 7 | 1.030–2.207× | 20/20 |
 | [decode/small/06 · Live palettes](../decode/small/06-live-palettes/README.md) | `decode/05` | 5 | 1.024–1.118× | 18/20 |
 | [decode/small/07 · Direct routes](../decode/small/07-direct-routes/README.md) | `decode/small/06` | 6 | 1.023–1.102× | 24/24 |

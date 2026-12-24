@@ -1,6 +1,6 @@
 # 02 · Fetch several K16 groups in a window
 
-Reading only eight bytes and a scale at a time leaves most of a row's nearby bytes for later requests. Keep the WMMA math and fetch several consecutive groups together.
+Gate and up read two packed rows for every activation row. Fetch four K16 groups from each weight row together. Down keeps the two-group window from lesson 01. Both projections use the same expert palettes.
 
 Start from [01 · routed wmma](../01-routed-wmma/README.md). The [input contract](../README.md#one-launcher-throughout) and the [NVFP4 format guide](../../../../../14-quantized-matmul/nvfp4/format/README.md) give the packing and rounding rules.
 
@@ -17,7 +17,7 @@ For token 0, follow slot 0 into expert 2. Gate channel 3 uses `w1[2,3,81] = 0x20
 
 ## Locate byte 81 inside a wider view
 
-On this short call `STEPS = 4`. A packed window is 32 bytes. The matching scale window is four bytes. The input activation view still holds K16 groups.
+For gate/up on this input, `STEPS = 4`. A packed window is 32 bytes. The matching scale window is four bytes. The input activation view still holds K16 groups.
 
 ```python
 groups = fx.flat_divide(packed, (1, 1, 8 * STEPS))
@@ -36,19 +36,19 @@ fx.copy(load_a, src, gathered)
 
 Using `step` alone would read K32–47. Use the absolute group for A and the local step for the packed register window. The two results still meet at `activated[3,3]`. Down restores slot 0 through `sorted_ids[3]`.
 
-The launcher requests four groups for up to 4,096 routed rows and two for larger calls. If K is incompatible with that width it falls back to one. This keeps the wide window from exhausting registers on long prompts.
+The launcher chooses the window by projection for every token count. If H is indivisible by 64, gate/up uses one K16 group. If I is indivisible by 32, down uses one K16 group.
 
 ## Check the launch and result
 
-A single workgroup of 256 threads sorts the four routes by expert. Three 16-row tiles and 16 output-column tiles give 48 one-wave workgroups per projection. The reducer uses a `(2,2)` grid of 128 threads.
+A single workgroup of 256 threads sorts the four routes by expert. Three 16-row tiles and 16 output-column tiles give 48 one-wave workgroups per projection. The reducer uses a `(2,2)` grid of 128 threads. One palette launch uses six workgroups of 256 threads for the three experts and two projections.
 
 Gate and up give 1 and 4. Rounding SiLU(1) to BF16 gives 0.73046875, so the activation at channel 3 is **2.921875**. The high nibble of `w2[2,5,1] = 0xC0` gives weight −1 after scaling. Applying the slot coefficient 0.75 and rounding yields −2.1875. Expert 0 contributes +0.73046875 from slot 1. The final BF16 sum is **`out[0,5] = -1.453125`**. The second token gives `out[1,5] = 14.0625`.
 
 ## Measure the change
 
-On `decode-m64-p50` (64 tokens), the median went from **14,296.7 to 5,420.7 µs** against [01 · routed wmma](../01-routed-wmma/README.md), a 2.637× speedup. The gain across the 12 declared inputs ranged from 1.174× to 2.657×. The closest paired result was 12/12 wins.
+On `decode-m64-p50` (64 tokens), median latency fell from **7,569.3 to 4,391.5 µs** compared with lesson 01. Across the 12 inputs the speedup ranged from 1.346–1.724×. The closest case had 12/12 paired wins.
 
-Gate/up fetches fell from 4,958 to 2,033 MiB on this input. The wider window also raised gate/up usage from 104 to 256 VGPRs and the profiler reported 224 bytes of scratch. That register pressure motivates the next step.
+Compared with the [previous version of this lesson](../../../../../../../experiments/nvfp4-moe-rdna3/results/palette.csv), the median latency reduction across the 12 cases was **15.9%**. The 64-token case went from 5,162.9 to 4,391.5 µs. This comparison includes both the palette and the projection-specific load widths.
 
 These are complete GPU graph replays on Radeon 8060S (`gfx1151`) with FlyDSL 0.4.1. The [case table and profiler notes](../results/README.md) use recorded Qwen4-35B-A3B routes and coefficients with seeded NVFP4 weights and BF16 hidden states. [Raw run](../../../../../../../experiments/nvfp4-moe-rdna3/results/lessonsA.json) · [Reproduce](../../../../../../../experiments/nvfp4-moe-rdna3/README.md)
 

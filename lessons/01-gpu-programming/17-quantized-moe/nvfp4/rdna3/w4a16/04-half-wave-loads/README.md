@@ -1,6 +1,6 @@
 # 04 · Share packed loads between paired lanes
 
-RDNA 3 WMMA needs the same column in the two halves of a wave. Those lanes can cooperate on the fetch, then duplicate the register values just before WMMA uses them.
+Extend lesson 03’s exchange to down, share scale keys too and widen each lane’s gate/up window from four to eight K16 groups. RDNA 3 WMMA needs the same column in the two halves of a wave. Those lanes can cooperate on the fetch, then duplicate the register values just before WMMA uses them.
 
 Start from [03 · expert palettes](../03-expert-palettes/README.md). The [input contract](../README.md#one-launcher-throughout) and the [NVFP4 format guide](../../../../../14-quantized-matmul/nvfp4/format/README.md) give the packing and rounding rules.
 
@@ -45,9 +45,9 @@ Gate and up give 1 and 4. Rounding SiLU(1) to BF16 gives 0.73046875, so the acti
 
 ## Measure the change
 
-On `decode-m64-p50` (64 tokens), the median went from **3,956.2 to 1,995.7 µs** against [03 · expert palettes](../03-expert-palettes/README.md), a 1.982× speedup. The gain across the 12 declared inputs ranged from 1.314× to 2.308×. The closest paired result was 12/12 wins.
+On `decode-m64-p50` (64 tokens), median latency fell from **3,423.1 to 2,005.2 µs** compared with lesson 03. Across the 12 inputs the speedup ranged from 1.025–1.716×. The closest case had 10/12 paired wins.
 
-At 64 tokens gate/up fetches went from 1,268 to 340 MiB and down fetches from 219 to 101 MiB. Gate/up uses 168 VGPRs, up from 128. A separate [fixed-width exchange control](../../../../../../../experiments/nvfp4-moe-rdna3/results/sh4ab.json) isolates the lane exchange from tuning its window size.
+The two longest traces are close. See the [extended comparison](../results/README.md#what-did-the-palette-change) before drawing conclusions about prefill.
 
 These are complete GPU graph replays on Radeon 8060S (`gfx1151`) with FlyDSL 0.4.1. The [case table and profiler notes](../results/README.md) use recorded Qwen4-35B-A3B routes and coefficients with seeded NVFP4 weights and BF16 hidden states. [Raw run](../../../../../../../experiments/nvfp4-moe-rdna3/results/lessonsA.json) · [Reproduce](../../../../../../../experiments/nvfp4-moe-rdna3/README.md)
 

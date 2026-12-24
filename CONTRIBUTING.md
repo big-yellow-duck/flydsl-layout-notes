@@ -54,6 +54,7 @@ python3 tools/draw_nvfp4_lesson.py
 python3 tools/draw_bf16_moe.py
 python3 tools/draw_expert_ownership.py
 python3 tools/draw_attention_lessons.py
+python3 tools/draw_expert_format.py
 python3 tools/draw_nvfp4_moe.py
 python3 tools/draw_nvfp4_moe_results.py
 python3 tools/draw_moe_dispatch.py

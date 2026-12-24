@@ -2,14 +2,16 @@
 
 One token can send eight rows of work to eight different experts. Which of those experts will have enough rows to fill a matrix tile? The router decides that at runtime. This track shows how the answer changes the choice of instructions, tile sizes and shared storage.
 
+Carry the scaled BF16 lookup from [format lesson 06](../format/06-route-palettes/README.md) into both projections. The common path groups routes by expert, so all routes for an expert can reuse one palette per projection. Each standalone lesson includes its own decoder.
+
 Start with [01 · Routed WMMA](01-routed-wmma/README.md), then follow the common sequence to 04. Each numbered step changes one strategy. Two branches after 04 handle different row counts. A branch compares with its own predecessor on its declared workload. All examples run independently.
 
 | Common path | What changes |
 | --- | --- |
-| [01 · Routed WMMA](01-routed-wmma/README.md) | Work directly from packed expert weights, fuse gate/up with SiLU and restore the weighted route order. |
-| [02 · Wide loads](02-wide-loads/README.md) | Fetch adjacent K16 groups together. |
-| [03 · Expert palettes](03-expert-palettes/README.md) | Build the rounded weight lookup once per expert and projection on every replay. |
-| [04 · Half-wave loads](04-half-wave-loads/README.md) | Give paired lanes disjoint packed windows, then exchange their words. |
+| [01 · Routed WMMA](01-routed-wmma/README.md) | Decode K32 windows with expert palettes, fuse gate/up with SiLU and restore the weighted route order. |
+| [02 · Wide loads](02-wide-loads/README.md) | Widen gate/up to K64 while keeping down at K32. |
+| [03 · Expert palettes](03-expert-palettes/README.md) | Share a K128 gate/up window between paired lanes. Each reads the scale keys. |
+| [04 · Half-wave loads](04-half-wave-loads/README.md) | Share both packed data and scales in both projections, with K128 per lane. |
 
 | Workload | Where to go next |
 | --- | --- |
@@ -42,7 +44,7 @@ Lessons 01–10 accept positive multiples of 16 for both widths, `1 ≤ E ≤ 25
 ## What is inside a replay?
 
 1. Flatten a route as `r = token × S + slot`. Count IDs in `[0,E)`, group their route IDs by expert and describe each tile with `(expert, first, rows)`. Duplicate choices retain their own slots. Negative and oversized IDs contribute zero.
-2. Starting at lesson 03, rebuild the scale lookup from both vectors of global multipliers. Weight rows stay in the original packed layout.
+2. Rebuild the scale lookup from both vectors of global multipliers on each replay. Two sets of E banks cost 2 MiB at E = 256. Weight rows stay in the original packed layout.
 3. Gather `x[r // S]`. Accumulate the gate and up projections in FP32, round each to BF16, round SiLU to BF16, then round its product with up to BF16. Store that activation at the compact sorted row.
 4. Accumulate down in FP32, multiply by `topk_weights.flatten()[r]` once and round to BF16. Write `parts[r]`.
 5. Sum the original slots in FP32 and round once to BF16. The valid-route count lets the reducer skip ID tests when every route is valid.

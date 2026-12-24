@@ -1,6 +1,6 @@
-# 03 · Build a palette for each expert
+# 03 · Share gate/up loads before the expert lookup
 
-The same scale byte appears in many rows. Once an expert's multiplier is known, all eight scaled magnitudes for that byte can be rounded to BF16 once and reused across output tiles.
+Lanes 3 and 19 need the same gate/up column. Let each fetch half of a K128 weight window and exchange packed words before the lookup. Both lanes read all eight scale keys. Once an expert's multiplier is known, all eight scaled magnitudes for that byte can be rounded to BF16 once and reused across output tiles.
 
 Start from [02 · wide loads](../02-wide-loads/README.md). The [input contract](../README.md#one-launcher-throughout) and the [NVFP4 format guide](../../../../../14-quantized-matmul/nvfp4/format/README.md) give the packing and rounding rules.
 
@@ -31,7 +31,18 @@ fx.copy(fx.make_copy_atom(fx.UniversalCopy128b(), fx.Int32), registers, dest)
 
 ## Read the scaled weight
 
-Lanes 3 and 19 read the scale byte for group 10. In `_decode_word` the three low bits of each nibble index the low and high byte arrays with `_permute`. XOR the sign into the high byte, then interleave the two bytes. Code 2 selects 0.5, code 6 selects 2, and the negative down code `0xC` flips the sign of magnitude 1. Feed the decoded rows to WMMA and store the activation at `[3,3]`.
+For gate/up at block 1, the K128 window spans bytes 64–127. Lane 3 reads the first 32 bytes and lane 19 reads the last 32. Both read the same eight scale keys for groups 8–15.
+
+```python
+window = block * 2 + lane // MMA
+partner = fx.shuffle_xor(words[i], MMA, WAVE)
+joined[i] = (lane < MMA).select(words[i], partner)
+joined[i + STEPS] = (lane < MMA).select(partner, words[i])
+```
+
+The XOR mask 16 pairs lanes 3 and 19. Each assembles the same 16 packed words. Group 10 is at step 2 of this window, so both lanes find byte 81 in the half supplied by lane 3. Down keeps its private K32 loads. When H is indivisible by 128 or I by 32, the affected projection falls back to a private K16 group.
+
+Both lanes use the same key for group 10. In `_decode_word` the three low bits of each nibble index the low and high byte arrays with `_permute`. XOR the sign into the high byte, then interleave the two bytes. Code 2 selects 0.5, code 6 selects 2, and the negative down code `0xC` flips the sign of magnitude 1. Feed the decoded rows to WMMA and store the activation at `[3,3]`.
 
 ## Check the launch and result
 
@@ -41,9 +52,9 @@ Gate and up give 1 and 4. Rounding SiLU(1) to BF16 gives 0.73046875, so the acti
 
 ## Measure the change
 
-On `decode-m64-p50` (64 tokens), the median went from **5,420.7 to 3,956.2 µs** against [02 · wide loads](../02-wide-loads/README.md), a 1.370× speedup. The gain across the 12 declared inputs ranged from 1.153× to 1.667×. The closest paired result was 12/12 wins.
+On `decode-m64-p50` (64 tokens), median latency fell from **4,391.5 to 3,423.1 µs** compared with lesson 02. Across the 12 inputs the speedup ranged from 1.058–1.345×. The closest case had 12/12 paired wins.
 
-At 64 tokens, gate/up instruction count dropped from 308.1 to 82.0 million, the register count fell to 128 VGPRs and the scratch allocation disappeared. At 256 experts rebuilding both planes writes 2 MiB per replay. For a single token only eight experts use that table.
+Compared with the [previous version of this lesson](../../../../../../../experiments/nvfp4-moe-rdna3/results/palette.csv), the median latency reduction across the 12 cases was **17.7%**. The 64-token case went from 3,999.4 to 3,423.1 µs. The previous version already used the palette. The difference here comes from how the kernel fetches packed weights.
 
 These are complete GPU graph replays on Radeon 8060S (`gfx1151`) with FlyDSL 0.4.1. The [case table and profiler notes](../results/README.md) use recorded Qwen4-35B-A3B routes and coefficients with seeded NVFP4 weights and BF16 hidden states. [Raw run](../../../../../../../experiments/nvfp4-moe-rdna3/results/lessonsA.json) · [Reproduce](../../../../../../../experiments/nvfp4-moe-rdna3/README.md)
 

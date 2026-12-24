@@ -124,7 +124,7 @@ Continue to [15 · BF16 MoE](lessons/01-gpu-programming/15-bf16-moe/README.md) f
 
 For one standalone expert launcher, use [BF16 integrated dispatch](lessons/01-gpu-programming/15-bf16-moe/07-integrated-dispatch/README.md) or [NVFP4 integrated dispatch](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/11-integrated-dispatch/README.md). Both expose `select_config` and an optional `config=` override. [Replay one changed slot](experiments/moe-integrated-dispatch/README.md) to see how the GPU handles a different expert count inside the same graph.
 
-[17 · Quantized MoE](lessons/01-gpu-programming/17-quantized-moe/README.md) combines NVFP4 weight decoding with expert ownership. Trace one slot into a grouped projection, then compare packed dots and shared WMMA tiles on [replayed Qwen4 routing](experiments/nvfp4-moe-rdna3/README.md).
+[17 · Quantized MoE](lessons/01-gpu-programming/17-quantized-moe/README.md) combines NVFP4 weight decoding with expert ownership. [Decode selected expert weights](lessons/01-gpu-programming/17-quantized-moe/nvfp4/format/README.md), [measure their use in a routed dot](experiments/nvfp4-moe-format/README.md), then compare packed dots and shared WMMA tiles on [replayed Qwen4 routing](experiments/nvfp4-moe-rdna3/README.md).
 
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/00-naive/practice.py

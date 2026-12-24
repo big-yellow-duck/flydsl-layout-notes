@@ -547,7 +547,9 @@ def _project_impl(
     # K group j spans 16 activations, eight checkpoint bytes and one scale.
     a_groups = fx.flat_divide(a, (1, MMA))
     STEPS = WIDTH if K % (MMA * WIDTH) == 0 else 1
-    groups = fx.flat_divide(packed, (1, 1, 8 * STEPS))
+    SHARED = PAIR and STEPS >= 4
+    BYTES = (4 if SHARED else 8) * STEPS
+    groups = fx.flat_divide(packed, (1, 1, BYTES))
     scales_view = fx.flat_divide(scales, (1, 1, STEPS))
     load_a = fx.make_copy_atom(
         fx.UniversalCopy128b() if ALIGNED else fx.UniversalCopy16b(), fx.BFloat16
@@ -559,9 +561,7 @@ def _project_impl(
         fx.Uint8,
     )
     load_s = fx.make_copy_atom(
-        (fx.UniversalCopy32b() if STEPS == 4 else fx.UniversalCopy16b())
-        if ALIGNED and STEPS > 1
-        else fx.UniversalCopy8b(),
+        fx.UniversalCopy(8 * STEPS) if ALIGNED and STEPS > 1 else fx.UniversalCopy8b(),
         fx.Uint8,
     )
     lane = fx.thread_idx.x
@@ -587,10 +587,23 @@ def _project_impl(
     ELEMENTS = fx.size(owned.layout).to_py_value()
 
     def read_group(expert, column, block, octets, codes):
-        source = fx.slice(groups, (0, 0, None, expert, column, block))
-        fx.copy(load_w, source, octets)
+        # Each lane reads one half of the window. Both need every scale.
+        window = block * 2 + lane // MMA if SHARED else block
+        source = fx.slice(groups, (0, 0, None, expert, column, window))
         src = fx.slice(scales_view, (0, 0, None, expert, column, block))
         fx.copy(load_s, src, codes)
+        if fx.const_expr(SHARED):
+            local = fx.make_rmem_tensor(BYTES, fx.Uint8)
+            fx.copy(load_w, source, local)
+            words = local.load().bitcast(fx.Uint32)
+            joined = fx.make_rmem_tensor(2 * STEPS, fx.Uint32)
+            for i in fx.range_constexpr(STEPS):
+                partner = fx.shuffle_xor(words[i], MMA, WAVE)
+                joined[i] = (lane < MMA).select(words[i], partner)
+                joined[i + STEPS] = (lane < MMA).select(partner, words[i])
+            octets.store(joined.load().bitcast(fx.Uint8))
+        else:
+            fx.copy(load_w, source, octets)
 
     palette_rows = fx.flat_divide(palette, (1, 1, 4))
     load_palette = fx.make_copy_atom(fx.UniversalCopy128b(), fx.Int32)
@@ -736,9 +749,6 @@ def moe_nvfp4(
     if table.data_ptr() % 16:
         raise ValueError("palette must be 16-byte aligned")
     capacity = tiles.shape[0]
-    # The extra outstanding loads cover latency on short calls. A large
-    # prefill is more sensitive to the register cost of a wider window.
-    width = 4 if R <= 4096 else 2
     with torch.cuda.device(x.device):
         stream = fx.Stream(torch.cuda.current_stream(x.device))
         if R <= 1024:
@@ -776,10 +786,10 @@ def moe_nvfp4(
             H,
             TOP_K,
             True,
-            width,
+            8,
             x.data_ptr() % 16 == 0
             and w1.data_ptr() % 16 == 0
-            and s1.data_ptr() % 4 == 0,
+            and s1.data_ptr() % 8 == 0,
             capacity,
             stream,
         )
@@ -797,10 +807,10 @@ def moe_nvfp4(
             I,
             TOP_K,
             False,
-            width,
+            2,
             act.data_ptr() % 16 == 0
             and w2.data_ptr() % 16 == 0
-            and s2.data_ptr() % 4 == 0,
+            and s2.data_ptr() % 2 == 0,
             capacity,
             stream,
         )

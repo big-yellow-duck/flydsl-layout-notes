@@ -28,29 +28,29 @@ input_row = _input_row(sorted_ids[position], TOP_K)
 
 Inside the last tile all input lanes repeat position 3 to keep the WMMA fragment full. Integer division takes route 0 back to token 0. Only live output rows store. The workgroup owning this tile and columns 0–15 has linear ID `2 × 16 = 32`.
 
-## Load one K16 group
+## Decode two K16 groups from one window
 
-`fx.flat_divide(packed, (1,1,8))` gives each group eight bytes. Gate channel 3 starts at byte `(2 × 512 + 3) × 128`. Adding 81 gives absolute byte **131537**. Its scale sits at byte `(2 × 512 + 3) × 16 + 10 = 16442`. Lanes 3 and 19 supply the same column to the wave32 WMMA.
+[Format lesson 06](../../format/06-route-palettes/README.md) prepares a 16-byte record for each possible scale byte. Here each expert owns one bank for gate/up and another for down. This lets multiple routes reuse the rounded BF16 magnitudes. The checkpoint stays packed.
+
+For K divisible by 32, `fx.flat_divide(packed, (1, 1, 16))` groups two K16 steps. Block 5 contains bytes 80–95 and scale keys 10–11. K163 falls in step 0 at byte 81. Gate channel 3 starts at byte `(2 × 512 + 3) × 128`. Adding 81 gives absolute byte **131537**. Its scale sits at byte `(2 × 512 + 3) × 16 + 10 = 16442`. For an odd number of groups, use one group per window throughout.
 
 ```python
-source = fx.slice(groups, (0, 0, None, expert, column, stage))
-fx.copy(load_w, source, octets)
-scale = _decode_e4m3_scale(scales[expert, column, stage]) * factor
+palette_rows = fx.flat_divide(palette, (1, 1, 4))
+key = fx.Int32(codes[step]) & 255
+source = fx.slice(palette_rows, (0, 0, None, expert, key, 0))
 ```
 
-Decode each nibble, multiply by `scale` and convert to BF16. `fx.gemm(atom, result, a_reg, b_reg, result)` updates the FP32 accumulator. A second accumulator consumes the up row. Store their activation at `activated[3,3]`. Down reads this compact row, restores `route = sorted_ids[3]` and writes `parts[0,5]`. The reducer visits the two original slots in order.
+Lanes 3 and 19 supply the same column to wave32 WMMA. Each copies four words from that record. For each packed word, `_decode_word` selects the low and high BF16 bytes by magnitude and restores the nibble sign. `fx.gemm(atom, result, a_reg, b_reg, result)` updates the FP32 accumulator. A second accumulator consumes the up row. Store their activation at `activated[3,3]`. Down reads this compact row, restores `route = sorted_ids[3]` and writes `parts[0,5]`. The reducer visits the two original slots in order.
 
 ## Check the launch and result
 
-A single workgroup of 256 threads sorts the four routes by expert. Three 16-row tiles and 16 output-column tiles give 48 one-wave workgroups per projection. The reducer uses a `(2,2)` grid of 128 threads.
+A single workgroup of 256 threads sorts the four routes by expert. Three 16-row tiles and 16 output-column tiles give 48 one-wave workgroups per projection. The reducer uses a `(2,2)` grid of 128 threads. One palette launch uses six workgroups of 256 threads for the three experts and two projections.
 
 Gate and up give 1 and 4. Rounding SiLU(1) to BF16 gives 0.73046875, so the activation at channel 3 is **2.921875**. The high nibble of `w2[2,5,1] = 0xC0` gives weight −1 after scaling. Applying the slot coefficient 0.75 and rounding yields −2.1875. Expert 0 contributes +0.73046875 from slot 1. The final BF16 sum is **`out[0,5] = -1.453125`**. The second token gives `out[1,5] = 14.0625`.
 
 ## Measure the change
 
-On `decode-m64-p50` (64 tokens, 170 active experts) this starting point took **14,296.7 µs** per routed layer, the median of 12 rounds. It sets the baseline for all 12 common cases.
-
-At 64 tokens the profiler estimated 4,958 MiB of gate/up fetches. The 170 active experts have just 191.25 MiB of unique gate/up checkpoint rows and scales. Small strided requests are a useful place to start tuning.
+Compared with the [previous version of this lesson](../../../../../../../experiments/nvfp4-moe-rdna3/results/palette.csv), the median latency reduction across the 12 cases was **45.3%**. The 64-token case went from 13,665.1 to 7,569.3 µs. The change includes both the prepared lookup and the two-group load.
 
 These are complete GPU graph replays on Radeon 8060S (`gfx1151`) with FlyDSL 0.4.1. The [case table and profiler notes](../results/README.md) use recorded Qwen4-35B-A3B routes and coefficients with seeded NVFP4 weights and BF16 hidden states. [Raw run](../../../../../../../experiments/nvfp4-moe-rdna3/results/lessonsA.json) · [Reproduce](../../../../../../../experiments/nvfp4-moe-rdna3/README.md)
 

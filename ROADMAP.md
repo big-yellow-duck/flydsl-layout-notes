@@ -191,7 +191,8 @@ Verify outputs and state or cache updates before timing. Run each path from the 
 
 | Track | What to measure |
 | --- | --- |
-| [Common path](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/README.md) | Start with packed WMMA, widen K loads, build per-expert palettes and share packed data between half waves. |
+| [Expert formats](lessons/01-gpu-programming/17-quantized-moe/nvfp4/format/README.md) | Decode one, two and four weights per lane. [Feed a routed dot](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/format/README.md) and check the [20-case progression](experiments/nvfp4-moe-format/README.md). |
+| [Common path](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/README.md) | Apply the format 06 lookup to packed WMMA, widen gate/up loads and share packed data between half waves in both projections. |
 | [Decode](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/decode/README.md) | Split K across lanes, restrict palette work for short calls and size the two projection grids independently. |
 | [Prefill](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/prefil/README.md) | Share decoded weights across row bands and compare shared-memory staging on long prompts. |
 | [11 · Integrated dispatch](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/11-integrated-dispatch/README.md) | Choose among six schedules and inspect a live switch from four-row dots to WMMA. Verify [paired replays](experiments/moe-integrated-dispatch/README.md) against each selected standalone path. |

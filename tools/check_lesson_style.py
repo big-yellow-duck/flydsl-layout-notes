@@ -48,7 +48,12 @@ def kernels(tree):
     ]
 
 
+FIXED_MXFP4 = {"_matmul_pipeline", "_matmul_general", "_gemv_mxfp4_dot2"}
+
+
 def kernel_api(kernel, functions):
+    if kernel.name in FIXED_MXFP4 and "matmul_mxfp4_repacked" in functions:
+        return "matmul_mxfp4_repacked", "_launch"
     # The LDS tuning lesson uses the WMMA backend directly with a required
     # output buffer. Its solve() checks all three layouts against a reference.
     if kernel.name == "_rdna3_nvfp4_wmma" and "packed_wmma" in functions:
@@ -324,6 +329,21 @@ def public_api_checks():
                 b = b.T.contiguous().T
             args = (a, b)
             reference = (a_cpu.float() @ b_cpu.float()).bfloat16()
+        elif operation in ("decode_experts", "project_experts"):
+            # Expert 1 uses scale 2 and factor 0.5. Route 1 is masked.
+            args = (
+                torch.full((2, 3, 8), 0xD2, dtype=torch.uint8, device="cuda"),
+                torch.full((2, 3, 1), 0x40, dtype=torch.uint8, device="cuda"),
+                torch.tensor([0.25, 0.5], device="cuda"),
+                torch.tensor([1, -1, 0], dtype=torch.int32, device="cuda"),
+            )
+            pair = torch.tensor([1.0, -3.0]).repeat(3, 8)
+            reference = torch.stack((pair, pair * 0, pair * 0.5)).bfloat16()
+            if operation == "project_experts":
+                activations = torch.zeros((3, 16), dtype=torch.bfloat16, device="cuda")
+                activations[:, :2] = 1
+                args = (*args, activations)
+                reference = reference[:, :, :2].float().sum(-1)
         elif operation in ("moe_bf16", "moe_nvfp4"):
             inputs = module["trace_inputs"]()
             args = tuple(tensor.cuda() for tensor in inputs)
@@ -397,17 +417,19 @@ def public_api_checks():
             "matmul_mxfp4_lanes",
         ):
             m, n, k = 17, 19, 32
+            if kernel.name in FIXED_MXFP4:
+                m, n, k = module["M"], module["N"], module["K"]
             dtype = torch.float8_e4m3fn if "w4a8" in path.parts else torch.bfloat16
             a = torch.ones((m, k), device="cuda").to(dtype)
             packed = torch.full((n, k // 2), 0x21, device="cuda", dtype=torch.uint8)
-            scales = torch.full((n, 1), 127, device="cuda", dtype=torch.uint8)
+            scales = torch.full((n, k // 32), 127, device="cuda", dtype=torch.uint8)
             if operation == "matmul_mxfp4_lanes":
                 args = (a, module["prepare_lane_weights"](packed, scales))
             elif operation == "matmul_mxfp4_repacked":
                 args = (a, module["repack_mxfp4_weights"](packed, scales))
             else:
                 args = (a, packed, scales)
-            reference = torch.full((m, n), 24.0, dtype=torch.bfloat16)
+            reference = torch.full((m, n), 0.75 * k, dtype=torch.bfloat16)
         elif operation in ("matmul_mxfp4_w4a16", "matmul_mxfp4_w4a8"):
             shape = (32, 1024, 8192)
             m, n, k = shape

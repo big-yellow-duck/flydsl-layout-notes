@@ -462,29 +462,62 @@ def _decode_e4m3_scale(b_scale_byte):
     return bits.bitcast(fx.Float32)
 
 
-def _lookup_e2m1_magnitudes(b_packed_word):
-    # Each byte holds bits 29:22 of the unscaled FP32 magnitude.
-    low, high = fx.Uint32(0xFFFEFC00), fx.Uint32(0x03020100)
-    even_codes = b_packed_word & 0x07070707
-    odd_codes = (b_packed_word >> 4) & 0x07070707
-    return (
-        fx.Uint32(fx.rocdl.perm_b32(high, low, even_codes)),
-        fx.Uint32(fx.rocdl.perm_b32(high, low, odd_codes)),
+@flyc.kernel
+def _palette_impl(
+    g1: fx.Tensor,
+    g2: fx.Tensor,
+    table: fx.Tensor,
+    E: fx.Constexpr,
+):
+    # One lane prepares a lookup row for one scale byte.
+    expert = fx.block_idx.x % E
+    key = fx.thread_idx.x
+    scale = _decode_e4m3_scale(key)
+    factor = (fx.block_idx.x < E).select(g1[expert], g2[expert])
+    level = scale * factor
+    values = fx.make_rmem_tensor(8, fx.BFloat16)
+    levels = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
+    for i in fx.range_constexpr(8):
+        values[i] = (level * levels[i]).to(fx.BFloat16)
+    pairs = values.load().bitcast(fx.Uint32)
+    registers = fx.make_rmem_tensor(4, fx.Int32)
+    for j in fx.range_constexpr(2):
+        low = _permute(pairs[2 * j + 1], pairs[2 * j], 0x06040200)
+        high = _permute(pairs[2 * j + 1], pairs[2 * j], 0x07050301)
+        registers[j] = low.bitcast(fx.Int32)
+        registers[j + 2] = high.bitcast(fx.Int32)
+    rows = fx.flat_divide(table, (1, 1, 4))
+    dest = fx.slice(rows, (0, 0, None, fx.block_idx.x, key, 0))
+    fx.copy(fx.make_copy_atom(fx.UniversalCopy128b(), fx.Int32), registers, dest)
+
+
+@flyc.jit
+def _launch_palette_impl(
+    g1: fx.Tensor, g2: fx.Tensor, table: fx.Tensor, E: fx.Constexpr, stream: fx.Stream
+):
+    _palette_impl(g1, g2, table, E).launch(
+        grid=(2 * E, 1, 1), block=(256, 1, 1), stream=stream
     )
 
 
-def _decode_e2m1_lookup(code, magnitude_byte):
-    # The byte supplies FP32 bits 29:22. Code bits 3 and 2 supply the
-    # sign and the top exponent bit, respectively.
-    bits = (magnitude_byte.to(fx.Uint32) << 22) | ((code & 12) << 28)
-    return bits.bitcast(fx.Float32)
+def _permute(hi, lo, selector):
+    return fx.Uint32(
+        fx.rocdl.perm_b32(fx.Uint32(hi), fx.Uint32(lo), fx.Uint32(selector))
+    )
 
 
-def _lookup_weight(word, even_magnitudes, odd_magnitudes, value_id):
-    code = (word >> (value_id * 4)) & 15
-    magnitudes = even_magnitudes if value_id % 2 == 0 else odd_magnitudes
-    magnitude_byte = (magnitudes >> (8 * (value_id // 2))) & 255
-    return _decode_e2m1_lookup(code, magnitude_byte)
+def _decode_word(word, palette):
+    # Interleave the two nibble streams into selectors for four adjacent K.
+    decoded = fx.make_rmem_tensor(4, fx.Uint32)
+    for half in fx.range_constexpr(2):
+        codes = _permute(word >> 4, word, 0x05010400 + half * 0x02020202)
+        indices = codes & 0x07070707
+        low = _permute(palette[1], palette[0], indices)
+        signs = (codes << 4) & 0x80808080
+        high = _permute(palette[3], palette[2], indices) ^ signs
+        decoded[2 * half] = _permute(high, low, 0x05010400)
+        decoded[2 * half + 1] = _permute(high, low, 0x07030602)
+    return decoded.load().bitcast(fx.BFloat16)
 
 
 def _input_row(route, slots):
@@ -497,7 +530,7 @@ def _project_impl(
     a: fx.Tensor,
     packed: fx.Tensor,
     scales: fx.Tensor,
-    factors: fx.Tensor,
+    palette: fx.Tensor,
     weights: fx.Tensor,
     sorted_ids: fx.Tensor,
     tiles: fx.Tensor,
@@ -511,12 +544,21 @@ def _project_impl(
 ):
     # K group j spans 16 activations, eight checkpoint bytes and one scale.
     a_groups = fx.flat_divide(a, (1, MMA))
-    groups = fx.flat_divide(packed, (1, 1, 8))
+    STEPS = 2 if K % (2 * MMA) == 0 else 1
+    groups = fx.flat_divide(packed, (1, 1, 8 * STEPS))
+    scales_view = fx.flat_divide(scales, (1, 1, STEPS))
     load_a = fx.make_copy_atom(
         fx.UniversalCopy128b() if ALIGNED else fx.UniversalCopy16b(), fx.BFloat16
     )
     load_w = fx.make_copy_atom(
-        fx.UniversalCopy64b() if ALIGNED else fx.UniversalCopy8b(), fx.Uint8
+        (fx.UniversalCopy128b() if STEPS > 1 else fx.UniversalCopy64b())
+        if ALIGNED
+        else fx.UniversalCopy8b(),
+        fx.Uint8,
+    )
+    load_s = fx.make_copy_atom(
+        fx.UniversalCopy(8 * STEPS) if ALIGNED and STEPS > 1 else fx.UniversalCopy8b(),
+        fx.Uint8,
     )
     lane = fx.thread_idx.x
     tile = fx.block_idx.x // (N // MMA)
@@ -540,24 +582,32 @@ def _project_impl(
     up_values = c_copy.retile(up_accum)
     ELEMENTS = fx.size(owned.layout).to_py_value()
 
-    def project_group(expert, column, stage, factor, result):
-        octets = fx.make_rmem_tensor(8, fx.Uint8)
-        source = fx.slice(groups, (0, 0, None, expert, column, stage))
+    def read_group(expert, column, block, octets, codes):
+        source = fx.slice(groups, (0, 0, None, expert, column, block))
         fx.copy(load_w, source, octets)
+        src = fx.slice(scales_view, (0, 0, None, expert, column, block))
+        fx.copy(load_s, src, codes)
+
+    palette_rows = fx.flat_divide(palette, (1, 1, 4))
+    load_palette = fx.make_copy_atom(fx.UniversalCopy128b(), fx.Int32)
+
+    def project_group(octets, codes, step, expert, result):
         words = octets.load().bitcast(fx.Uint32)
-        scale = _decode_e4m3_scale(scales[expert, column, stage]) * factor
+        key = fx.Int32(codes[step]) & 255
+        source = fx.slice(palette_rows, (0, 0, None, expert, key, 0))
+        entry = fx.make_rmem_tensor(4, fx.Int32)
+        fx.copy(load_palette, source, entry)
+        values = entry.load().bitcast(fx.Uint32)
         for word in fx.range_constexpr(2):
-            even, odd = _lookup_e2m1_magnitudes(words[word])
+            decoded = _decode_word(words[step * 2 + word], values)
             for offset in fx.range_constexpr(8):
-                value = _lookup_weight(words[word], even, odd, offset)
-                b_reg[8 * word + offset] = (value * scale).to(fx.BFloat16)
+                b_reg[8 * word + offset] = decoded[offset]
         fx.gemm(atom, result, a_reg, b_reg, result)
 
     if tile < total[0]:
         expert = tiles[tile, 0]
         first = tiles[tile, 1]
         rows = tiles[tile, 2]
-        factor = factors[expert]
         column = n_base + lane % MMA
         # Repeat the final valid row in any padding lanes. Mask their stores.
         position = first + fx.min(lane % MMA, rows - 1)
@@ -567,15 +617,24 @@ def _project_impl(
             input_row = position
         accum.fill(0)
         up_accum.fill(0)
-        for stage in range(K // MMA):
-            gathered = fx.make_rmem_tensor(MMA, fx.BFloat16)
-            src = fx.slice(a_groups, (0, None, input_row, stage))
-            fx.copy(load_a, src, gathered)
-            for j in fx.range_constexpr(MMA):
-                a_reg[j] = gathered[j]
-            project_group(expert, column, stage, factor, accum)
+        main = fx.make_rmem_tensor(8 * STEPS, fx.Uint8)
+        codes = fx.make_rmem_tensor(STEPS, fx.Uint8)
+        up_data = fx.make_rmem_tensor(8 * STEPS, fx.Uint8)
+        up_codes = fx.make_rmem_tensor(STEPS, fx.Uint8)
+        for block in range(K // (MMA * STEPS)):
+            read_group(expert, column, block, main, codes)
             if fx.const_expr(PAIR):
-                project_group(expert, column + N, stage, factor, up_accum)
+                read_group(expert, column + N, block, up_data, up_codes)
+            for step in fx.range_constexpr(STEPS):
+                stage = block * STEPS + step
+                gathered = fx.make_rmem_tensor(MMA, fx.BFloat16)
+                src = fx.slice(a_groups, (0, None, input_row, stage))
+                fx.copy(load_a, src, gathered)
+                for j in fx.range_constexpr(MMA):
+                    a_reg[j] = gathered[j]
+                project_group(main, codes, step, expert, accum)
+                if fx.const_expr(PAIR):
+                    project_group(up_data, up_codes, step, expert, up_accum)
 
         for element in fx.range_constexpr(ELEMENTS):
             row = fx.get_scalar(owned[element][0])
@@ -597,7 +656,7 @@ def _launch_project_impl(
     a: fx.Tensor,
     packed: fx.Tensor,
     scales: fx.Tensor,
-    factors: fx.Tensor,
+    palette: fx.Tensor,
     weights: fx.Tensor,
     sorted_ids: fx.Tensor,
     tiles: fx.Tensor,
@@ -615,7 +674,7 @@ def _launch_project_impl(
         a,
         packed,
         scales,
-        factors,
+        palette,
         weights,
         sorted_ids,
         tiles,
@@ -638,6 +697,7 @@ def _workspace_spec(shape):
         ("sorted_ids", (routes,), torch.int32),
         ("tiles", (tile_capacity(routes, experts, MMA), 3), torch.int32),
         ("total", (2,), torch.int32),
+        ("palette", (2 * experts, 256, 4), torch.int32),
     ]
     if routes > 1024:
         spec.extend(
@@ -666,7 +726,9 @@ def moe_nvfp4(
     if max(R * H, R * I, w1.numel(), w2.numel()) >= 2**31:
         raise ValueError("The lesson uses signed 32-bit element indices")
     storage = scratch(_workspace_spec(shape), x.device, workspace, buffers)
-    act, parts, ids, tiles, total = storage[:5]
+    act, parts, ids, tiles, total, table = storage[:6]
+    if table.data_ptr() % 16:
+        raise ValueError("palette must be 16-byte aligned")
     capacity = tiles.shape[0]
     with torch.cuda.device(x.device):
         stream = fx.Stream(torch.cuda.current_stream(x.device))
@@ -676,7 +738,7 @@ def moe_nvfp4(
                 topk_ids.view(-1), ids, tiles, total, R, E, MMA, threads, stream
             )
         else:
-            counts, offsets, cursors = storage[5:]
+            counts, offsets, cursors = storage[6:]
             _launch_worklist_impl(
                 topk_ids.view(-1),
                 counts,
@@ -690,11 +752,12 @@ def moe_nvfp4(
                 MMA,
                 stream,
             )
+        _launch_palette_impl(g1, g2, table, E, stream)
         _launch_project_impl(
             x,
             w1,
             s1,
-            g1,
+            table[:E],
             topk_weights.view(-1),
             ids,
             tiles,
@@ -704,7 +767,9 @@ def moe_nvfp4(
             H,
             TOP_K,
             True,
-            x.data_ptr() % 16 == 0 and w1.data_ptr() % 8 == 0,
+            x.data_ptr() % 16 == 0
+            and w1.data_ptr() % 16 == 0
+            and s1.data_ptr() % 2 == 0,
             capacity,
             stream,
         )
@@ -712,7 +777,7 @@ def moe_nvfp4(
             act,
             w2,
             s2,
-            g2,
+            table[E:],
             topk_weights.view(-1),
             ids,
             tiles,
@@ -722,7 +787,9 @@ def moe_nvfp4(
             I,
             TOP_K,
             False,
-            act.data_ptr() % 16 == 0 and w2.data_ptr() % 8 == 0,
+            act.data_ptr() % 16 == 0
+            and w2.data_ptr() % 16 == 0
+            and s2.data_ptr() % 2 == 0,
             capacity,
             stream,
         )

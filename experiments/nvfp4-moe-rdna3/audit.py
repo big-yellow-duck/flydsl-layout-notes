@@ -21,6 +21,7 @@ import replay
 
 HERE = Path(__file__).resolve().parent
 RESULTS = HERE / "results"
+UPDATED = ("01", "02", "03")
 RUNS = (
     ("lessonsA", "01", "02"),
     ("lessonsA", "02", "03"),
@@ -41,6 +42,23 @@ RUNS = (
     ("p9", "prefil/08", "prefil/09"),
     ("p10final", "prefil/09", "prefil/10"),
 )
+
+
+def baseline_digests():
+    with tarfile.open(RESULTS / "palette-trials.tar.xz", "r:xz") as tar:
+        original = json.load(tar.extractfile("original/lessonsA.json"))
+        digests = {}
+        for label in UPDATED:
+            source = tar.extractfile(f"baseline/old{label}.py").read()
+            digests[label] = hashlib.sha256(source).hexdigest()
+            assert digests[label] == original["sources"][label]
+        for path in tar.getnames():
+            if path.startswith("trials/"):
+                trial = json.load(tar.extractfile(path))
+                for digest in trial["sources"].values():
+                    source = tar.extractfile(f"sources/{digest}.py").read()
+                    assert hashlib.sha256(source).hexdigest() == digest, path
+        return digests
 
 
 def report(name, compressed=False):
@@ -66,7 +84,21 @@ def report(name, compressed=False):
         assert set(data["sources"]) == expected
     else:
         assert set(data["sources"]) == set(data["args"]["variants"])
+    if name == "lessonsA":
+        assert data["args"]["cases"] == list(compare.CASES)
+        assert data["args"]["variants"] == [
+            *("old" + k for k in UPDATED),
+            *UPDATED,
+            "04",
+        ]
+        for label, digest in baseline_digests().items():
+            assert data["sources"]["old" + label] == digest
     for label, digest in data["sources"].items():
+        if name == "lessonsA" and label.startswith("old"):
+            continue
+        # The extended run used the trial name before installation as 03.
+        if name == "long-windows" and label == "hw82":
+            label = "03"
         assert compare.digest(compare.module_path(label)) == digest, (name, label)
     return data
 
@@ -183,8 +215,13 @@ def row_work(counts, lesson):
     }
 
 
-def promotions():
-    for run, old, new in RUNS:
+def palette_table():
+    for row in promotions(("lessonsA", "old" + k, k) for k in UPDATED):
+        yield {**row, "saved_pct": round(100 * (1 - row["new_us"] / row["old_us"]), 3)}
+
+
+def promotions(runs=RUNS):
+    for run, old, new in runs:
         data = report(run)
         args = data["args"]
         assert not (args["quick"] or args["hot"] or args["profile"])
@@ -393,13 +430,18 @@ def verify_profiles(tar):
         rows = list(csv.DictReader(stream))
     rebuilt = []
     observed = set()
+    original = baseline_digests()
     with tempfile.TemporaryDirectory() as directory:
         packets = Path(directory) / "dispatch.csv"
         for run in dict.fromkeys(row["run"] for row in rows):
             data = json.load(tar.extractfile(f"reports/{run}.json"))
             assert data["args"]["profile"] > 0
             for label, digest in data["sources"].items():
-                assert compare.digest(compare.module_path(label)) == digest
+                # These packets predate the palette and load-width changes.
+                if label in original:
+                    assert original[label] == digest
+                else:
+                    assert compare.digest(compare.module_path(label)) == digest
                 observed.add(label)
             packets.write_bytes(tar.extractfile(f"counters/{run}.csv").read())
             for dispatch in counters.summarize(data, packets):
@@ -432,6 +474,7 @@ def main():
         p.error("Run Python with assertions enabled")
     for filename, source in (
         ("promotions", promotions),
+        ("palette", palette_table),
         ("replays", replay_table),
         ("choices", choice_table),
         ("progression", progression_table),
@@ -446,6 +489,10 @@ def main():
             path.write_text(output.getvalue())
         assert path.read_text() == output.getvalue(), path
         print(filename, len(rows))
+    extended = (("long-windows", "02", "hw82"), ("long-windows", "hw82", "04"))
+    rows = list(promotions(extended))
+    assert len(rows) == 6 and {r["case"] for r in rows} == {"m1224", "p8k", "p8h"}
+    assert all(r["rounds"] == 40 for r in rows)
     verify_files()
     verify_controls()
     print("Recorded checks and sources agree.")
