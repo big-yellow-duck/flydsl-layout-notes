@@ -1,4 +1,4 @@
-"""Draw the two integration exercises and their one-slot replay examples."""
+"""Draw the integrated dispatch and prefill replay exercises."""
 
 from draw_lesson_visuals import BLUE, GOLD, GRAY, PURPLE, TEAL, Diagram
 from draw_nvfp4_moe import row, three
@@ -141,6 +141,89 @@ def nvfp4():
     d.save(f"{NV}/result")
 
 
+def prefill():
+    """Trace a single replay edit through the two prefill schedules."""
+    path = NV.rsplit("/", 1)[0] + "/12-prefill-row-reuse"
+    d = Diagram(500, "MEDIUM · One fewer route removes a 16-row band")
+    d.text(
+        32,
+        69,
+        "Each expert owns a contiguous range in the compact activation table.",
+        19,
+    )
+    row(
+        d,
+        110,
+        ["Expert 0 · 130 rows", "Expert 1 · 65 rows", "Expert 2 · 65 rows"],
+        [BLUE, PURPLE, TEAL],
+    )
+    row(d, 162, ["48 + 48 + 34", "48 + 17", "48 + 17"], [BLUE, PURPLE, TEAL])
+    d.text(
+        32,
+        237,
+        "Move token 0, slot 0 from expert 2 to expert 1. Follow the last descriptor.",
+        19,
+    )
+    for j, (left, first, live) in enumerate([("Before", 243, 17), ("After", 244, 16)]):
+        y = 290 + 69 * j
+        d.text(32, y + 12, left, 19)
+        d.text(126, y + 12, f"tiles[6] = [2, {first}, {live}]", 18)
+        for band in range(3):
+            x = 362 + band * 151
+            count = max(0, min(16, live - 16 * band))
+            d.box(x, y, 143, 48, GRAY)
+            if count:
+                d.box(x, y, 143 * count / 16, 48, TEAL if count == 16 else GOLD)
+            d.text(x + 16, y + 12, f"{count} live" if count else "Skipped", 17)
+        d.text(826, y + 12, f"{32 - 16 * j} rows", 18)
+    d.text(
+        32,
+        448,
+        "Each K step decodes gate and up once per wave. All active row bands reuse them.",
+        19,
+    )
+    d.save(f"{path}/bands")
+
+    d = Diagram(519, "LONG · Stage one weight panel for four wave rows")
+    d.text(
+        32,
+        70,
+        "260 route slots across 3 experts fit the 128-row rule. Follow expert 2.",
+        19,
+    )
+    row(
+        d,
+        114,
+        ["Gate/up tile", "64 output channels", "4 × 2 waves", "256 threads"],
+        [BLUE, BLUE, PURPLE, PURPLE],
+    )
+    d.text(
+        32,
+        191,
+        "Each row group has two waves. They cover channels 0–31 and 32–63 in this tile.",
+        18,
+    )
+    for row_id in range(4):
+        x = 182 + row_id * 186
+        d.text(x + 8, 245, f"Rows {32 * row_id}–{32 * row_id + 31}", 17)
+        for j in (0, 1):
+            y = 283 + j * 65
+            live = max(0, min(32, 65 - j - 32 * row_id))
+            d.box(x, y, 175, 52, TEAL if live == 32 else GOLD if live else GRAY)
+            d.text(x + 14, y + 13, f"{live} live" if live else "Skip WMMA", 18)
+    d.text(32, 296, "65 rows", 19)
+    d.text(32, 361, "64 rows", 19)
+    d.text(
+        32,
+        433,
+        "Even a wave with no live rows helps fill shared memory and reaches both barriers.",
+        18,
+    )
+    d.text(32, 469, "Down uses separate 64-row main tiles and 32-row tails.", 18)
+    d.save(f"{path}/staging")
+
+
 if __name__ == "__main__":
     bf16()
     nvfp4()
+    prefill()

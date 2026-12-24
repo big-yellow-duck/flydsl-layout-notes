@@ -18,6 +18,7 @@ Start with [01 · Routed WMMA](01-routed-wmma/README.md), then follow the common
 | Few rows per expert | [Decode](decode/README.md) splits K across lanes for packed dot products. Follow the [small](decode/small/README.md) and [batched](decode/batched/README.md) examples to see why the two projections can need different shapes. |
 | More rows per expert | [Prefill](prefil/README.md) reuses each decoded weight across more rows. The longest prompts share both operands in LDS. |
 | [11 · Integrated dispatch](11-integrated-dispatch/README.md) | Choose one of six kernel families before capture and follow a changed expert count through the live worklist. |
+| [12 · Prefill row reuse](12-prefill-row-reuse/README.md) | Reuse a gate panel across up to 48 live rows per wave. Share the down route and coefficient across both output panels. |
 | Choosing a path | [Graph timings, counter evidence and validation](results/README.md) cover the recorded workload and crossover points. |
 
 ## One launcher throughout
@@ -59,7 +60,7 @@ The benchmark supplies the router's outputs. Router logits, top-k selection, a s
 
 ## Pick a kernel for a recorded shape
 
-Copy [one solution file](11-integrated-dispatch/solution.py) for automatic selection. Its `select_schedule(T, H, E, I, S)` uses [shape-specific limits on gfx1151](11-integrated-dispatch/README.md#shape-specific-limits-on-gfx1151) and the [default selector table](results/README.md#which-lesson-runs) elsewhere. The [integration lesson](11-integrated-dispatch/README.md) shows how to override the preset, allocate scratch and capture one graph. For the recorded Qwen4 shape, a 64-token graph uses [four-row gate dots with a 16-row down projection](decode/batched/07-buffer-down/solution.py). A 316-token graph uses [two gate paths and one common down projection](decode/batched/09-common-down/solution.py). An 8,027-token graph uses [cooperative LDS tiles and a short down grid](prefil/10-down-tails/solution.py).
+Copy the [latest standalone solution](12-prefill-row-reuse/solution.py) for automatic selection. Allocate any reusable workspace with that same file. Its `ShapeConfig` selector uses tuned `gfx1151` presets for shape-specific token cutoffs, gate tile heights and dot layouts, and the [default selector table](results/README.md#which-lesson-runs) elsewhere. The [integration lesson](11-integrated-dispatch/README.md) shows how to override the preset, allocate scratch and capture one graph. For the recorded Qwen4 shape, a 64-token graph uses [four-row gate dots with a 16-row down projection](decode/batched/07-buffer-down/solution.py). A 316-token graph uses [two gate paths and one common down projection](decode/batched/09-common-down/solution.py). An 8,027-token graph uses [cooperative LDS tiles and a short down grid](prefil/10-down-tails/solution.py).
 
 The [original experiment driver](../../../../../../experiments/nvfp4-moe-rdna3/replay.py) makes the same choice from `x.shape[0]` before capture. To reuse the graph, keep tensor addresses and shapes fixed, update the contents of the input buffers and replay. The graph rebuilds the worklist from those values. The [changing-route test](../../../../../../experiments/nvfp4-moe-rdna3/changing.py) shows how to update IDs and coefficients without recapturing.
 

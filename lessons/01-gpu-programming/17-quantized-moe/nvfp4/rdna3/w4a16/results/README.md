@@ -6,6 +6,10 @@ These results cover one routed layer on `gfx1151`, a 40-CU RDNA 3.5 GPU with 32-
 
 [Run the benchmark](../../../../../../../experiments/nvfp4-moe-rdna3/README.md) · [Every replay](../../../../../../../experiments/nvfp4-moe-rdna3/results/replays.csv) · [Lesson comparisons](../../../../../../../experiments/nvfp4-moe-rdna3/results/promotions.csv) · [Profiler counters](../../../../../../../experiments/nvfp4-moe-rdna3/results/counters.csv)
 
+## Prefill update after integrated dispatch
+
+[Lesson 12](../12-prefill-row-reuse/README.md) keeps the six selection ranges and changes how MEDIUM and LONG divide work. In [a separate comparison against lesson 11](../../../../../../../experiments/nvfp4-moe-workgroups/README.md), it reduced latency on all 42 recorded prefill and mixed inputs above 512 tokens and five synthetic inputs. The median per-case saving was 6.74%. The earlier tables below still refer to the original branch lessons and replay policy.
+
 ## What is timed?
 
 Start with the checkpoint bytes, scales, BF16 hidden states and router outputs already on the GPU. Time complete graph replays through the BF16 output. That includes grouping where used, palette construction, both projections, SiLU and multiply, weighting and slot reduction. The weights stay packed until the kernel needs them. Capture, warmup, allocation, input updates, validation and router scoring are outside the interval.

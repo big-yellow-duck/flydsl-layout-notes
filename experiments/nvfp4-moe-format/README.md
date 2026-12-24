@@ -48,7 +48,7 @@ For example, on Inkling-shaped gate/up with eight distinct routes, materializing
 | Tile scales only | 2 | 0 |
 | Tile both | 1 | 0 |
 
-These results include a fresh layout conversion on every replay. They cannot determine whether tiling once at checkpoint load is worthwhile. Likewise, lesson 06 creates a table per route. A persistent per-expert table has a different memory and setup cost.
+These results include a fresh layout conversion on every replay. They cannot determine whether tiling once at checkpoint load is worthwhile. Likewise, lesson 06 creates a table per route. A persistent per-expert table has a different memory and setup cost. The [prepared-weight experiments](../nvfp4-moe-prepared/README.md) measure that cost, repeated use, rectangular panels and full routed layers.
 
 **Execution order matters.** In the broad Inkling gate/up distinct case, the palette beat register lookup in only 12 of 24 rounds, with a 10.48% median saving. In the separately warmed pair it won 20 of 20 rounds with 54.82% savings. Use the broad sweep to see sensitivity to preceding kernels. The benchmark does not identify the hardware cause. Test a full MoE graph before using this result for dispatch.
 

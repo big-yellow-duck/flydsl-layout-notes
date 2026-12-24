@@ -4,4 +4,4 @@
 
 The [performance report](w4a16/results/README.md) separates measured graph latency, instruction counts and independent throughput controls. Every lesson includes a standalone launcher and its own small reference.
 
-[NVFP4](../README.md) · [Next · Projection format](format/README.md) · [W4A16](w4a16/README.md) · [Integrated dispatch](w4a16/11-integrated-dispatch/README.md)
+[NVFP4](../README.md) · [Next · Projection format](format/README.md) · [W4A16](w4a16/README.md) · [Integrated dispatch](w4a16/11-integrated-dispatch/README.md) · [Prefill row reuse](w4a16/12-prefill-row-reuse/README.md)

@@ -176,4 +176,4 @@ No. The selected graph already contains both gate grids. The scheduler emits a W
 
 </details>
 
-[FlyDSL](https://github.com/ROCm/FlyDSL) · [AMD wave32 WMMA](https://gpuopen.com/learn/wmma_on_rdna3/) · [Previous · Down tails](../prefil/10-down-tails/README.md) · [W4A16 MoE](../README.md) · [Next · Graph results](../results/README.md) · [BF16 integration](../../../../../15-bf16-moe/07-integrated-dispatch/README.md)
+[FlyDSL](https://github.com/ROCm/FlyDSL) · [AMD wave32 WMMA](https://gpuopen.com/learn/wmma_on_rdna3/) · [Previous · Down tails](../prefil/10-down-tails/README.md) · [W4A16 MoE](../README.md) · [Next · Prefill row reuse](../12-prefill-row-reuse/README.md) · [Graph results](../results/README.md) · [BF16 integration](../../../../../15-bf16-moe/07-integrated-dispatch/README.md)

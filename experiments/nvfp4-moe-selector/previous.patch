@@ -1,0 +1,702 @@
+--- a/config.py
++++ b/config.py
+@@ -19,6 +19,12 @@
+ TAIL_ROWS = 2 * MMA
+
+
++def gate_rows(routes, experts):
++    """Use four 32-row wave groups while the mean fits a 128-row tile."""
++    fits_gate = routes <= 128 * experts
++    return 128 if fits_gate else 96
++
++
+ def situ_config_error(beta: float | None, linear_beta: float | None) -> str | None:
+     if beta is None or not math.isfinite(beta) or beta <= 0:
+         return "SiTU requires a positive finite activation_situ_beta"
+@@ -27,10 +33,9 @@
+     return None
+
+
+-def dot_layout(k: int, pair: bool, steps: int) -> tuple[int, int]:
++def dot_layout(k, pair):
+     # A power-of-two lane group must partition the complete K windows.
+-    if k % (steps * GROUP_K):
+-        steps = 1
++    steps = 4 if k % (4 * GROUP_K) == 0 else 1
+     chunks = k // (GROUP_K * steps)
+     return steps, min(WAVE if pair else 8, chunks & -chunks)
+
+--- a/dot.py
++++ b/dot.py
+@@ -13,7 +13,7 @@
+     _lookup_palette,
+     _output_coordinates,
+ )
+-from .config import DOT_ROWS, DOWN, GROUP_K, THREADS, WAVE
++from .config import DOT_ROWS, DOWN, GROUP_K, THREADS, WAVE, dot_layout
+
+
+ def _dot_bf16_pair(left, right, acc):
+@@ -41,9 +41,7 @@
+         fx.Uint8,
+     )
+     load_s = fx.make_copy_atom(
+-        (fx.UniversalCopy16b() if STEPS == 2 else fx.UniversalCopy32b())
+-        if ALIGNED and STEPS > 1
+-        else fx.UniversalCopy8b(),
++        fx.UniversalCopy32b() if ALIGNED and STEPS > 1 else fx.UniversalCopy8b(),
+         fx.Uint8,
+     )
+     return a_groups, load_a, load_w, load_s
+@@ -89,7 +87,6 @@
+     K: fx.Constexpr,
+     TOP_K: fx.Constexpr,
+     ACT: fx.Constexpr,
+-    LAYOUT: fx.Constexpr,
+     ALIGNED: fx.Constexpr,
+     STRIPS: fx.Constexpr,
+     GROUPED: fx.Constexpr,
+@@ -99,7 +96,7 @@
+     # Direct waves receive (ids, weights), grouped waves (sorted_ids, tiles, total).
+     BM = DOT_ROWS if GROUPED else 1
+     PAIR = ACT != DOWN
+-    STEPS, SUB = LAYOUT
++    STEPS, SUB = dot_layout(K, PAIR)
+     a_groups, load_a, load_w, load_s = _dot_loads(a, STEPS, ALIGNED)
+     lane = fx.thread_idx.x
+     COLS = WAVE // SUB
+@@ -221,12 +218,11 @@
+     K: fx.Constexpr,
+     TOP_K: fx.Constexpr,
+     ACT: fx.Constexpr,
+-    LAYOUT: fx.Constexpr,
+     ALIGNED: fx.Constexpr,
+     STRIPS: fx.Constexpr,
+     stream: fx.Stream,
+ ):
+-    _, SUB = LAYOUT
++    _, SUB = dot_layout(K, ACT != DOWN)
+     _dot_impl(
+         a,
+         packed,
+@@ -238,7 +234,6 @@
+         K,
+         TOP_K,
+         ACT,
+-        LAYOUT,
+         ALIGNED,
+         STRIPS,
+         False,
+@@ -265,12 +260,11 @@
+     K: fx.Constexpr,
+     TOP_K: fx.Constexpr,
+     ACT: fx.Constexpr,
+-    LAYOUT: fx.Constexpr,
+     ALIGNED: fx.Constexpr,
+     CAPACITY: fx.Constexpr,
+     stream: fx.Stream,
+ ):
+-    _, SUB = LAYOUT
++    _, SUB = dot_layout(K, True)
+     _dot_impl(
+         a,
+         packed,
+@@ -282,7 +276,6 @@
+         K,
+         TOP_K,
+         ACT,
+-        LAYOUT,
+         ALIGNED,
+         False,
+         True,
+--- a/launch.py
++++ b/launch.py
+@@ -10,7 +10,7 @@
+ from vllm.model_executor.layers.fused_moe.activation import MoEActivation
+
+ from .common import _launch_palette_impl, _output_coordinates
+-from .config import BLOCK, BLOCK_M, DOWN, TAIL_ROWS, THREADS, WAVE, situ_config_error
++from .config import BLOCK, DOWN, TAIL_ROWS, THREADS, WAVE, gate_rows, situ_config_error
+ from .cooperative import _launch_cooperative_impl
+ from .dot import (
+     _launch_direct_impl,
+@@ -50,7 +50,7 @@
+     E, intermediate, TOP_K = w1.size(0), w1.size(1) // 2, topk_ids.size(1)
+     if not T:
+         return
+-    shape = H, E, intermediate, TOP_K
++    shape = T, H, E, intermediate, TOP_K
+     plan = workspace_plan(T, TOP_K, E, H, intermediate)
+     R, schedule = plan.routes, plan.schedule
+     s1, s2 = s1.view(torch.uint8), s2.view(torch.uint8)
+@@ -78,7 +78,6 @@
+                 H,
+                 TOP_K,
+                 gate_act,
+-                plan.gate_dot,
+                 _aligned(x, w1, s1, 4),
+                 strips,
+                 stream,
+@@ -97,7 +96,6 @@
+                 intermediate,
+                 TOP_K,
+                 DOWN,
+-                plan.down_dot,
+                 _aligned(act, w2, s2, 4),
+                 strips,
+                 stream,
+@@ -117,8 +115,14 @@
+                 sparse,
+                 stream,
+             )
+-            _gate(x, w1, s1, weights, storage, shape, plan, gate_act, stream)
+-            _down(w2, s2, weights, storage, shape, plan, stream)
++            if schedule is Schedule.LONG:
++                _cooperative(
++                    x, w1, w2, s1, s2, weights, storage, shape, gate_act, stream
++                )
++            else:
++                _grouped(
++                    x, w1, w2, s1, s2, weights, storage, shape, plan, gate_act, stream
++                )
+             wide = schedule is Schedule.LONG and H == 2048 and TOP_K == 8
+             workers = 768 if wide else THREADS
+             _launch_moe_nvfp4(
+@@ -152,7 +156,6 @@
+             routes,
+             experts,
+             rows,
+-            plan.gate_rows,
+             mixed,
+             threads,
+             stream,
+@@ -171,40 +174,21 @@
+             routes,
+             experts,
+             rows,
+-            plan.gate_rows,
+             mixed,
+             stream,
+         )
+
+
+-def _gate(x, w1, s1, weights, storage, shape, plan, activation, stream):
+-    H, E, intermediate, TOP_K = shape
++def _grouped(x, w1, w2, s1, s2, weights, storage, shape, plan, activation, stream):
++    _, H, E, intermediate, TOP_K = shape
+     rows, schedule = plan.rows, plan.schedule
+-    act, table = storage["activated"], storage["palette"]
++    act, parts, table = storage["activated"], storage["parts"], storage["palette"]
+     ids, tiles, total = storage["sorted_ids"], storage["tiles"], storage["total"]
+-    if schedule is Schedule.LONG:
+-        rows, tiles, total = plan.gate_rows, storage["gate_tiles"], total[2:]
+-    if schedule is Schedule.LONG and rows != BLOCK_M:
+-        _launch_cooperative_impl(
+-            x,
+-            w1,
+-            s1,
+-            table[:E],
+-            weights,
+-            ids,
+-            tiles,
+-            total,
+-            act,
+-            intermediate,
+-            H,
+-            TOP_K,
+-            activation,
+-            rows,
+-            _aligned(x, w1, s1, 2),
+-            tiles.shape[0],
+-            stream,
+-        )
+-    elif schedule is not Schedule.BATCHED:
++    mixed = schedule is Schedule.MIXED
++    light = storage.get("light", tiles)
++    # MEDIUM uses only WMMA. BATCHED uses only dot for gate/up.
++    # MIXED issues both gates against disjoint subsets of the same worklist.
++    if schedule is not Schedule.BATCHED:
+         _launch_wave_impl(
+             x,
+             w1,
+@@ -213,7 +197,7 @@
+             weights,
+             ids,
+             tiles,
+-            tiles,
++            light,
+             total,
+             act,
+             intermediate,
+@@ -227,8 +211,8 @@
+             tiles.shape[0],
+             stream,
+         )
+-    if schedule in (Schedule.BATCHED, Schedule.MIXED):
+-        dots = storage["light"] if schedule is Schedule.MIXED else storage["gate_tiles"]
++    if schedule is not Schedule.MEDIUM:
++        dots = light if mixed else storage["gate_tiles"]
+         _launch_dot_gate_impl(
+             x,
+             w1,
+@@ -242,41 +226,58 @@
+             H,
+             TOP_K,
+             activation,
+-            plan.gate_dot,
+             _aligned(x, w1, s1, 4),
+             dots.shape[0],
+             stream,
+         )
+-
+-
+-def _down(w2, s2, weights, storage, shape, plan, stream):
+-    H, E, intermediate, TOP_K = shape
++    _launch_wave_impl(
++        act,
++        w2,
++        s2,
++        table[E:],
++        weights,
++        ids,
++        tiles,
++        light,
++        total,
++        parts,
++        H,
++        intermediate,
++        TOP_K,
++        DOWN,
++        _aligned(act, w2, s2, 8),
++        rows,
++        mixed,
++        w2.numel() >= 2**31,
++        tiles.shape[0],
++        stream,
++    )
++
++
++def _cooperative(x, w1, w2, s1, s2, weights, storage, shape, activation, stream):
++    T, H, E, intermediate, TOP_K = shape
+     act, parts, table = storage["activated"], storage["parts"], storage["palette"]
+     ids, tiles, total = storage["sorted_ids"], storage["tiles"], storage["total"]
+-    if plan.schedule is not Schedule.LONG:
+-        _launch_wave_impl(
+-            act,
+-            w2,
+-            s2,
+-            table[E:],
+-            weights,
+-            ids,
+-            tiles,
+-            storage.get("light", tiles),
+-            total,
+-            parts,
+-            H,
+-            intermediate,
+-            TOP_K,
+-            DOWN,
+-            _aligned(act, w2, s2, 8),
+-            plan.rows,
+-            plan.schedule is Schedule.MIXED,
+-            w2.numel() >= 2**31,
+-            tiles.shape[0],
+-            stream,
+-        )
+-        return
++    gate_tiles = storage["gate_tiles"]
++    _launch_cooperative_impl(
++        x,
++        w1,
++        s1,
++        table[:E],
++        weights,
++        ids,
++        gate_tiles,
++        total[2:],
++        act,
++        intermediate,
++        H,
++        TOP_K,
++        activation,
++        gate_rows(T * TOP_K, E),
++        _aligned(x, w1, s1, 2),
++        gate_tiles.shape[0],
++        stream,
++    )
+     for work, count, height in (
+         (tiles, total, BLOCK),
+         (storage["short_down"], total[3:], TAIL_ROWS),
+--- a/schedule.py
++++ b/schedule.py
+@@ -6,11 +6,15 @@
+
+ from .config import (
+     BLOCK,
++    BLOCK_M,
+     DOT_LIMIT,
++    DOT_ROWS,
+     MAX_LOCAL_ROUTES,
++    MMA,
+     TAIL_ROWS,
+     THREADS,
+     WAVE,
++    gate_rows,
+ )
+
+ ROW_BASE = 2 * MAX_LOCAL_ROUTES
+@@ -46,7 +50,6 @@
+     R: fx.Constexpr,
+     E: fx.Constexpr,
+     BM: fx.Constexpr,
+-    GATE_ROWS: fx.Constexpr,
+     MIXED: fx.Constexpr,
+ ):
+     # A workgroup-local histogram gives each route a unique row.
+@@ -89,11 +92,11 @@
+         size = hist[tid]
+         count = fx.ceildiv(size, BM)
+         dots = fx.Int32(0)
+-        if fx.const_expr(GATE_ROWS > 0):
++        if fx.const_expr(BM == MMA):
+             small = _dot_rows(size) if MIXED else size
+             if fx.const_expr(MIXED):
+                 count = fx.ceildiv(size - small, BM)
+-            dots = fx.ceildiv(small, GATE_ROWS)
++            dots = fx.ceildiv(small, DOT_ROWS)
+         inclusive = _wave_sum(size + count * ROW_BASE + dots * DOT_BASE, lane)
+         if lane == WAVE - 1:
+             ends[wave] = inclusive
+@@ -104,13 +107,13 @@
+             end = end + ends[previous]
+         first_row = end % ROW_BASE - size
+         first_tile = end // ROW_BASE % MAX_LOCAL_ROUTES - count
+-        if fx.const_expr(GATE_ROWS > 0):
+-            ng = fx.ceildiv(_dot_rows(size) if MIXED else size, GATE_ROWS)
++        if fx.const_expr(BM == MMA):
++            ng = fx.ceildiv(_dot_rows(size) if MIXED else size, DOT_ROWS)
+             base = end // DOT_BASE - ng
+             for j in range(ng):
+                 gate_tiles[base + j, 0] = tid
+-                gate_tiles[base + j, 1] = first_row + j * GATE_ROWS
+-                gate_tiles[base + j, 2] = fx.min(GATE_ROWS, size - j * GATE_ROWS)
++                gate_tiles[base + j, 1] = first_row + j * DOT_ROWS
++                gate_tiles[base + j, 2] = fx.min(DOT_ROWS, size - j * DOT_ROWS)
+         hist[tid] = first_row
+         for batch in range(count):
+             tiles[first_tile + batch, 0] = tid
+@@ -119,7 +122,7 @@
+         if tid == PADDED - 1:
+             total[0] = first_tile + count
+             total[1] = end % ROW_BASE
+-            if fx.const_expr(GATE_ROWS > 0):
++            if fx.const_expr(BM == MMA):
+                 total[2] = end // DOT_BASE
+     fx.barrier()
+     if (index >= 0) & (index < E):
+@@ -136,14 +139,13 @@
+     R: fx.Constexpr,
+     E: fx.Constexpr,
+     BM: fx.Constexpr,
+-    GATE_ROWS: fx.Constexpr,
+     MIXED: fx.Constexpr,
+     THREAD_COUNT: fx.Constexpr,
+     stream: fx.Stream,
+ ):
+-    _schedule_impl(
+-        ids, sorted_ids, tiles, gate_tiles, total, R, E, BM, GATE_ROWS, MIXED
+-    ).launch(grid=(1, 1, 1), block=(THREAD_COUNT, 1, 1), stream=stream)
++    _schedule_impl(ids, sorted_ids, tiles, gate_tiles, total, R, E, BM, MIXED).launch(
++        grid=(1, 1, 1), block=(THREAD_COUNT, 1, 1), stream=stream
++    )
+
+
+ @flyc.kernel
+@@ -173,9 +175,9 @@
+     gate_tiles: fx.Tensor,
+     short_down: fx.Tensor,
+     tile_count: fx.Tensor,
++    R: fx.Constexpr,
+     E: fx.Constexpr,
+     BM: fx.Constexpr,
+-    GATE_ROWS: fx.Constexpr,
+     MIXED: fx.Constexpr,
+ ):
+     # One block scans successive tiles of experts. All lanes participate,
+@@ -235,13 +237,14 @@
+                 short_down[tail, 0] = expert
+                 short_down[tail, 1] = start + size - extra
+                 short_down[tail, 2] = extra
+-        if fx.const_expr(GATE_ROWS > 0):
+-            ng = fx.ceildiv(extra if MIXED else size, GATE_ROWS)
++        if fx.const_expr(BM != BLOCK_M):
++            HEIGHT = gate_rows(R, E) if BM == BLOCK else DOT_ROWS
++            ng = fx.ceildiv(extra if MIXED else size, HEIGHT)
+             gate_base, gates_total = _scan_tile(ng, gates_total, scratch)
+             for j in range(ng):
+                 gate_tiles[gate_base + j, 0] = expert
+-                gate_tiles[gate_base + j, 1] = start + j * GATE_ROWS
+-                gate_tiles[gate_base + j, 2] = fx.min(size - j * GATE_ROWS, GATE_ROWS)
++                gate_tiles[gate_base + j, 1] = start + j * HEIGHT
++                gate_tiles[gate_base + j, 2] = fx.min(size - j * HEIGHT, HEIGHT)
+         if expert < E:
+             offsets[expert] = start
+             cursors[expert] = fx.Int32(0)
+@@ -253,7 +256,7 @@
+     if tid == 0:
+         tile_count[0] = tiles_total
+         tile_count[1] = rows_total
+-        if fx.const_expr(GATE_ROWS > 0):
++        if fx.const_expr(BM != BLOCK_M):
+             tile_count[2] = gates_total
+         if fx.const_expr(BM == BLOCK):
+             tile_count[3] = tails_total
+@@ -293,7 +296,6 @@
+     R: fx.Constexpr,
+     E: fx.Constexpr,
+     BM: fx.Constexpr,
+-    GATE_ROWS: fx.Constexpr,
+     MIXED: fx.Constexpr,
+     stream: fx.Stream,
+ ):
+@@ -310,9 +312,9 @@
+         gate_tiles,
+         short_down,
+         tile_count,
++        R,
+         E,
+         BM,
+-        GATE_ROWS,
+         MIXED,
+     ).launch(grid=(1, 1, 1), block=(SCAN_THREADS, 1, 1), stream=stream)
+     _scatter_impl(ids, offsets, cursors, sorted_ids, R, E).launch(
+--- a/selector.py
++++ b/selector.py
+@@ -1,10 +1,7 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+
+-from dataclasses import dataclass
+ from enum import Enum, auto
+-
+-from .config import BLOCK, BLOCK_M, DOT_ROWS, MMA
+
+
+ class Schedule(Enum):
+@@ -16,91 +13,25 @@
+     LONG = auto()
+
+
+-@dataclass(frozen=True)
+-class ShapeConfig:
+-    # Inclusive limits in Schedule order. Repeating a limit skips a schedule.
+-    limits: tuple[int, int, int, int, int]
+-    mixed_rows: int = MMA
+-    # LONG can switch down to cooperative tiles before the gate.
+-    wave_gate_limit: int = 0
+-    cooperative_rows: int = 128
+-    # K16 groups per dot lane. BATCHED also covers busy experts.
+-    gate_steps: int = 4
+-    down_steps: int = 4
+-    batched_steps: int = 4
+-
+-    def schedule(self, tokens: int) -> Schedule:
+-        for upper, schedule in zip(self.limits, Schedule):
+-            if tokens <= upper:
+-                return schedule
+-        return Schedule.LONG
+-
+-    def block_rows(self, schedule: Schedule) -> int:
+-        if schedule is Schedule.LONG:
+-            return BLOCK
+-        if schedule is Schedule.MEDIUM:
+-            return BLOCK_M
+-        if schedule is Schedule.MIXED:
+-            return self.mixed_rows
+-        return MMA
+-
+-    def gate_rows(
+-        self, schedule: Schedule, tokens: int, routes: int, experts: int
+-    ) -> int:
+-        # Zero means the gate needs no separate descriptor list.
+-        if schedule in (Schedule.BATCHED, Schedule.MIXED):
+-            return DOT_ROWS
+-        if schedule is Schedule.LONG:
+-            if tokens <= self.wave_gate_limit:
+-                return BLOCK_M
+-            return self.cooperative_rows if routes <= 128 * experts else 96
+-        return 0
+-
+-
+-_DEFAULT = ShapeConfig((3, 12, 128, 512, 1536))
+-_GFX1151 = {
++# Inclusive token limits in order of increasing batch size. Only specialize
++# measured shapes. Other RDNA 3/3.5 devices use the original top-8 policy.
++_DEFAULT = (3, 12, 128, 512, 1536)
++_GFX1151_LIMITS = {
+     # (hidden, intermediate, experts, top_k)
+-    (2048, 512, 256, 2): ShapeConfig((3, 48, 128, 1024, 1536)),
+-    (2048, 512, 256, 8): ShapeConfig(
+-        (3, 12, 128, 512, 639), mixed_rows=BLOCK_M, wave_gate_limit=2048
+-    ),
+-    (2048, 512, 256, 16): ShapeConfig((3, 12, 96, 256, 1536)),
+-    (2048, 512, 512, 8): ShapeConfig((3, 12, 128, 640, 1536)),
+-    (2048, 768, 128, 8): ShapeConfig(
+-        (3, 12, 104, 256, 319), mixed_rows=BLOCK_M, wave_gate_limit=1280
+-    ),
+-    (2304, 1152, 128, 8): ShapeConfig(
+-        (2, 8, 20, 96, 448),
+-        mixed_rows=BLOCK_M,
+-        wave_gate_limit=1280,
+-        cooperative_rows=64,
+-        gate_steps=1,
+-        down_steps=2,
+-        batched_steps=1,
+-    ),
+-    (2560, 640, 512, 10): ShapeConfig(
+-        (3, 12, 63, 192, 1023),
+-        mixed_rows=BLOCK_M,
+-        wave_gate_limit=2304,
+-        cooperative_rows=64,
+-        gate_steps=1,
+-        down_steps=2,
+-    ),
+-    (2816, 704, 128, 8): ShapeConfig(
+-        (3, 12, 48, 96, 255),
+-        mixed_rows=BLOCK_M,
+-        wave_gate_limit=1280,
+-        cooperative_rows=64,
+-        gate_steps=1,
+-        down_steps=1,
+-        batched_steps=1,
+-    ),
++    (2048, 512, 256, 2): (3, 48, 128, 1024, 1536),
++    (2048, 512, 256, 16): (3, 12, 96, 256, 1536),
++    (2048, 512, 512, 8): (3, 12, 128, 640, 1536),
++    (2304, 1152, 128, 8): (2, 8, 40, 192, 1023),
+ }
+
+
+-def select_config(
+-    hidden: int, intermediate: int, experts: int, topk: int, gfx1151: bool
+-) -> ShapeConfig:
+-    if not gfx1151:
+-        return _DEFAULT
+-    return _GFX1151.get((hidden, intermediate, experts, topk), _DEFAULT)
++def select_schedule(
++    tokens: int, topk: int, experts: int, hidden: int, intermediate: int, gfx1151: bool
++) -> Schedule:
++    limits = _DEFAULT
++    if gfx1151:
++        limits = _GFX1151_LIMITS.get((hidden, intermediate, experts, topk), limits)
++    for upper, schedule in zip(limits, Schedule):
++        if tokens <= upper:
++            return schedule
++    return Schedule.LONG
+--- a/workspace.py
++++ b/workspace.py
+@@ -8,17 +8,29 @@
+ import torch
+
+ from .config import (
++    BLOCK,
++    BLOCK_M,
++    DOT_ROWS,
+     MAX_LOCAL_ROUTES,
++    MMA,
+     PALETTE_WORDS,
+     SCALE_CODES,
+-    dot_layout,
++    gate_rows,
+ )
+-from .selector import Schedule, select_config
++from .selector import Schedule, select_schedule
+
+
+ def _tile_capacity(routes: int, experts: int, block_m: int) -> int:
+     # sum(ceil(M_e/BM)) <= ceil(sum(M_e)/BM) + active_experts - 1.
+     return max(0, min(routes, math.ceil(routes / block_m) + min(experts, routes) - 1))
++
++
++def _block_rows(schedule: Schedule) -> int:
++    if schedule is Schedule.LONG:
++        return BLOCK
++    if schedule is Schedule.MEDIUM:
++        return BLOCK_M
++    return MMA
+
+
+ def _use_local_schedule(routes: int, experts: int, schedule: Schedule) -> bool:
+@@ -31,7 +43,7 @@
+
+
+ def _metadata_shapes(
+-    routes: int, experts: int, schedule: Schedule, rows: int, gate_rows: int
++    routes: int, experts: int, schedule: Schedule
+ ) -> dict[str, tuple[int, ...]]:
+     if schedule in (Schedule.DIRECT, Schedule.STRIPS):
+         return {"palette": (2 * min(experts, routes), SCALE_CODES, PALETTE_WORDS)}
+@@ -46,14 +58,15 @@
+     spec = {
+         "palette": (2 * experts, SCALE_CODES, PALETTE_WORDS),
+         "sorted_ids": (routes,),
+-        "tiles": descriptors(rows),
++        "tiles": descriptors(_block_rows(schedule)),
+         "total": (counters,),
+     }
+-    if schedule in (Schedule.BATCHED, Schedule.LONG):
+-        spec["gate_tiles"] = descriptors(gate_rows)
++    if schedule is Schedule.BATCHED:
++        spec["gate_tiles"] = descriptors(DOT_ROWS)
+     elif schedule is Schedule.MIXED:
+         spec["light"] = (min(routes, experts), 3)
+-    if schedule is Schedule.LONG:
++    elif schedule is Schedule.LONG:
++        spec["gate_tiles"] = descriptors(gate_rows(routes, experts))
+         spec["short_down"] = (experts, 3)
+     if not _use_local_schedule(routes, experts, schedule):
+         spec.update(dict.fromkeys(("counts", "offsets", "cursors"), (experts,)))
+@@ -64,9 +77,6 @@
+ class WorkspacePlan:
+     schedule: Schedule
+     rows: int
+-    gate_rows: int
+-    gate_dot: tuple[int, int]
+-    down_dot: tuple[int, int]
+     routes: int
+     hidden: int
+     intermediate: int
+@@ -123,24 +133,13 @@
+         raise ValueError(
+             "RDNA 3 NVFP4 MoE requires signed 32-bit intra-expert and workspace indices"
+         )
+-    config = select_config(hidden, intermediate, experts, topk, gfx1151)
+-    schedule = config.schedule(tokens)
+-    gate_steps = (
+-        config.batched_steps if schedule is Schedule.BATCHED else config.gate_steps
++    schedule = select_schedule(tokens, topk, experts, hidden, intermediate, gfx1151)
++    shapes = _metadata_shapes(routes, experts, schedule)
++    return WorkspacePlan(
++        schedule,
++        _block_rows(schedule),
++        routes,
++        hidden,
++        intermediate,
++        tuple((name, shape, math.prod(shape)) for name, shape in shapes.items()),
+     )
+-    rows = config.block_rows(schedule)
+-    gate_rows = config.gate_rows(schedule, tokens, routes, experts)
+-    shapes = _metadata_shapes(routes, experts, schedule, rows, gate_rows)
+-    return WorkspacePlan(
+-        schedule=schedule,
+-        rows=rows,
+-        gate_rows=gate_rows,
+-        gate_dot=dot_layout(hidden, True, gate_steps),
+-        down_dot=dot_layout(intermediate, False, config.down_steps),
+-        routes=routes,
+-        hidden=hidden,
+-        intermediate=intermediate,
+-        metadata=tuple(
+-            (name, shape, math.prod(shape)) for name, shape in shapes.items()
+-        ),
+-    )
