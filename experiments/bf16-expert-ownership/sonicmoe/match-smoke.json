@@ -1,0 +1,398 @@
+{
+  "device": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "hsa_override": null,
+  "torch": "2.13.0+rocm10.1.0",
+  "hip": "7.16.26385",
+  "flydsl": "0.4.1",
+  "triton": "3.8.0+git669b31ac.rocm10.1.0",
+  "source_sha256": {
+    "07-route-ranks": "a5a363c6ef900362b6ce6ca5c22a989e9ea4272349660905029e141d60d89e74",
+    "01-tile-dispatch": "7f679a05c8ca704f09c12a1c787659e3ba909a502f2eda2654f2bb143f69197f",
+    "04-sorted-weights": "13ec7c0cd7406fbd45a48675c5ae13093dc10742f80084b8f1d99e756946d5c2",
+    "05-valid-routes": "a357d665a8915ae762838fcd258f337aab5e65f7369d781113ecc56bbb6ade12"
+  },
+  "sonicmoe": {
+    "commit": "d89924130f6f7304b5d4a0c89b4dbde08f4af318",
+    "sha256": {
+      "aiter/ops/triton/moe/sonicmoe.py": "6e7d6393387b17e90878401496c6ecaf330a2abb17f53fab69a05952dadcbaf9",
+      "aiter/ops/triton/configs/gfx1151/triton/moe/sonicmoe_bf16/DEFAULT.json": "3ba2e4e79a83fedca0c1de1190de9a16f539872bcd9195755884735f7c80697b",
+      "aiter/ops/triton/_triton_kernels/moe/activations.py": "367016cba702fdfcb21bff0b7cf32c2d906e8cd458c9136fa79a195cb19f7ad8",
+      "aiter/ops/triton/_triton_kernels/moe/moe_routing/bitmatrix_sonicmoe.py": "8d6445ebe79c665422ee8bf655ab4b737eacf3f62ef24ccae78bcc7a89feae3d",
+      "aiter/ops/triton/_triton_kernels/moe/moe_routing/routing_sonicmoe.py": "dd02587c1366523e13769227bab3ea56516d62a7e49759e983c3d5e065db0d59",
+      "aiter/ops/triton/_triton_kernels/moe/sonicmoe/grouped_gemm.py": "e24886ce643de1e674eedbf3922479302365e655040a945a8e473031701880d3",
+      "aiter/ops/triton/_triton_kernels/moe/sonicmoe/token_gather.py": "6d3b6b08fb36c38194763d4c987317b75114509022f2e8c8dcdb766b6a046090"
+    },
+    "gate_up": {
+      "BLOCK_M": 256,
+      "BLOCK_N": 128,
+      "BLOCK_K": 64,
+      "GROUP_SIZE_M": 8,
+      "num_warps": 16,
+      "num_stages": 2
+    },
+    "down": {
+      "BLOCK_M": 256,
+      "BLOCK_N": 128,
+      "BLOCK_K": 64,
+      "GROUP_SIZE_M": 8,
+      "num_warps": 16,
+      "num_stages": 2
+    }
+  },
+  "order": [
+    "07-route-ranks",
+    "01-tile-dispatch",
+    "04-sorted-weights",
+    "05-valid-routes",
+    "aiter-sonicmoe"
+  ],
+  "options": {
+    "cases": [
+      "q8",
+      "q256s",
+      "q513r",
+      "q1024",
+      "q8192s"
+    ],
+    "weight_layout": "vllm",
+    "match_rounding": true,
+    "order_seed": 111,
+    "routing_seed": 29,
+    "rounds": 5,
+    "profile": 0
+  },
+  "cases": {
+    "q8": {
+      "shape": [
+        8,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 64,
+      "order": [
+        "07-route-ranks",
+        "aiter-sonicmoe"
+      ],
+      "schedules": {},
+      "adapter": {
+        "tokens": 8,
+        "equal_outputs": true,
+        "equal_counts": true
+      },
+      "max_abs_error": {
+        "07-route-ranks": 0.00390625,
+        "aiter-sonicmoe": 0.00390625
+      },
+      "graph": {
+        "repeats": 8,
+        "median_us": {
+          "07-route-ranks": 2314.337,
+          "aiter-sonicmoe": 6844.06
+        },
+        "samples_us": {
+          "07-route-ranks": [
+            2274.601,
+            2278.143,
+            2314.409,
+            2331.099,
+            2314.337
+          ],
+          "aiter-sonicmoe": [
+            6594.706,
+            6656.212,
+            6844.06,
+            6965.771,
+            6944.542
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "aiter-sonicmoe",
+            "candidate": "07-route-ranks",
+            "wins": 5,
+            "speedup": 2.9572,
+            "passed": true
+          }
+        ]
+      },
+      "between": {
+        "max_abs": 0.0,
+        "rmse": 0.0,
+        "outside_tolerance": 0
+      }
+    },
+    "q256s": {
+      "shape": [
+        256,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "01-tile-dispatch",
+        "aiter-sonicmoe"
+      ],
+      "schedules": {
+        "01-tile-dispatch": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4,
+          "fuse_rows": 16,
+          "spacing": 16,
+          "workers": 4224
+        }
+      },
+      "max_abs_error": {
+        "01-tile-dispatch": 0.0078125,
+        "aiter-sonicmoe": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "01-tile-dispatch": 9362.231,
+          "aiter-sonicmoe": 20033.104
+        },
+        "samples_us": {
+          "01-tile-dispatch": [
+            9362.231,
+            9408.44,
+            9473.777,
+            9352.89,
+            9296.898
+          ],
+          "aiter-sonicmoe": [
+            20495.225,
+            20546.334,
+            20033.104,
+            19997.502,
+            19630.775
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "aiter-sonicmoe",
+            "candidate": "01-tile-dispatch",
+            "wins": 5,
+            "speedup": 2.1398,
+            "passed": true
+          }
+        ]
+      },
+      "between": {
+        "max_abs": 0.00390625,
+        "rmse": 1.5691372027504258e-05,
+        "outside_tolerance": 0
+      }
+    },
+    "q513r": {
+      "shape": [
+        513,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "04-sorted-weights",
+        "aiter-sonicmoe"
+      ],
+      "schedules": {
+        "04-sorted-weights": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "04-sorted-weights": 0.0078125,
+        "aiter-sonicmoe": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "04-sorted-weights": 10004.23,
+          "aiter-sonicmoe": 20250.154
+        },
+        "samples_us": {
+          "04-sorted-weights": [
+            9977.508,
+            10024.8,
+            10024.596,
+            9980.176,
+            10004.23
+          ],
+          "aiter-sonicmoe": [
+            19940.361,
+            20221.852,
+            20262.104,
+            20332.346,
+            20250.154
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "aiter-sonicmoe",
+            "candidate": "04-sorted-weights",
+            "wins": 5,
+            "speedup": 2.0242,
+            "passed": true
+          }
+        ]
+      },
+      "between": {
+        "max_abs": 0.00390625,
+        "rmse": 2.0670684534707107e-05,
+        "outside_tolerance": 0
+      }
+    },
+    "q1024": {
+      "shape": [
+        1024,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "05-valid-routes",
+        "aiter-sonicmoe"
+      ],
+      "schedules": {
+        "05-valid-routes": {
+          "block_m": 64,
+          "block_n": 32,
+          "stage_k": 128,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "05-valid-routes": 0.0078125,
+        "aiter-sonicmoe": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "05-valid-routes": 10517.149,
+          "aiter-sonicmoe": 20925.978
+        },
+        "samples_us": {
+          "05-valid-routes": [
+            10471.824,
+            10569.327,
+            10561.568,
+            10517.149,
+            10512.41
+          ],
+          "aiter-sonicmoe": [
+            20866.066,
+            21991.997,
+            20925.978,
+            20892.353,
+            21277.164
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "aiter-sonicmoe",
+            "candidate": "05-valid-routes",
+            "wins": 5,
+            "speedup": 1.9897,
+            "passed": true
+          }
+        ]
+      },
+      "between": {
+        "max_abs": 0.00390625,
+        "rmse": 1.5889690985204652e-05,
+        "outside_tolerance": 0
+      }
+    },
+    "q8192s": {
+      "shape": [
+        8192,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "05-valid-routes",
+        "aiter-sonicmoe"
+      ],
+      "schedules": {
+        "05-valid-routes": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "max_abs_error": {
+        "05-valid-routes": 0.0078125,
+        "aiter-sonicmoe": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "05-valid-routes": 28507.848,
+          "aiter-sonicmoe": 41922.032
+        },
+        "samples_us": {
+          "05-valid-routes": [
+            28345.344,
+            28603.329,
+            28507.848,
+            28603.523,
+            28259.835
+          ],
+          "aiter-sonicmoe": [
+            41854.211,
+            41922.032,
+            42150.992,
+            41979.67,
+            41709.725
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "aiter-sonicmoe",
+            "candidate": "05-valid-routes",
+            "wins": 5,
+            "speedup": 1.4705,
+            "passed": true
+          }
+        ]
+      },
+      "between": {
+        "max_abs": 0.0078125,
+        "rmse": 1.8242748410557397e-05,
+        "outside_tolerance": 0
+      }
+    }
+  },
+  "rounding_sha256": {
+    "patch": "81b6a0038e61036b81d8718ef4bbd3f42940491fc085948b9562eb7a266a417d",
+    "07-route-ranks": "4454bf7e760496c3c78b7ec1464ef9e2a7ee8774a0db421957f9112639a8c781",
+    "01-tile-dispatch": "fdd318773b1aeb117ff13331b78f782e129deb3e339d15ea02b474035ba50dc8",
+    "04-sorted-weights": "f0ca2b516cd113c2c0dd1459fa29384890917af47b1678bc06e6a857133443f4",
+    "05-valid-routes": "64b879309c6097d74b627dfa3bd9558daaefe456ea25dc736ea6ee7e6ba238ce"
+  }
+}

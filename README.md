@@ -9,7 +9,7 @@ The course begins with small mappings that can be traced by hand, then builds to
 | Section | Lessons | What you learn |
 | --- | --- | --- |
 | [00 · Layout algebra](lessons/00-layout-algebra/README.md) | 00–07 | Shapes, coordinates, composition, coalescing, tiling, block windows, thread/value ownership |
-| [01 · GPU programming](lessons/01-gpu-programming/README.md) | 08–16 | Tiled copies, register fragments, predicates, vector addition, ISA inspection, BF16 and quantized matmul, BF16 MoE, and attention decode |
+| [01 · GPU programming](lessons/01-gpu-programming/README.md) | 08–17 | Tiled copies, register fragments, predicates, vector addition, ISA inspection, BF16 and quantized matmul, BF16 MoE, attention decode and quantized MoE |
 
 Start with layout algebra; lessons 06 and 07 still develop the coordinate and ownership fundamentals. Actual copy plans begin in lesson 08.
 
@@ -28,7 +28,7 @@ The examples keep layout construction, thread ownership, and memory access visib
 
 The Pixi environment pins FlyDSL 0.4.1, ROCm 10.1.0, and PyTorch 2.13.0+rocm10.1.0 for Linux x86-64 (glibc 2.35 or newer). On activation, it reads the AMD GPU targets from the Linux KFD driver and installs the matching ROCm and PyTorch device wheels from AMD's wheel index. The first activation may take a while. GPU targets need matching wheels in both pinned releases.
 
-Install [Pixi](https://pixi.sh/) 0.81.0 or newer, ensure the host GPU driver and permissions for `/dev/kfd` and the render nodes are available, then open a shell from the repository:
+Use a [Pixi](https://pixi.sh/) release that supports [named platforms with `subdir`](https://pixi.prefix.dev/latest/reference/pixi_manifest/#platforms). [Pixi 0.87.0](https://github.com/prefix-dev/pixi/releases/tag/v0.87.0) was tested with this lockfile. If Pixi rejects `subdir`, update the CLI with `pixi self-update`. Check that the host GPU driver is installed and you can access `/dev/kfd` and the render nodes. Then open a shell from the repository.
 
 ```bash
 pixi shell
@@ -78,7 +78,7 @@ Lessons 00–04 use first-mode-fastest thread ownership, so the thread ID also e
 - [Roadmap: vector addition and GPU thread layouts](ROADMAP.md)
 - [Sources and version scope](SOURCES.md)
 
-Run the native programs for layout algebra, BF16 matmul, quantized matmul, and BF16 MoE.
+Run the native programs for layout algebra, BF16 and quantized matmul, BF16 MoE, attention and quantized MoE.
 
 ```bash
 pixi run lessons-check
@@ -91,6 +91,8 @@ pixi run gpu-check
 ```
 
 Lesson 14 teaches standalone decoding for [MXFP4](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/README.md), [MXFP8](lessons/01-gpu-programming/14-quantized-matmul/mxfp8/format/README.md), and [checkpoint-native NVFP4](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/format/README.md), then follows each format into BF16 matmul. [RDNA 4 NVFP4 decode](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/format/README.md) keeps both scales separate through FP8 expansion, then applies them to BF16 weights or to FP32 partials from FP8 WMMA. The RDNA 3 NVFP4 format path first reorders nibbles and packs weights and scales into 4D panels, then adds fixed-scale lookup tables. The fused kernels decode quantized tiles into BF16 for WMMA and can stage B in LDS or directly in registers. The MXFP8 pipeline benchmark compares fused FlyDSL, native decode with separate matmul, and Torch emulation from the same quantized inputs. [MXFP8 measurements](lessons/01-gpu-programming/14-quantized-matmul/mxfp8/rdna3/w8a16/results/README.md) · [Repacked weights](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/format/06-repacked-weights/README.md) · [Dequant lookup](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/format/07-dequant-lookup/README.md)
+
+The [FP8 format exercises](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/format/README.md) cover exact BF16 conversion and one-time panel packing. [FP8 W8A16 on RDNA 3](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/README.md) reads one E4M3FN byte per weight and keeps activations in BF16. Trace a single code, expand four at once, then choose dot or WMMA kernels by row count. [Qwen3.8 attention measurements](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/results/README.md) include both per-call decoding and weights kept in BF16.
 
 On RDNA 4, the MXFP4 track uses FP8 WMMA and compares matched FP8 and BF16 schedules on gfx1201. The fused lessons introduce exact K32 scaling and independent A/B register staging, then add measured configs, B LDS layouts, and word-major repacking. Lessons 07–12 introduce lane-major words, split-nibble decoding, fragment LDS, exact E5M2 scale folding, arithmetic magnitude decoding and tunable wave ownership in sequence. Lesson 13 alternates LDS staging buffers and measures the cost of a third slot. Lesson 14 tunes the geometry and cache policy of that kernel with CSV checkpoints. [RDNA 4 W4A8 lessons](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna4/w4a8/README.md)
 
@@ -120,7 +122,11 @@ After lesson 12, follow [13 · BF16 matmul](lessons/01-gpu-programming/13-matmul
 
 Then continue to [14 · Quantized matmul](lessons/01-gpu-programming/14-quantized-matmul/README.md). Read the MXFP4 format and learn the [register LUT](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/03-register-lut/README.md). The [optional scaled BF16 lookup](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/06-scaled-bf16-lut/README.md) pairs a split-nibble repack with a scale-specific byte table. Use the LUT to [decode dense BF16 weights for a separate linear call](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/02-dequant-matmul/README.md), then [fuse it into B staging](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/03-fused-dequant-matmul/README.md) and feed WMMA one BF16 tile at a time. The fused kernel uses the mixed-width staging and split-K schedule from the BF16 sequence. [NVFP4 W4A16](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/README.md) uses E4M3 scales every 16 weights and an FP32 multiplier for the entire tensor.
 
-Continue to [15 · BF16 MoE](lessons/01-gpu-programming/15-bf16-moe/README.md) for a full PyTorch routing example and seven GPU lessons covering scalar experts, grouped WMMA, fusion, decode, prefill, scheduling and adaptive dispatch.
+Continue to [15 · BF16 MoE](lessons/01-gpu-programming/15-bf16-moe/README.md) for a full PyTorch routing example and [eight expert ownership lessons](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md). [Workgroup scheduling](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/08-counted-decode/README.md) uses the live expert counts during each graph replay. The [medium branch](lessons/01-gpu-programming/15-bf16-moe/prefil/medium/README.md) chooses a workgroup schedule from each tile’s live row count. The [dedicated prefill track](lessons/01-gpu-programming/15-bf16-moe/prefil/README.md) extends the [vLLM graph comparison](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/results/README.md) to long prompts. The original seven GPU lessons cover scalar experts, grouped WMMA, fusion, decode, prefill, scheduling and adaptive dispatch.
+
+For one standalone expert launcher, use [BF16 integrated dispatch](lessons/01-gpu-programming/15-bf16-moe/07-integrated-dispatch/README.md) or [NVFP4 integrated dispatch](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/11-integrated-dispatch/README.md). Both expose `select_config` and an optional `config=` override. [Replay one changed slot](experiments/moe-integrated-dispatch/README.md) to see how the GPU handles a different expert count inside the same graph. For prefill, [reuse expert weights across live rows](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/12-prefill-row-reuse/README.md) and compare [47 full-layer timings](experiments/nvfp4-moe-workgroups/README.md).
+
+[17 · Quantized MoE](lessons/01-gpu-programming/17-quantized-moe/README.md) combines NVFP4 weight decoding with expert ownership. [Decode selected expert weights](lessons/01-gpu-programming/17-quantized-moe/nvfp4/format/README.md), [measure their use in a routed dot](experiments/nvfp4-moe-format/README.md), then compare packed dots and shared WMMA tiles on [replayed Qwen4 routing](experiments/nvfp4-moe-rdna3/README.md).
 
 ```bash
 pixi run python lessons/01-gpu-programming/13-matmul/00-naive/practice.py

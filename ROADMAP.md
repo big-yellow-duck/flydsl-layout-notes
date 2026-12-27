@@ -22,7 +22,7 @@ The course now has two sections. Work through each lesson's README and practice 
 - [12-inspect-and-tune](lessons/01-gpu-programming/12-inspect-and-tune/README.md)
 - [13-matmul](lessons/01-gpu-programming/13-matmul/README.md): BF16 GPU optimization, twenty-three stages complete through 16, including the 07a buffer-access, 07b operand-staging, and 07c grouped-traversal bridges
 
-The native programs cover layout algebra, BF16 and quantized matmul, BF16 MoE, and attention. Mixed-width edge loads are validated on Radeon 8060S `gfx1151` with the pinned FlyDSL 0.4.1 / ROCm environment. Earlier gfx1152 validation covers 36 programs. Run `pixi run lessons-check`, or `pixi run gpu-check` to include the extra layout and sliced-view checks. Lesson 12 runs a small copy benchmark. Individual matmul files print local timing comparisons, and `pixi run matmul-bench` compares the twelve 1024³ kernels. Stage 14 has a matched multi-shape guard comparison.
+The native programs cover layout algebra, BF16 and quantized matmul, BF16 MoE, attention and quantized MoE. Mixed-width edge loads are validated on Radeon 8060S `gfx1151` with the pinned FlyDSL 0.4.1 / ROCm environment. Earlier gfx1152 validation covers 36 programs. Run `pixi run lessons-check`, or `pixi run gpu-check` to include the extra layout and sliced-view checks. Lesson 12 runs a small copy benchmark. Individual matmul files print local timing comparisons, and `pixi run matmul-bench` compares the twelve 1024³ kernels. Stage 14 has a matched multi-shape guard comparison.
 
 The vector-add lesson uses per-value guarded scalar accesses for both full tiles and tails. The full-tile fragment lesson separately teaches tiled copies. A full-block vectorized path plus a guarded tail path is a useful next optimization, not a prerequisite for correctness.
 
@@ -83,6 +83,8 @@ Stage 08 now also has a separately locked `(M,N,K)=(1024,4096,2048)` configurati
 ## 14 · Quantized matmul
 
 [Lesson 14](lessons/01-gpu-programming/14-quantized-matmul/README.md) begins with the [MXFP4 format](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/format/README.md) and its eight-weight register LUT. [Unfused dequantization](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/02-dequant-matmul/README.md) writes a dense channel-first BF16 matrix for a separate linear call. [Fused dequantization](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna3/w4a16/03-fused-dequant-matmul/README.md) runs the same LUT during B staging and publishes one BF16 tile to LDS or WMMA registers. The fused kernel takes complete 32-weight MXFP4 groups along K and handles odd N during staging. [MXFP8](lessons/01-gpu-programming/14-quantized-matmul/mxfp8/rdna3/w8a16/README.md) introduces E4M3FN and E8M0, vectorizes the decoder with per-lane scale reuse, then compares separate decode and fused WMMA staging. [NVFP4 W4A16](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/README.md) first tunes [standalone checkpoint-to-BF16 decoding](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/format/README.md) with E4M3FN scales and one FP32 tensor multiplier, then compares [unfused](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/02-dequant-matmul/README.md) and [fused](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna3/w4a16/03-fused-dequant-matmul/README.md) matmul from checkpoint weights.
+
+[FP8 format](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/format/README.md) separates decoding a value from moving its byte into a panel. [FP8 W8A16](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/README.md) starts from BF16 activations and channel-first E4M3FN weights. [Register decode](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/01-register-decode/README.md) feeds BF16 WMMA, [packed decode](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/02-packed-decode/README.md) uses a four-byte lookup, and [dispatch](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/03-dispatch/README.md) assigns work across lanes and waves for decode and prefill. [Checkpoint results](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/results/README.md) and [other schedules](experiments/fp8-w8a16-rdna3/README.md) record the comparisons.
 
 On RDNA 4, the MXFP4 track uses FP8 WMMA and compares matched FP8 and BF16 schedules on gfx1201. The fused lessons introduce exact K32 scaling and independent A/B register staging, then add measured configs, B LDS layouts, and word-major repacking. Lessons 07–12 introduce lane-major words, split-nibble decoding, fragment LDS, exact E5M2 scale folding, arithmetic magnitude decoding and tunable wave ownership in sequence. Lesson 13 alternates LDS staging buffers and measures the cost of a third slot. Lesson 14 teaches a resumable search over geometry, cache modifiers, and block traversal. [RDNA 4 W4A8 lessons](lessons/01-gpu-programming/14-quantized-matmul/mxfp4/rdna4/w4a8/README.md)
 
@@ -190,6 +192,43 @@ and end-to-end measurements.
 
 [Lesson 15](lessons/01-gpu-programming/15-bf16-moe/README.md) follows a route from its expert assignment through SwiGLU and the token sum. It moves from scalar dot products to GPU worklist construction and grouped WMMA, then fuses activation and routing weights into the projections. The next four lessons teach adjacent-lane GEMV, prefetch for prefill, expert-local tile scheduling and shape-based dispatch. [Seven-stage comparison](lessons/01-gpu-programming/15-bf16-moe/results/README.md#seven-lesson-comparison) · [gfx1151 measurements](lessons/01-gpu-programming/15-bf16-moe/results/README.md)
 
+### Expert ownership and fusion
+
+The [expert ownership track](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md) starts at the scalar three-launch baseline. Only retain a stage that improves every declared workload against its predecessor. Launch counts include all work after routing.
+
+| Stage | Launches | What changes |
+| --- | ---: | --- |
+| [01 · Expert WMMA](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/01-expert-wmma/README.md) | 3 | Split route scans into 128-route windows. Each expert-window pair gets a wave. |
+| [02 · Register weights](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/02-register-weights/README.md) | 3 | Gather eight aligned BF16 inputs per lane and load full weight tiles directly into WMMA registers. |
+| [03 · Fused expert](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/03-fused-expert/README.md) | 2 | Reuse one complete activation tile in LDS across all down columns. |
+| [04 · Register gather](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/04-register-gather/README.md) | 2 | Gather each complete input row directly into the two gfx11 lanes that consume it. |
+| [05 · Column waves](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/05-column-waves/README.md) | 2 | Split output columns across waves sharing one activation tile. |
+| [06 · Clamped gather](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/06-clamped-gather/README.md) | 2 | Repeat a valid input row for WMMA padding and mask the stores. |
+| [07 · Route ranks](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/07-route-ranks/README.md) | 2 | Count earlier matches with a wave ballot and distribute route batches by rank. |
+| [08 · Workgroup scheduling](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/08-counted-decode/README.md) | 3 or 2 | Share live batches across experts. Use one GPU preparation pass at the Qwen4 decode shape or build small lists in LDS. |
+
+The [gfx1151 results](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/results/README.md) include two independent graph comparisons against vLLM Triton. See the [experiment archive](experiments/bf16-expert-ownership/README.md) for settings that missed the progression rule.
+
+### Medium prompts
+
+[01 · Tile dispatch](lessons/01-gpu-programming/15-bf16-moe/prefil/medium/01-tile-dispatch/README.md) uses eight launches. Workgroups resolve the live tile size, run a fused expert for at most 16 rows and leave larger tiles to grouped projections. The [medium comparison](lessons/01-gpu-programming/15-bf16-moe/prefil/medium/README.md) starts from ownership 07.
+
+### Prefill
+
+Begin with the [grouped scheduler](lessons/01-gpu-programming/15-bf16-moe/05-expert-scheduling/README.md). On long prompts, compare [each complete graph](lessons/01-gpu-programming/15-bf16-moe/prefil/README.md) against its predecessor. Every replay rebuilds the expert worklist and reduces all slots.
+
+| Stage | Launches | What changes |
+| --- | ---: | --- |
+| [01 · Row waves](lessons/01-gpu-programming/15-bf16-moe/prefil/01-row-waves/README.md) | 7 | Spread each row tile across waves within a workgroup. |
+| [02 · BF16 contributions](lessons/01-gpu-programming/15-bf16-moe/prefil/02-bf16-contributions/README.md) | 7 | Store the rounded route results in two bytes each. |
+| [03 · Reuse rows](lessons/01-gpu-programming/15-bf16-moe/prefil/03-reuse-rows/README.md) | 7 | Retain the input row indices across K stages. |
+| [04 · Sorted weights](lessons/01-gpu-programming/15-bf16-moe/prefil/04-sorted-weights/README.md) | 7 | Read the coefficient and destination at the same sorted position. |
+| [05 · Valid routes](lessons/01-gpu-programming/15-bf16-moe/prefil/05-valid-routes/README.md) | 7 | Use the valid route total to skip ID checks in the reduction. |
+
+### Integrated BF16 dispatch
+
+[07 · Choose a BF16 graph](lessons/01-gpu-programming/15-bf16-moe/07-integrated-dispatch/README.md) combines the four selected schedules. Compare the fused and grouped grids before and after one expert crosses 16 rows in a captured 316-token call.
+
 ## 16 · Attention
 
 Start on Radeon 8060S (`gfx1151`) with Qwen3.8-27B, which alternates three Gated DeltaNet (GDN) layers with one gated full-attention layer for a total of 48 GDN and 16 full-attention layers. [Qwen3.8-27B configuration](https://huggingface.co/Qwen/Qwen3.8-27B/blob/main/config.json)
@@ -214,3 +253,17 @@ Start on Radeon 8060S (`gfx1151`) with Qwen3.8-27B, which alternates three Gated
 | Inkling 2 Mini static local attention | Batch 1 at 512, 1,024, and 8,193 context. Batches 8 and 16 at 8,193. 24 query heads, 8 KV heads, head dimension 128, window 1,024. | Projected inputs through clipping, short convolution, cache writes, attention, and gated merge. Compare against the draft vLLM RDNA kernels. [Inkling configuration](https://huggingface.co/thinkingmachines/Inkling-2-Mini/blob/main/config.json) · [vLLM RDNA draft](https://github.com/vllm-project/vllm/pull/70848) |
 
 Verify outputs and state or cache updates before timing. Run each path from the same original tensors, capture every required preparation launch, and keep the required preparation inside the fused kernel for fusion experiments. Tune the launch geometry on each declared workload, then retest selected configurations with fresh inputs and interleaved GPU graph timings. Report the gap to the fastest matched baseline on each shape and retain the measured trade-offs with the results. [Attention chapter](lessons/01-gpu-programming/16-attention/README.md) · [gfx1151 benchmark results](lessons/01-gpu-programming/16-attention/results/README.md)
+
+## 17 · Quantized MoE
+
+[Route one NVFP4 W4A16 layer](lessons/01-gpu-programming/17-quantized-moe/README.md) from top-k choices to a BF16 output. Carry forward the [NVFP4 format exercises](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/format/README.md) and the [BF16 route worklist](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/README.md).
+
+| Track | What to measure |
+| --- | --- |
+| [Expert formats](lessons/01-gpu-programming/17-quantized-moe/nvfp4/format/README.md) | Decode one, two and four weights per lane. [Feed a routed dot](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/format/README.md) and check the [20-case progression](experiments/nvfp4-moe-format/README.md). |
+| [Common path](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/README.md) | Apply the format 06 lookup to packed WMMA, widen gate/up loads and share packed data between half waves in both projections. |
+| [Decode](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/decode/README.md) | Split K across lanes, restrict palette work for short calls and size the two projection grids independently. |
+| [Prefill](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/prefil/README.md) | Share decoded weights across row bands and compare shared-memory staging on long prompts. |
+| [11 · Integrated dispatch](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/11-integrated-dispatch/README.md) | Choose among six schedules and inspect a live switch from four-row dots to WMMA. Verify [paired replays](experiments/moe-integrated-dispatch/README.md) against each selected standalone path. |
+| [12 · Prefill row reuse](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/12-prefill-row-reuse/README.md) | Choose 16, 32 or 48 WMMA rows from the live descriptor. Match cooperative staging to the mean load and [measure the full graph](experiments/nvfp4-moe-workgroups/README.md). |
+| [Replay and profile](experiments/nvfp4-moe-rdna3/README.md) | Use the recorded Qwen4-35B-A3B route choices and weights. Include all GPU work in graph time and verify outputs again after changing the routes. |

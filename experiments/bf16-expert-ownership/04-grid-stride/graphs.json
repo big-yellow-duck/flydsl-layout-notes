@@ -1,0 +1,1684 @@
+{
+  "arch": "gfx1151",
+  "device": "AMD Radeon 8060S Graphics",
+  "reported_processors": 20,
+  "flydsl": "0.4.1",
+  "hip": "7.16.26385",
+  "torch": "2.13.0+rocm10.1.0",
+  "source_sha256": {
+    "03-reuse-rows": "86eb494072ac980d85b0b54b9b401de744fc3775b2324371a699b1ce35e42011",
+    "04-grid-stride": "2e453df57770a2245244e5d27773a6bcc11196d6e81049dc3c2064637b9240b9"
+  },
+  "options": {
+    "cases": [
+      "q1024",
+      "q1024s",
+      "q2048",
+      "q2048s",
+      "q4096",
+      "q4096s",
+      "q8192",
+      "q8192s"
+    ],
+    "workers": [
+      40,
+      256,
+      2560
+    ],
+    "vllm": true,
+    "rounds": 11,
+    "order_seed": 47
+  },
+  "cases": {
+    "q1024": {
+      "shape": [
+        1024,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "03-reuse-rows",
+        "one-block-per-expert",
+        "stride-40",
+        "stride-256",
+        "stride-2560",
+        "vllm-triton"
+      ],
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "03-reuse-rows": 0.0078125,
+        "one-block-per-expert": 0.0078125,
+        "stride-40": 0.0078125,
+        "stride-256": 0.0078125,
+        "stride-2560": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "03-reuse-rows": 10816.056,
+          "one-block-per-expert": 11896.569,
+          "stride-40": 11180.01,
+          "stride-256": 11283.6,
+          "stride-2560": 10684.087,
+          "vllm-triton": 13744.526
+        },
+        "samples_us": {
+          "03-reuse-rows": [
+            10855.088,
+            10803.098,
+            10825.805,
+            10779.776,
+            10746.157,
+            10824.439,
+            10821.169,
+            10752.824,
+            10750.042,
+            10816.056,
+            10905.626
+          ],
+          "one-block-per-expert": [
+            11920.779,
+            11952.52,
+            11913.498,
+            11848.172,
+            11804.825,
+            11882.091,
+            11896.569,
+            11910.339,
+            11898.195,
+            11884.906,
+            11822.265
+          ],
+          "stride-40": [
+            11221.443,
+            11256.04,
+            11141.749,
+            11219.9,
+            11172.996,
+            11215.916,
+            11152.253,
+            11112.923,
+            11180.01,
+            11100.563,
+            11208.709
+          ],
+          "stride-256": [
+            11308.665,
+            11362.363,
+            11283.6,
+            11275.04,
+            11312.97,
+            11319.413,
+            11257.874,
+            11252.567,
+            11175.788,
+            11318.912,
+            11242.818
+          ],
+          "stride-2560": [
+            10672.164,
+            10655.305,
+            10694.638,
+            10635.323,
+            10684.087,
+            10661.314,
+            10699.911,
+            10729.302,
+            10747.286,
+            10690.79,
+            10633.904
+          ],
+          "vllm-triton": [
+            13825.789,
+            13999.422,
+            13744.526,
+            13666.692,
+            13713.693,
+            13611.028,
+            13436.63,
+            13872.814,
+            13865.145,
+            13897.211,
+            13530.054
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-40",
+            "wins": 0,
+            "speedup": 0.9674,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-40",
+            "wins": 11,
+            "speedup": 1.0641,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-40",
+            "wins": 11,
+            "speedup": 1.2294,
+            "passed": true
+          },
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-256",
+            "wins": 0,
+            "speedup": 0.9586,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-256",
+            "wins": 11,
+            "speedup": 1.0543,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-256",
+            "wins": 11,
+            "speedup": 1.2181,
+            "passed": true
+          },
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-2560",
+            "wins": 11,
+            "speedup": 1.0124,
+            "passed": true
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-2560",
+            "wins": 11,
+            "speedup": 1.1135,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-2560",
+            "wins": 11,
+            "speedup": 1.2864,
+            "passed": true
+          }
+        ]
+      },
+      "tile": {
+        "block_m": 64,
+        "block_n": 32,
+        "stage_k": 128,
+        "prefetch": true,
+        "group_m": 4,
+        "row_waves": 4
+      },
+      "row_tiles": 256,
+      "max_tiles_per_expert": 1,
+      "projection_tasks": [
+        4096,
+        16384
+      ]
+    },
+    "q1024s": {
+      "shape": [
+        1024,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "03-reuse-rows",
+        "one-block-per-expert",
+        "stride-40",
+        "stride-256",
+        "stride-2560",
+        "vllm-triton"
+      ],
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "03-reuse-rows": 0.0078125,
+        "one-block-per-expert": 0.0078125,
+        "stride-40": 0.0078125,
+        "stride-256": 0.0078125,
+        "stride-2560": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "03-reuse-rows": 12115.863,
+          "one-block-per-expert": 19047.905,
+          "stride-40": 12883.35,
+          "stride-256": 13562.344,
+          "stride-2560": 12085.404,
+          "vllm-triton": 15095.221
+        },
+        "samples_us": {
+          "03-reuse-rows": [
+            12277.429,
+            12138.644,
+            12123.771,
+            12095.914,
+            12079.302,
+            12061.14,
+            12049.404,
+            12115.863,
+            12118.127,
+            12139.265,
+            12056.612
+          ],
+          "one-block-per-expert": [
+            19128.991,
+            18932.922,
+            19361.865,
+            18995.136,
+            19047.905,
+            19197.704,
+            18623.15,
+            18974.473,
+            19270.622,
+            18993.262,
+            19105.186
+          ],
+          "stride-40": [
+            12956.652,
+            12924.724,
+            12811.702,
+            12857.364,
+            12883.35,
+            12919.447,
+            12907.43,
+            12875.852,
+            12815.539,
+            13006.622,
+            12856.161
+          ],
+          "stride-256": [
+            13591.6,
+            13622.152,
+            13594.95,
+            13497.374,
+            13485.458,
+            13517.587,
+            13530.592,
+            13577.787,
+            13501.456,
+            13568.856,
+            13562.344
+          ],
+          "stride-2560": [
+            12077.699,
+            12028.27,
+            12085.404,
+            12096.719,
+            11994.989,
+            12092.899,
+            12070.071,
+            12157.5,
+            12108.919,
+            12106.024,
+            12010.666
+          ],
+          "vllm-triton": [
+            15151.587,
+            15095.221,
+            15197.666,
+            15141.844,
+            15006.406,
+            15121.719,
+            15005.351,
+            14988.468,
+            14864.515,
+            15086.805,
+            15214.866
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-40",
+            "wins": 0,
+            "speedup": 0.9404,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-40",
+            "wins": 11,
+            "speedup": 1.4785,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-40",
+            "wins": 11,
+            "speedup": 1.1717,
+            "passed": true
+          },
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-256",
+            "wins": 0,
+            "speedup": 0.8933,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-256",
+            "wins": 11,
+            "speedup": 1.4045,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-256",
+            "wins": 11,
+            "speedup": 1.113,
+            "passed": true
+          },
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-2560",
+            "wins": 7,
+            "speedup": 1.0025,
+            "passed": true
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-2560",
+            "wins": 11,
+            "speedup": 1.5761,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-2560",
+            "wins": 11,
+            "speedup": 1.249,
+            "passed": true
+          }
+        ]
+      },
+      "tile": {
+        "block_m": 64,
+        "block_n": 32,
+        "stage_k": 128,
+        "prefetch": true,
+        "group_m": 4,
+        "row_waves": 4
+      },
+      "row_tiles": 352,
+      "max_tiles_per_expert": 13,
+      "projection_tasks": [
+        5632,
+        22528
+      ]
+    },
+    "q2048": {
+      "shape": [
+        2048,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "03-reuse-rows",
+        "one-block-per-expert",
+        "stride-40",
+        "stride-256",
+        "stride-2560",
+        "vllm-triton"
+      ],
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "03-reuse-rows": 0.0078125,
+        "one-block-per-expert": 0.0078125,
+        "stride-40": 0.0078125,
+        "stride-256": 0.0078125,
+        "stride-2560": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "03-reuse-rows": 11676.249,
+          "one-block-per-expert": 13291.433,
+          "stride-40": 12524.072,
+          "stride-256": 12476.373,
+          "stride-2560": 11627.826,
+          "vllm-triton": 15296.607
+        },
+        "samples_us": {
+          "03-reuse-rows": [
+            11691.436,
+            11828.771,
+            11690.043,
+            11668.889,
+            11787.047,
+            11676.249,
+            11633.614,
+            11659.784,
+            11702.233,
+            11640.851,
+            11638.423
+          ],
+          "one-block-per-expert": [
+            13460.64,
+            13874.397,
+            13269.003,
+            13370.429,
+            13435.752,
+            13192.027,
+            13188.674,
+            13241.767,
+            13291.433,
+            13290.394,
+            13339.756
+          ],
+          "stride-40": [
+            12524.072,
+            12723.067,
+            12635.338,
+            12553.923,
+            12615.436,
+            12501.933,
+            12500.229,
+            12518.084,
+            12491.86,
+            12537.248,
+            12495.393
+          ],
+          "stride-256": [
+            12467.48,
+            12716.858,
+            12542.024,
+            12592.054,
+            12396.927,
+            12541.887,
+            12476.373,
+            12475.732,
+            12430.394,
+            12461.291,
+            12537.308
+          ],
+          "stride-2560": [
+            11601.812,
+            11690.193,
+            11594.598,
+            11677.542,
+            11627.826,
+            11575.1,
+            11658.629,
+            11631.951,
+            11616.257,
+            11621.407,
+            11628.571
+          ],
+          "vllm-triton": [
+            15273.669,
+            15520.634,
+            15062.351,
+            15327.026,
+            15349.119,
+            15317.568,
+            15329.761,
+            14995.411,
+            15133.709,
+            15127.684,
+            15296.607
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-40",
+            "wins": 0,
+            "speedup": 0.9323,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-40",
+            "wins": 11,
+            "speedup": 1.0613,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-40",
+            "wins": 11,
+            "speedup": 1.2214,
+            "passed": true
+          },
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-256",
+            "wins": 0,
+            "speedup": 0.9359,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-256",
+            "wins": 11,
+            "speedup": 1.0653,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-256",
+            "wins": 11,
+            "speedup": 1.226,
+            "passed": true
+          },
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-2560",
+            "wins": 9,
+            "speedup": 1.0042,
+            "passed": true
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-2560",
+            "wins": 11,
+            "speedup": 1.1431,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-2560",
+            "wins": 11,
+            "speedup": 1.3155,
+            "passed": true
+          }
+        ]
+      },
+      "tile": {
+        "block_m": 64,
+        "block_n": 32,
+        "stage_k": 128,
+        "prefetch": true,
+        "group_m": 4,
+        "row_waves": 4
+      },
+      "row_tiles": 256,
+      "max_tiles_per_expert": 1,
+      "projection_tasks": [
+        4096,
+        16384
+      ]
+    },
+    "q2048s": {
+      "shape": [
+        2048,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "03-reuse-rows",
+        "one-block-per-expert",
+        "stride-40",
+        "stride-256",
+        "stride-2560",
+        "vllm-triton"
+      ],
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "03-reuse-rows": 0.0078125,
+        "one-block-per-expert": 0.0078125,
+        "stride-40": 0.0078125,
+        "stride-256": 0.0078125,
+        "stride-2560": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "03-reuse-rows": 14758.47,
+          "one-block-per-expert": 28580.472,
+          "stride-40": 16141.908,
+          "stride-256": 16632.04,
+          "stride-2560": 14834.236,
+          "vllm-triton": 17269.258
+        },
+        "samples_us": {
+          "03-reuse-rows": [
+            14779.334,
+            14783.992,
+            14771.598,
+            15021.806,
+            14676.248,
+            14740.415,
+            14758.47,
+            14704.889,
+            14776.508,
+            14727.76,
+            14667.173
+          ],
+          "one-block-per-expert": [
+            30043.605,
+            28022.666,
+            29060.55,
+            27714.16,
+            27136.74,
+            29396.947,
+            29122.393,
+            27482.926,
+            28580.472,
+            27371.637,
+            28847.244
+          ],
+          "stride-40": [
+            16325.787,
+            16130.677,
+            16141.908,
+            16292.62,
+            16238.509,
+            16137.35,
+            16108.584,
+            16161.276,
+            16187.336,
+            15877.413,
+            16009.209
+          ],
+          "stride-256": [
+            16713.514,
+            16733.205,
+            16724.051,
+            16449.897,
+            16569.756,
+            16713.477,
+            16662.225,
+            16546.811,
+            16599.633,
+            16620.394,
+            16632.04
+          ],
+          "stride-2560": [
+            14856.359,
+            14737.289,
+            14873.726,
+            14921.812,
+            14814.248,
+            14811.422,
+            14785.793,
+            14887.68,
+            14877.326,
+            14727.32,
+            14834.236
+          ],
+          "vllm-triton": [
+            17082.093,
+            17467.512,
+            17269.258,
+            17249.627,
+            17364.142,
+            17104.85,
+            17294.527,
+            17097.85,
+            17276.599,
+            17385.527,
+            17218.246
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-40",
+            "wins": 0,
+            "speedup": 0.9143,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-40",
+            "wins": 11,
+            "speedup": 1.7706,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-40",
+            "wins": 11,
+            "speedup": 1.0698,
+            "passed": true
+          },
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-256",
+            "wins": 0,
+            "speedup": 0.8874,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-256",
+            "wins": 11,
+            "speedup": 1.7184,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-256",
+            "wins": 11,
+            "speedup": 1.0383,
+            "passed": true
+          },
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-2560",
+            "wins": 3,
+            "speedup": 0.9949,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-2560",
+            "wins": 11,
+            "speedup": 1.9267,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-2560",
+            "wins": 11,
+            "speedup": 1.1641,
+            "passed": true
+          }
+        ]
+      },
+      "tile": {
+        "block_m": 64,
+        "block_n": 32,
+        "stage_k": 128,
+        "prefetch": true,
+        "group_m": 4,
+        "row_waves": 4
+      },
+      "row_tiles": 456,
+      "max_tiles_per_expert": 26,
+      "projection_tasks": [
+        7296,
+        29184
+      ]
+    },
+    "q4096": {
+      "shape": [
+        4096,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "03-reuse-rows",
+        "one-block-per-expert",
+        "stride-40",
+        "stride-256",
+        "stride-2560",
+        "vllm-triton"
+      ],
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "03-reuse-rows": 0.0078125,
+        "one-block-per-expert": 0.0078125,
+        "stride-40": 0.0078125,
+        "stride-256": 0.0078125,
+        "stride-2560": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "03-reuse-rows": 15163.88,
+          "one-block-per-expert": 17700.512,
+          "stride-40": 17277.09,
+          "stride-256": 17802.266,
+          "stride-2560": 17063.364,
+          "vllm-triton": 17573.036
+        },
+        "samples_us": {
+          "03-reuse-rows": [
+            15201.653,
+            15089.263,
+            15163.88,
+            15122.076,
+            15148.714,
+            15153.694,
+            15170.336,
+            15124.999,
+            15541.995,
+            15482.41,
+            15224.017
+          ],
+          "one-block-per-expert": [
+            17700.512,
+            17913.24,
+            17720.337,
+            17712.613,
+            17636.839,
+            17522.492,
+            17529.348,
+            17606.043,
+            17927.438,
+            17745.322,
+            17681.349
+          ],
+          "stride-40": [
+            17282.564,
+            17250.115,
+            17277.09,
+            17414.256,
+            17229.208,
+            17243.402,
+            17315.328,
+            17271.613,
+            17742.023,
+            17444.875,
+            17163.607
+          ],
+          "stride-256": [
+            17750.122,
+            17851.237,
+            17682.942,
+            17658.254,
+            17822.087,
+            17689.274,
+            17421.583,
+            17808.665,
+            17802.266,
+            17943.733,
+            17963.043
+          ],
+          "stride-2560": [
+            17063.364,
+            17236.689,
+            17135.486,
+            17023.056,
+            16970.898,
+            17036.906,
+            16984.464,
+            16964.389,
+            17208.167,
+            17350.709,
+            17104.45
+          ],
+          "vllm-triton": [
+            17443.549,
+            17666.954,
+            17573.036,
+            17564.132,
+            17632.04,
+            17651.424,
+            17543.292,
+            17500.569,
+            17414.346,
+            17613.257,
+            17818.704
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-40",
+            "wins": 0,
+            "speedup": 0.8777,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-40",
+            "wins": 11,
+            "speedup": 1.0245,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-40",
+            "wins": 10,
+            "speedup": 1.0171,
+            "passed": true
+          },
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-256",
+            "wins": 0,
+            "speedup": 0.8518,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-256",
+            "wins": 5,
+            "speedup": 0.9943,
+            "passed": false
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-256",
+            "wins": 1,
+            "speedup": 0.9871,
+            "passed": false
+          },
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-2560",
+            "wins": 0,
+            "speedup": 0.8887,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-2560",
+            "wins": 11,
+            "speedup": 1.0373,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-2560",
+            "wins": 11,
+            "speedup": 1.0299,
+            "passed": true
+          }
+        ]
+      },
+      "tile": {
+        "block_m": 128,
+        "block_n": 64,
+        "stage_k": 64,
+        "prefetch": true,
+        "group_m": 4,
+        "row_waves": 4
+      },
+      "row_tiles": 256,
+      "max_tiles_per_expert": 1,
+      "projection_tasks": [
+        2048,
+        8192
+      ]
+    },
+    "q4096s": {
+      "shape": [
+        4096,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "03-reuse-rows",
+        "one-block-per-expert",
+        "stride-40",
+        "stride-256",
+        "stride-2560",
+        "vllm-triton"
+      ],
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "03-reuse-rows": 0.0078125,
+        "one-block-per-expert": 0.0078125,
+        "stride-40": 0.0078125,
+        "stride-256": 0.0078125,
+        "stride-2560": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "03-reuse-rows": 19678.501,
+          "one-block-per-expert": 37545.161,
+          "stride-40": 23223.379,
+          "stride-256": 26203.495,
+          "stride-2560": 22291.073,
+          "vllm-triton": 21082.275
+        },
+        "samples_us": {
+          "03-reuse-rows": [
+            19711.912,
+            19794.973,
+            19630.448,
+            19693.573,
+            19800.4,
+            19816.384,
+            19572.826,
+            19660.219,
+            19667.733,
+            19678.501,
+            19525.154
+          ],
+          "one-block-per-expert": [
+            37824.394,
+            36749.262,
+            36802.919,
+            37545.161,
+            37579.865,
+            37355.508,
+            36751.032,
+            38452.209,
+            37522.975,
+            38616.683,
+            38863.063
+          ],
+          "stride-40": [
+            23472.084,
+            23436.979,
+            23127.013,
+            23140.622,
+            23296.734,
+            23205.448,
+            23279.705,
+            23039.891,
+            23298.661,
+            23223.379,
+            23088.889
+          ],
+          "stride-256": [
+            26193.453,
+            26304.367,
+            26135.524,
+            26265.993,
+            26028.477,
+            25974.917,
+            26203.495,
+            26270.872,
+            26300.299,
+            25985.784,
+            26264.607
+          ],
+          "stride-2560": [
+            22347.302,
+            22096.443,
+            22526.468,
+            22290.452,
+            22366.545,
+            22178.165,
+            22380.603,
+            22291.073,
+            22278.555,
+            22283.952,
+            22372.918
+          ],
+          "vllm-triton": [
+            21096.687,
+            21272.931,
+            21391.958,
+            21025.589,
+            20997.535,
+            21016.979,
+            21082.275,
+            21038.721,
+            20952.935,
+            21424.1,
+            21119.971
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-40",
+            "wins": 0,
+            "speedup": 0.8474,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-40",
+            "wins": 11,
+            "speedup": 1.6167,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-40",
+            "wins": 0,
+            "speedup": 0.9078,
+            "passed": false
+          },
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-256",
+            "wins": 0,
+            "speedup": 0.751,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-256",
+            "wins": 11,
+            "speedup": 1.4328,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-256",
+            "wins": 0,
+            "speedup": 0.8046,
+            "passed": false
+          },
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-2560",
+            "wins": 0,
+            "speedup": 0.8828,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-2560",
+            "wins": 11,
+            "speedup": 1.6843,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-2560",
+            "wins": 0,
+            "speedup": 0.9458,
+            "passed": false
+          }
+        ]
+      },
+      "tile": {
+        "block_m": 128,
+        "block_n": 64,
+        "stage_k": 64,
+        "prefetch": true,
+        "group_m": 4,
+        "row_waves": 4
+      },
+      "row_tiles": 456,
+      "max_tiles_per_expert": 26,
+      "projection_tasks": [
+        3648,
+        14592
+      ]
+    },
+    "q8192": {
+      "shape": [
+        8192,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "03-reuse-rows",
+        "one-block-per-expert",
+        "stride-40",
+        "stride-256",
+        "stride-2560",
+        "vllm-triton"
+      ],
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "03-reuse-rows": 0.0078125,
+        "one-block-per-expert": 0.0078125,
+        "stride-40": 0.0078125,
+        "stride-256": 0.0078125,
+        "stride-2560": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "03-reuse-rows": 25197.006,
+          "one-block-per-expert": 36099.148,
+          "stride-40": 34232.545,
+          "stride-256": 35397.475,
+          "stride-2560": 32244.223,
+          "vllm-triton": 25805.903
+        },
+        "samples_us": {
+          "03-reuse-rows": [
+            25197.006,
+            25188.109,
+            25285.861,
+            25176.002,
+            25229.585,
+            25493.082,
+            25300.272,
+            25242.07,
+            24905.349,
+            25005.656,
+            24629.635
+          ],
+          "one-block-per-expert": [
+            36503.938,
+            35950.19,
+            36092.041,
+            36200.972,
+            36327.757,
+            36141.347,
+            35992.896,
+            36099.148,
+            36066.775,
+            35956.209,
+            36230.238
+          ],
+          "stride-40": [
+            34407.567,
+            34232.545,
+            34442.448,
+            33637.2,
+            34572.446,
+            33869.847,
+            34007.871,
+            34515.78,
+            33856.999,
+            34697.391,
+            33767.222
+          ],
+          "stride-256": [
+            35490.364,
+            35344.061,
+            35416.134,
+            35593.177,
+            35313.933,
+            35742.288,
+            35273.244,
+            35415.736,
+            35200.527,
+            35153.603,
+            35397.475
+          ],
+          "stride-2560": [
+            34704.535,
+            32425.026,
+            31927.638,
+            32260.618,
+            32007.89,
+            32244.223,
+            32301.237,
+            32327.915,
+            32138.249,
+            32029.258,
+            31967.495
+          ],
+          "vllm-triton": [
+            25932.872,
+            25874.099,
+            25805.903,
+            25804.851,
+            25822.903,
+            25713.338,
+            25754.484,
+            25879.098,
+            25653.605,
+            25728.55,
+            25887.888
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-40",
+            "wins": 0,
+            "speedup": 0.7361,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-40",
+            "wins": 11,
+            "speedup": 1.0545,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-40",
+            "wins": 0,
+            "speedup": 0.7538,
+            "passed": false
+          },
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-256",
+            "wins": 0,
+            "speedup": 0.7118,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-256",
+            "wins": 11,
+            "speedup": 1.0198,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-256",
+            "wins": 0,
+            "speedup": 0.729,
+            "passed": false
+          },
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-2560",
+            "wins": 0,
+            "speedup": 0.7814,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-2560",
+            "wins": 11,
+            "speedup": 1.1196,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-2560",
+            "wins": 0,
+            "speedup": 0.8003,
+            "passed": false
+          }
+        ]
+      },
+      "tile": {
+        "block_m": 128,
+        "block_n": 64,
+        "stage_k": 64,
+        "prefetch": true,
+        "group_m": 4,
+        "row_waves": 4
+      },
+      "row_tiles": 512,
+      "max_tiles_per_expert": 2,
+      "projection_tasks": [
+        4096,
+        16384
+      ]
+    },
+    "q8192s": {
+      "shape": [
+        8192,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "03-reuse-rows",
+        "one-block-per-expert",
+        "stride-40",
+        "stride-256",
+        "stride-2560",
+        "vllm-triton"
+      ],
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "03-reuse-rows": 0.0078125,
+        "one-block-per-expert": 0.0078125,
+        "stride-40": 0.0078125,
+        "stride-256": 0.0078125,
+        "stride-2560": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "03-reuse-rows": 29282.677,
+          "one-block-per-expert": 63875.709,
+          "stride-40": 34997.384,
+          "stride-256": 39676.994,
+          "stride-2560": 34292.491,
+          "vllm-triton": 29868.105
+        },
+        "samples_us": {
+          "03-reuse-rows": [
+            29373.97,
+            29282.677,
+            29269.117,
+            29476.809,
+            29215.767,
+            29446.714,
+            29398.734,
+            29272.894,
+            29811.365,
+            29092.489,
+            29006.93
+          ],
+          "one-block-per-expert": [
+            61221.877,
+            61629.331,
+            63942.758,
+            61374.679,
+            63875.709,
+            62198.99,
+            65355.116,
+            66431.822,
+            63234.542,
+            66215.798,
+            64264.1
+          ],
+          "stride-40": [
+            35059.581,
+            34997.384,
+            34971.2,
+            35190.24,
+            35330.201,
+            35184.062,
+            34866.157,
+            35473.592,
+            34944.014,
+            34696.549,
+            34418.962
+          ],
+          "stride-256": [
+            39290.587,
+            39455.926,
+            39676.994,
+            39183.904,
+            39713.26,
+            39677.047,
+            40128.961,
+            39056.771,
+            39891.221,
+            39837.223,
+            38856.497
+          ],
+          "stride-2560": [
+            34319.413,
+            34068.117,
+            34292.491,
+            34232.742,
+            35757.614,
+            34333.905,
+            34062.95,
+            34293.42,
+            34746.205,
+            33859.394,
+            33706.745
+          ],
+          "vllm-triton": [
+            30004.96,
+            29840.418,
+            29694.282,
+            30082.964,
+            29881.087,
+            29826.719,
+            29860.44,
+            29868.105,
+            30240.131,
+            30024.608,
+            29650.812
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-40",
+            "wins": 0,
+            "speedup": 0.8367,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-40",
+            "wins": 11,
+            "speedup": 1.8252,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-40",
+            "wins": 0,
+            "speedup": 0.8534,
+            "passed": false
+          },
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-256",
+            "wins": 0,
+            "speedup": 0.738,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-256",
+            "wins": 11,
+            "speedup": 1.6099,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-256",
+            "wins": 0,
+            "speedup": 0.7528,
+            "passed": false
+          },
+          {
+            "baseline": "03-reuse-rows",
+            "candidate": "stride-2560",
+            "wins": 0,
+            "speedup": 0.8539,
+            "passed": false
+          },
+          {
+            "baseline": "one-block-per-expert",
+            "candidate": "stride-2560",
+            "wins": 11,
+            "speedup": 1.8627,
+            "passed": true
+          },
+          {
+            "baseline": "vllm-triton",
+            "candidate": "stride-2560",
+            "wins": 0,
+            "speedup": 0.871,
+            "passed": false
+          }
+        ]
+      },
+      "tile": {
+        "block_m": 128,
+        "block_n": 64,
+        "stage_k": 64,
+        "prefetch": true,
+        "group_m": 4,
+        "row_waves": 4
+      },
+      "row_tiles": 664,
+      "max_tiles_per_expert": 52,
+      "projection_tasks": [
+        5312,
+        21248
+      ]
+    }
+  },
+  "vllm": "0.35.0+rocm101",
+  "triton": "3.8.0+git669b31ac.rocm10.1.0"
+}

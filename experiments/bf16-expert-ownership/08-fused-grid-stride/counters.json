@@ -1,0 +1,226 @@
+{
+  "device": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "hsa_override": null,
+  "torch": "2.13.0+rocm10.1.0",
+  "hip": "7.16.26385",
+  "flydsl": "0.4.1",
+  "vllm": "0.35.0+rocm101",
+  "triton": "3.8.0+git669b31ac.rocm10.1.0",
+  "source_sha256": {
+    "07-route-ranks": "a5a363c6ef900362b6ce6ca5c22a989e9ea4272349660905029e141d60d89e74",
+    "08-fused-grid-stride": "3b5d451d51f43a6d48350c088a1bd6025cc041ec9f6f913e31358d2dc8461e9c"
+  },
+  "order": [
+    "07-route-ranks",
+    "08-fused-grid-stride",
+    "vllm-triton"
+  ],
+  "options": {
+    "vllm": true,
+    "triton_experts": false,
+    "track": "ownership",
+    "start": 7,
+    "candidate": "experiments/bf16-expert-ownership/08-fused-grid-stride/solution.py",
+    "rounds": 15,
+    "order_seed": 15,
+    "routing_seed": 29,
+    "cases": [
+      "q384",
+      "q384s",
+      "q384r",
+      "q512",
+      "q512s",
+      "q512r"
+    ],
+    "profile": 3
+  },
+  "cases": {
+    "q384": {
+      "shape": [
+        384,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      }
+    },
+    "q384s": {
+      "shape": [
+        384,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      }
+    },
+    "q384r": {
+      "shape": [
+        384,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      }
+    },
+    "q512": {
+      "shape": [
+        512,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      }
+    },
+    "q512s": {
+      "shape": [
+        512,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      }
+    },
+    "q512r": {
+      "shape": [
+        512,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "07-route-ranks",
+        "08-fused-grid-stride",
+        "vllm-triton"
+      ],
+      "vllm_entrypoint": "fused_experts",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 64,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "07-route-ranks": 0.0078125,
+        "08-fused-grid-stride": 0.0078125,
+        "vllm-triton": 0.0078125
+      }
+    }
+  }
+}

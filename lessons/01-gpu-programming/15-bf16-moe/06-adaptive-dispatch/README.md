@@ -39,4 +39,4 @@ No. A replay uses the captured launches. The kernels read updated IDs and groupe
 
 </details>
 
-[Previous · Expert scheduling](../05-expert-scheduling/README.md) · [Lesson index](../README.md) · [Next · Attention decode](../../16-attention/README.md)
+[Previous · Expert scheduling](../05-expert-scheduling/README.md) · [Lesson index](../README.md) · [Next · Integrated dispatch](../07-integrated-dispatch/README.md)

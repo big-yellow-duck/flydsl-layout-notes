@@ -8,6 +8,8 @@ import flydsl.expr as fx
 import torch
 
 THREADS = 128
+CHANNELS_PER_THREAD = 4
+BLOCK_H = THREADS * CHANNELS_PER_THREAD
 MMA = 16
 
 
@@ -77,18 +79,6 @@ def make_inputs(tokens, hidden, experts, intermediate, top_k):
     selected, ids = scores.topk(top_k, dim=1)
     weights = selected.softmax(dim=1)
     return x, gate_up, down, weights, ids.int()
-
-
-def _output_coordinates(rows, columns, threads):
-    coordinates = fx.make_view(
-        fx.make_int_tuple((0, 0)), fx.make_identity_layout((rows, columns))
-    )
-    coordinate_tiles = fx.flat_divide(coordinates, (1, threads))
-    block_coordinates = fx.slice(
-        coordinate_tiles, (0, None, fx.block_idx.y, fx.block_idx.x)
-    )
-    coordinate = block_coordinates[fx.thread_idx.x]
-    return fx.get_scalar(coordinate[0]), fx.get_scalar(coordinate[1])
 
 
 def prepare(x, w_gate_up, w_down, topk_ids, topk_weights, out, workspace):
@@ -243,13 +233,11 @@ def _staging_plan(atom, thread, rows, columns, width, threads):
 def _moe_bf16(
     a: fx.Tensor,
     b: fx.Tensor,
-    ids: fx.Tensor,
-    weights: fx.Tensor,
     sorted_ids: fx.Tensor,
     tiles: fx.Tensor,
     tile_count: fx.Tensor,
     c: fx.Tensor,
-    A_ROWS: fx.Constexpr,
+    T: fx.Constexpr,
     K: fx.Constexpr,
     N: fx.Constexpr,
     E: fx.Constexpr,
@@ -257,14 +245,43 @@ def _moe_bf16(
     BM: fx.Constexpr,
     BN: fx.Constexpr,
     BK: fx.Constexpr,
-    MODE: fx.Constexpr,
-    DIRECT: fx.Constexpr,
+    CAPACITY: fx.Constexpr,
+    PAIR: fx.Constexpr,
     A_WIDTH: fx.Constexpr,
     B_WIDTH: fx.Constexpr,
     PREFETCH: fx.Constexpr,
     GROUP_M: fx.Constexpr,
 ):
-    PAIR = MODE in ("pair", "silu")
+    # 1. Gate/up gathers token rows. Down reads the compact activation rows.
+    R = T * TOP_K
+    A_ROWS = T if PAIR else R
+    PACKED_N = 2 * N if PAIR else N
+    a_global_view = fx.make_view(
+        fx.get_iter(a), fx.make_ordered_layout((A_ROWS, K), (1, 0))
+    )
+    b_global_view = fx.make_view(
+        fx.get_iter(b), fx.make_ordered_layout((E, PACKED_N, K), (2, 1, 0))
+    )
+    route_layout = fx.make_ordered_layout((T, TOP_K), (1, 0))
+    if fx.const_expr(PAIR):
+        pair_global_view = fx.make_view(
+            fx.get_iter(c), fx.make_ordered_layout((R, 2 * N), (1, 0))
+        )
+        pair_elements = fx.flat_divide(pair_global_view, (1, 1))
+    else:
+        contributions_global_view = fx.make_view(
+            fx.get_iter(c), fx.make_ordered_layout((T, TOP_K, N), (2, 1, 0))
+        )
+        contribution_elements = fx.flat_divide(contributions_global_view, (1, 1, 1))
+
+    # 2. A block owns one worklist tile and BN output channels.
+    N_TILES = fx.ceildiv(N, BN)
+    block_layout = fx.make_ordered_layout((CAPACITY, N_TILES), (1, 0))
+    block_coords = fx.idx2crd(fx.block_idx.x, block_layout)
+    tile = fx.get_scalar(block_coords[0])
+    column_tile = fx.get_scalar(block_coords[1])
+    thread = fx.thread_idx.x
+
     A_STRIDE = BK + 8
     B_STRIDE = BK + 8
     THREADS_PER_BLOCK = BN // MMA * 32
@@ -285,60 +302,36 @@ def _moe_bf16(
             .view(fx.make_layout((BN, BK), (B_STRIDE, 1)))
         )
 
-    tile = fx.block_idx.y
-    column_tile = fx.block_idx.x
-    thread = fx.thread_idx.x
-
-    if fx.const_expr(DIRECT):
-        expert = ids[tile]
-        start = tile
-        rows = fx.Int32(1)
-        active = (expert >= 0) & (expert < E)
-    else:
+    # The grid covers capacity. Only populated descriptors own rows.
+    if tile < tile_count[0]:
         if fx.const_expr(GROUP_M > 1):
-            flat = fx.block_idx.x
-            N_TILES = fx.ceildiv(N, BN)
-            tile = flat // N_TILES
-        active = tile < tile_count[0]
-        expert = fx.Int32(0)
-        start = fx.Int32(0)
-        rows = fx.Int32(0)
-        if active:
-            if fx.const_expr(GROUP_M > 1):
-                # A contiguous run of tile IDs belongs to this expert. Swizzle
-                # only within that run, using its actual final group height.
-                first = tiles[tile, 3]
-                count = tiles[tile, 4]
-                local = flat - first * N_TILES
-                group_base = local // (GROUP_M * N_TILES) * GROUP_M
-                height = fx.min(GROUP_M, count - group_base)
-                in_group = local - group_base * N_TILES
-                group_layout = fx.make_ordered_layout((height, N_TILES), (0, 1))
-                group_coordinate = fx.idx2crd(in_group, group_layout)
-                tile = first + group_base + fx.get_scalar(group_coordinate[0])
-                column_tile = fx.get_scalar(group_coordinate[1])
-            expert = tiles[tile, 0]
-            start = tiles[tile, 1]
-            rows = tiles[tile, 2]
-
-    if active:
+            # A contiguous run of tile IDs belongs to this expert. Swizzle
+            # only within that run, using its actual final group height.
+            first = tiles[tile, 3]
+            count = tiles[tile, 4]
+            local = fx.block_idx.x - first * N_TILES
+            group_base = local // (GROUP_M * N_TILES) * GROUP_M
+            height = fx.min(GROUP_M, count - group_base)
+            in_group = local - group_base * N_TILES
+            group_layout = fx.make_ordered_layout((height, N_TILES), (0, 1))
+            group_coordinate = fx.idx2crd(in_group, group_layout)
+            tile = first + group_base + fx.get_scalar(group_coordinate[0])
+            column_tile = fx.get_scalar(group_coordinate[1])
+        expert = tiles[tile, 0]
+        start = tiles[tile, 1]
+        rows = tiles[tile, 2]
         col_base = column_tile * BN
-        a_global_view = fx.make_view(
-            fx.get_iter(a), fx.make_layout((A_ROWS, K), (K, 1))
-        )
-        PACKED_N = 2 * N if PAIR else N
-        b_experts = fx.make_view(
-            fx.get_iter(b),
-            fx.make_layout((E, PACKED_N, K), (PACKED_N * K, K, 1)),
-        )
-        expert_weights = fx.slice(b_experts, (expert, None, None))
+
+        # The descriptor selects one expert. Every valid A row shares its weights.
+        expert_weights = fx.slice(b_global_view, (expert, None, None))
         b_projections = fx.flat_divide(expert_weights, (N, K))
-        b_global_view = fx.slice(b_projections, (None, None, 0, 0))
-        b_global_tiles = fx.flat_divide(b_global_view, (BN, BK))
+        gate_or_down_view = fx.slice(b_projections, (None, None, 0, 0))
+        b_block_tiles = fx.flat_divide(gate_or_down_view, (BN, BK))
         if fx.const_expr(PAIR):
             up_global_view = fx.slice(b_projections, (None, None, 1, 0))
-            up_global_tiles = fx.flat_divide(up_global_view, (BN, BK))
+            up_block_tiles = fx.flat_divide(up_global_view, (BN, BK))
 
+        # 3. WMMA assigns accumulator coordinates and K fragments to each lane.
         mma_atom = fx.make_mma_atom(
             fx.rocdl.WMMA(MMA, MMA, MMA, fx.BFloat16, fx.Float32)
         )
@@ -365,7 +358,7 @@ def _moe_bf16(
         a_compute = a_copy.retile(a_r)
         b_compute = b_copy.retile(b_r)
 
-        # Apply the same native copy plan to data and identity coordinates.
+        # 4. Apply the same native copy plan to data and identity coordinates.
         a_atom = _copy_atom(A_WIDTH)
         b_atom = _copy_atom(B_WIDTH)
         a_staging_copy, a_staging_lane = _staging_plan(
@@ -409,10 +402,8 @@ def _moe_bf16(
                         if (row < rows) & (inner + A_WIDTH <= K):
                             source_row = start + row
                             if fx.const_expr(PAIR):
-                                if fx.const_expr(DIRECT):
-                                    source_row = tile // TOP_K
-                                else:
-                                    source_row = sorted_ids[source_row] // TOP_K
+                                route_coords = fx.idx2crd(sorted_ids[source_row], route_layout)
+                                source_row = fx.get_scalar(route_coords[0])
                             a_row = fx.slice(a_global_view, (source_row, None))
                             a_row_chunks = fx.flat_divide(a_row, (A_WIDTH,))
                             source = fx.slice(a_row_chunks, (None, inner // A_WIDTH))
@@ -420,11 +411,11 @@ def _moe_bf16(
                             fx.copy(a_atom, source, target)
 
             if b_staging_lane:
-                b_block = fx.slice(b_global_tiles, (None, None, column_tile, stage))
+                b_block = fx.slice(b_block_tiles, (None, None, column_tile, stage))
                 b_source = staging_copies[1].partition_S(b_block)
                 if fx.const_expr(PAIR):
                     up_block = fx.slice(
-                        up_global_tiles, (None, None, column_tile, stage)
+                        up_block_tiles, (None, None, column_tile, stage)
                     )
                     up_source = staging_copies[1].partition_S(up_block)
                 if fx.const_expr(K % BK == 0 and N % BN == 0):
@@ -469,6 +460,7 @@ def _moe_bf16(
                     fx.gemm(mma_atom, up_accum, a_r, b_r, up_accum)
             fx.barrier()
 
+        # 5. Reduce over K, reusing each A fragment for both projections.
         K_STAGES = fx.ceildiv(K, BK)
         if fx.const_expr(PREFETCH):
             load_stage(
@@ -502,62 +494,55 @@ def _moe_bf16(
                 publish_stage()
                 compute_stage()
 
+        # 6. Map the WMMA fragment back to compact rows or original token slots.
         c_copy_atom = fx.make_copy_atom(fx.UniversalCopy32b(), fx.Float32)
         c_copy = fx.make_tiled_copy_C(c_copy_atom, mma).get_slice(thread)
         local_coordinates = c_copy.partition_D(c_coordinates)
         gate_or_down = c_copy.retile(c_accum)
         if fx.const_expr(PAIR):
             up_values = c_copy.retile(up_accum)
+        bf16_atom = fx.make_copy_atom(fx.UniversalCopy16b(), fx.BFloat16)
+        store_reg = fx.make_rmem_tensor(1, fx.BFloat16)
+        down_reg = fx.make_rmem_tensor(1, fx.Float32)
         VALUES = fx.size(local_coordinates.layout).to_py_value()
-        for slot in fx.range_constexpr(VALUES):
-            coordinate = local_coordinates[slot]
+        for element in fx.range_constexpr(VALUES):
+            coordinate = local_coordinates[element]
             row = fx.get_scalar(coordinate[0])
             channel = col_base + fx.get_scalar(coordinate[1])
             if (row < rows) & (channel < N):
-                value = gate_or_down[slot]
-                if fx.const_expr(MODE == "pair"):
-                    c[start + row, channel] = value.to(fx.BFloat16)
-                    c[start + row, N + channel] = up_values[slot].to(fx.BFloat16)
-                elif fx.const_expr(MODE == "silu"):
-                    gate = value.to(fx.BFloat16).to(fx.Float32)
-                    up = up_values[slot].to(fx.BFloat16).to(fx.Float32)
-                    c[start + row, channel] = (_silu(gate) * up).to(fx.BFloat16)
+                if fx.const_expr(PAIR):
+                    gate_dest = fx.slice(pair_elements, (None, 0, start + row, channel))
+                    up_dest = fx.slice(pair_elements, (None, 0, start + row, N + channel))
+                    store_reg[0] = gate_or_down[element].to(fx.BFloat16)
+                    fx.copy(bf16_atom, store_reg, gate_dest)
+                    store_reg[0] = up_values[element].to(fx.BFloat16)
+                    fx.copy(bf16_atom, store_reg, up_dest)
                 else:
-                    if fx.const_expr(DIRECT):
-                        route = tile
-                    else:
-                        # TODO 1: Recover the original route from the compact row.
-                        route = None
-                        if route is None:
-                            raise NotImplementedError(
-                                "Recover the original route from the compact row."
-                            )
-                    if fx.const_expr(MODE == "weighted_down" or MODE == "atomic_down"):
-                        weighted = (value * weights[route]).to(fx.BFloat16)
-                        value = weighted.to(fx.Float32)
-                    if fx.const_expr(MODE == "atomic_down"):
-                        token = route // TOP_K
-                        token_output = fx.slice(c, (token, None))
-                        fx.atomic_add(
-                            fx.get_iter(token_output) + channel,
-                            value,
-                            syncscope=fx.rocdl.SyncScope.Agent,
+                    # TODO 1: Recover the original route from the compact row.
+                    route = None
+                    if route is None:
+                        raise NotImplementedError(
+                            "Recover the original route from the compact row."
                         )
-                    else:
-                        c[route, channel] = value
+                    route_coords = fx.idx2crd(route, route_layout)
+                    token = fx.get_scalar(route_coords[0])
+                    route_slot = fx.get_scalar(route_coords[1])
+                    dest = fx.slice(
+                        contribution_elements, (None, 0, 0, token, route_slot, channel)
+                    )
+                    down_reg[0] = gate_or_down[element]
+                    fx.copy(c_copy_atom, down_reg, dest)
 
 
 @flyc.jit
 def _launch_moe_bf16(
     a: fx.Tensor,
     b: fx.Tensor,
-    ids: fx.Tensor,
-    weights: fx.Tensor,
     sorted_ids: fx.Tensor,
     tiles: fx.Tensor,
     tile_count: fx.Tensor,
     c: fx.Tensor,
-    A_ROWS: fx.Constexpr,
+    T: fx.Constexpr,
     K: fx.Constexpr,
     N: fx.Constexpr,
     E: fx.Constexpr,
@@ -566,8 +551,7 @@ def _launch_moe_bf16(
     BN: fx.Constexpr,
     BK: fx.Constexpr,
     CAPACITY: fx.Constexpr,
-    MODE: fx.Constexpr,
-    DIRECT: fx.Constexpr,
+    PAIR: fx.Constexpr,
     A_WIDTH: fx.Constexpr,
     B_WIDTH: fx.Constexpr,
     PREFETCH: fx.Constexpr,
@@ -575,21 +559,15 @@ def _launch_moe_bf16(
     stream: fx.Stream,
 ):
     n_tiles = fx.ceildiv(N, BN)
-    grid = (
-        (n_tiles * CAPACITY, 1, 1)
-        if GROUP_M > 1 and not DIRECT
-        else (n_tiles, CAPACITY, 1)
-    )
+    grid = (n_tiles * CAPACITY, 1, 1)
     _moe_bf16(
         a,
         b,
-        ids,
-        weights,
         sorted_ids,
         tiles,
         tile_count,
         c,
-        A_ROWS,
+        T,
         K,
         N,
         E,
@@ -597,8 +575,8 @@ def _launch_moe_bf16(
         BM,
         BN,
         BK,
-        MODE,
-        DIRECT,
+        CAPACITY,
+        PAIR,
         A_WIDTH,
         B_WIDTH,
         PREFETCH,
@@ -618,20 +596,113 @@ def _combine_impl(
     TOP_K: fx.Constexpr,
     WEIGHTED: fx.Constexpr,
 ):
-    token, channel = _output_coordinates(T, H, THREADS)
-    if channel < H:
-        total = fx.Float32(0)
+    # Keep the slot axis on the inputs. Only the output drops it.
+    contributions_global_view = fx.make_view(
+        fx.get_iter(contributions), fx.make_ordered_layout((T, TOP_K, H), (2, 1, 0))
+    )
+    ids_global_view = fx.make_view(
+        fx.get_iter(ids), fx.make_ordered_layout((T, TOP_K), (1, 0))
+    )
+    weights_global_view = fx.make_view(
+        fx.get_iter(weights), fx.make_ordered_layout((T, TOP_K), (1, 0))
+    )
+    out_global_view = fx.make_view(
+        fx.get_iter(out), fx.make_ordered_layout((T, H), (1, 0))
+    )
+
+    # Qwen4 block 6 combines all eight slots for token 1, hidden tile 2.
+    blocks_per_token = fx.ceildiv(H, BLOCK_H)
+    block_layout = fx.make_ordered_layout((T, blocks_per_token), (1, 0))
+    block_coords = fx.idx2crd(fx.block_idx.x, block_layout)
+    token = fx.get_scalar(block_coords[0])
+    tile = fx.get_scalar(block_coords[1])
+
+    contribution_tiles = fx.flat_divide(contributions_global_view, (1, TOP_K, BLOCK_H))
+    ids_block_tiles = fx.flat_divide(ids_global_view, (1, TOP_K))
+    weights_block_tiles = fx.flat_divide(weights_global_view, (1, TOP_K))
+    out_block_tiles = fx.flat_divide(out_global_view, (1, BLOCK_H))
+
+    block_contributions = fx.slice(contribution_tiles, (0, None, None, token, 0, tile))
+    block_ids = fx.slice(ids_block_tiles, (0, None, token, 0))
+    block_weights = fx.slice(weights_block_tiles, (0, None, token, 0))
+    block_out = fx.slice(out_block_tiles, (None, None, token, tile))
+
+    # Thread 3 reads channels 1036..1039 from every slot and writes one row.
+    contribution_thread_tiles = fx.flat_divide(
+        block_contributions, (TOP_K, CHANNELS_PER_THREAD)
+    )
+    out_thread_tiles = fx.flat_divide(block_out, (1, CHANNELS_PER_THREAD))
+    thread_contributions = fx.slice(
+        contribution_thread_tiles, (None, None, 0, fx.thread_idx.x)
+    )
+    thread_out = fx.slice(out_thread_tiles, (None, None, 0, fx.thread_idx.x))
+
+    channel_layout = fx.make_ordered_layout(
+        (blocks_per_token, THREADS, CHANNELS_PER_THREAD), (2, 1, 0)
+    )
+    first_channel = fx.get_scalar(
+        fx.crd2idx((tile, fx.thread_idx.x, 0), channel_layout)
+    )
+    if first_channel < H:
+        # The FP32 slot load and BF16 output store share a (1, 4) layout.
+        id_atom = fx.make_copy_atom(fx.UniversalCopy32b(), fx.Int32)
+        fp32_atom = fx.make_copy_atom(fx.UniversalCopy32b(), fx.Float32)
+        bf16_atom = fx.make_copy_atom(fx.UniversalCopy16b(), fx.BFloat16)
+        copy_threads = fx.make_layout((1, 1), (1, 1))
+        row_values = fx.make_ordered_layout((1, CHANNELS_PER_THREAD), (1, 0))
+        row_tile, row_tv = fx.make_layout_tv(copy_threads, row_values)
+        contribution_plan = fx.make_tiled_copy(fp32_atom, row_tv, row_tile)
+        out_plan = fx.make_tiled_copy(bf16_atom, row_tv, row_tile)
+        contribution_copy = contribution_plan.get_slice(0)
+        out_copy = out_plan.get_slice(0)
+
+        valid = fx.make_rmem_tensor(
+            fx.make_layout(((1, CHANNELS_PER_THREAD), 1, 1), ((0, 1), 0, 0)),
+            fx.Boolean,
+        )
+        for j in fx.range_constexpr(CHANNELS_PER_THREAD):
+            valid[j, 0, 0] = first_channel + j < H
+
+        id_tiles = fx.flat_divide(block_ids, (1,))
+        weight_tiles = fx.flat_divide(block_weights, (1,))
+        slot_tiles = fx.flat_divide(thread_contributions, (1, CHANNELS_PER_THREAD))
+        id_reg = fx.make_rmem_tensor(1, fx.Int32)
+        weight_reg = fx.make_rmem_tensor(1, fx.Float32)
+        contribution_reg = fx.make_rmem_tensor(row_values, fx.Float32)
+        contribution_dest = contribution_copy.partition_D(contribution_reg)
+
+        def slot_source(slot):
+            slot_row = fx.slice(slot_tiles, (None, None, slot, 0))
+            return contribution_copy.partition_S(slot_row)
+
+        total = fx.make_rmem_tensor(row_values, fx.Float32)
+        total.fill(0)
+
+        # Invalid slots have no down result. Check the ID before loading the row.
         for slot in fx.range_constexpr(TOP_K):
-            route = token * TOP_K + slot
-            expert = ids[route]
+            id_source = fx.slice(id_tiles, (None, slot))
+            fx.copy(id_atom, id_source, id_reg)
+            expert = id_reg[0]
             if (expert >= 0) & (expert < E):
-                value = contributions[route, channel]
+                contribution_source = slot_source(slot)
+                fx.copy(fp32_atom, contribution_source, contribution_dest, pred=valid)
                 if fx.const_expr(WEIGHTED):
-                    total = total + value
+                    for j in fx.range_constexpr(CHANNELS_PER_THREAD):
+                        total[0, j] = total[0, j] + contribution_reg[0, j]
                 else:
-                    weighted = (value * weights[route]).to(fx.BFloat16)
-                    total = total + weighted.to(fx.Float32)
-        out[token, channel] = total.to(fx.BFloat16)
+                    # Broadcast one weight and round each product before summing.
+                    weight_source = fx.slice(weight_tiles, (None, slot))
+                    fx.copy(fp32_atom, weight_source, weight_reg)
+                    for j in fx.range_constexpr(CHANNELS_PER_THREAD):
+                        weighted = (contribution_reg[0, j] * weight_reg[0]).to(fx.BFloat16)
+                        total[0, j] = total[0, j] + weighted.to(fx.Float32)
+
+        out_reg = fx.make_rmem_tensor(row_values, fx.BFloat16)
+        for j in fx.range_constexpr(CHANNELS_PER_THREAD):
+            out_reg[0, j] = total[0, j].to(fx.BFloat16)
+        out_source = out_copy.partition_S(out_reg)
+        out_dest = out_copy.partition_D(thread_out)
+        fx.copy(bf16_atom, out_source, out_dest, pred=valid)
 
 
 @flyc.jit
@@ -648,7 +719,7 @@ def _launch_combine_impl(
     stream: fx.Stream,
 ):
     _combine_impl(contributions, ids, weights, out, T, H, E, TOP_K, WEIGHTED).launch(
-        grid=(fx.ceildiv(H, THREADS), T, 1),
+        grid=(T * fx.ceildiv(H, BLOCK_H), 1, 1),
         block=(THREADS, 1, 1),
         stream=stream,
     )
@@ -778,11 +849,38 @@ def _activate_impl(
     R: fx.Constexpr,
     I: fx.Constexpr,
 ):
-    row, channel = _output_coordinates(R, I, THREADS)
+    # Gate and up share the same compact row until down restores the route.
+    pair_view = fx.make_view(
+        fx.get_iter(pair), fx.make_ordered_layout((R, 2 * I), (1, 0))
+    )
+    activated_view = fx.make_view(
+        fx.get_iter(activated), fx.make_ordered_layout((R, I), (1, 0))
+    )
+    block_layout = fx.make_ordered_layout((R, fx.ceildiv(I, THREADS)), (1, 0))
+    block_coords = fx.idx2crd(fx.block_idx.x, block_layout)
+    row = fx.get_scalar(block_coords[0])
+    tile = fx.get_scalar(block_coords[1])
+    projections = fx.flat_divide(pair_view, (1, I))
+    gate_row = fx.slice(projections, (0, None, row, 0))
+    up_row = fx.slice(projections, (0, None, row, 1))
+    out_row = fx.slice(activated_view, (row, None))
+
+    def thread_element(source):
+        tiles = fx.flat_divide(source, (THREADS,))
+        block = fx.slice(tiles, (None, tile))
+        return fx.slice(fx.flat_divide(block, (1,)), (None, fx.thread_idx.x))
+
+    channel_layout = fx.make_ordered_layout((fx.ceildiv(I, THREADS), THREADS), (1, 0))
+    channel = fx.get_scalar(fx.crd2idx((tile, fx.thread_idx.x), channel_layout))
     if (row < tile_count[1]) & (channel < I):
-        gate = pair[row, channel].to(fx.Float32)
-        up = pair[row, I + channel].to(fx.Float32)
-        activated[row, channel] = (_silu(gate) * up).to(fx.BFloat16)
+        atom = fx.make_copy_atom(fx.UniversalCopy16b(), fx.BFloat16)
+        gate = fx.make_rmem_tensor(1, fx.BFloat16)
+        up = fx.make_rmem_tensor(1, fx.BFloat16)
+        result = fx.make_rmem_tensor(1, fx.BFloat16)
+        fx.copy(atom, thread_element(gate_row), gate)
+        fx.copy(atom, thread_element(up_row), up)
+        result[0] = (_silu(gate[0].to(fx.Float32)) * up[0].to(fx.Float32)).to(fx.BFloat16)
+        fx.copy(atom, result, thread_element(out_row))
 
 
 @flyc.jit
@@ -795,145 +893,55 @@ def _launch_activate_impl(
     stream: fx.Stream,
 ):
     _activate_impl(pair, activated, tile_count, R, I).launch(
-        grid=(fx.ceildiv(I, THREADS), R, 1), block=(THREADS, 1, 1), stream=stream
+        grid=(R * fx.ceildiv(I, THREADS), 1, 1), block=(THREADS, 1, 1), stream=stream
     )
 
 
-def _workspace_spec(shape, block_m, *, direct=False, fused=False, atomic=False):
+def _workspace_spec(shape, block_m):
     tokens, hidden, experts, intermediate, top_k = shape
     routes = tokens * top_k
-    spec = [
+    return [
+        ("pair", (routes, 2 * intermediate), torch.bfloat16),
         ("activated", (routes, intermediate), torch.bfloat16),
-        ("contributions", (tokens if atomic else routes, hidden), torch.float32),
+        ("contributions", (tokens, top_k, hidden), torch.float32),
+        *_routing_workspace_spec(routes, experts, block_m),
     ]
-    if not fused:
-        spec.append(("pair", (routes, 2 * intermediate), torch.bfloat16))
-    if not direct:
-        spec.extend(_routing_workspace_spec(routes, experts, block_m))
-    return spec
 
 
 def _pipeline(
-    x,
-    w_gate_up,
-    w_down,
-    topk_ids,
-    topk_weights,
-    out,
-    shape,
-    workspace,
-    buffers,
-    gate_config,
-    down_config,
-    *,
-    direct,
-    fused,
-    atomic,
-    finish=None,
+    x, w_gate_up, w_down, topk_ids, topk_weights, out, shape,
+    workspace, buffers, gate_config, down_config,
 ):
     tokens, hidden, experts, intermediate, top_k = shape
     routes = tokens * top_k
-    spec = _workspace_spec(
-        shape, gate_config.block_m, direct=direct, fused=fused, atomic=atomic
+    spec = _workspace_spec(shape, gate_config.block_m)
+    pair, activated, contributions, counts, offsets, cursors, sorted_ids, tiles, tile_count = (
+        scratch(spec, x.device, workspace, buffers)
     )
-    storage = dict(
-        zip(
-            (name for name, _, _ in spec),
-            scratch(spec, x.device, workspace, buffers),
-        )
-    )
-    activated = storage["activated"]
-    contributions = storage["contributions"]
-    ids, weights = topk_ids.view(-1), topk_weights.view(-1)
     with torch.cuda.device(x.device):
         stream = fx.Stream(torch.cuda.current_stream(x.device))
-        if direct:
-            # These parameters are eliminated in the direct specialization.
-            sorted_ids, tiles, tile_count = ids, topk_ids, ids
-            capacity = routes
-        else:
-            sorted_ids, tiles, tile_count = (
-                storage[name] for name in ("sorted_ids", "tiles", "tile_count")
-            )
-            capacity = tiles.shape[0]
-            _launch_worklist(
-                ids,
-                storage["counts"],
-                storage["offsets"],
-                storage["cursors"],
-                sorted_ids,
-                tiles,
-                tile_count,
-                routes,
-                experts,
-                gate_config.block_m,
-                stream,
-            )
-        if atomic:
-            contributions.zero_()
-
-        def project(a, b, c, k, n, config, mode):
-            _launch_moe_bf16(
-                a,
-                b,
-                ids,
-                weights,
-                sorted_ids,
-                tiles,
-                tile_count,
-                c,
-                a.shape[0],
-                k,
-                n,
-                experts,
-                top_k,
-                config.block_m,
-                config.block_n,
-                config.stage_k,
-                capacity,
-                mode,
-                direct,
-                _copy_width(k, a.data_ptr()),
-                _copy_width(k, b.data_ptr()),
-                config.prefetch,
-                config.group_m,
-                stream,
-            )
-
-        if fused:
-            project(x, w_gate_up, activated, hidden, intermediate, gate_config, "silu")
-        else:
-            pair = storage["pair"]
-            project(x, w_gate_up, pair, hidden, intermediate, gate_config, "pair")
-            _launch_activate_impl(
-                pair, activated, tile_count, routes, intermediate, stream
-            )
-
-        down_mode = "atomic_down" if atomic else "weighted_down" if fused else "down"
-        project(
-            activated,
-            w_down,
-            contributions,
-            intermediate,
-            hidden,
-            down_config,
-            down_mode,
+        _launch_worklist(
+            topk_ids.view(-1), counts, offsets, cursors, sorted_ids, tiles,
+            tile_count, routes, experts, gate_config.block_m, stream,
         )
-        if finish is not None:
-            finish(contributions, stream)
-        else:
-            _launch_combine_impl(
-                contributions,
-                ids,
-                weights,
-                out,
-                tokens,
-                hidden,
-                experts,
-                top_k,
-                fused,
-                stream,
+
+        def project(a, b, c, k, n, config, pair_projection):
+            _launch_moe_bf16(
+                a, b, sorted_ids, tiles, tile_count, c,
+                tokens, k, n, experts, top_k,
+                config.block_m, config.block_n, config.stage_k,
+                tiles.shape[0], pair_projection,
+                _copy_width(k, a.data_ptr()), _copy_width(k, b.data_ptr()),
+                config.prefetch, config.group_m, stream,
             )
+
+        project(x, w_gate_up, pair, hidden, intermediate, gate_config, True)
+        _launch_activate_impl(pair, activated, tile_count, routes, intermediate, stream)
+        project(activated, w_down, contributions, intermediate, hidden, down_config, False)
+        _launch_combine_impl(
+            contributions, topk_ids, topk_weights, out,
+            tokens, hidden, experts, top_k, False, stream,
+        )
 
 
 def moe_bf16(
@@ -974,9 +982,6 @@ def moe_bf16(
             buffers,
             config,
             down_config,
-            direct=False,
-            fused=False,
-            atomic=False,
         )
         if supplied_out:
             torch.autograd.graph.increment_version(out)
@@ -987,6 +992,7 @@ def solve():
     cases = [
         expert_example(),
         make_inputs(0, 19, 4, 23, 2),
+        make_inputs(2, 515, 3, 131, 2),
         make_inputs(1, 19, 4, 23, 1),
         make_inputs(3, 48, 16, 32, 8),
         make_inputs(17, 31, 5, 37, 3),
@@ -1024,7 +1030,11 @@ def solve():
         torch.tensor([[1.265625, 0.1962890625], [0.1962890625, 1.265625]], dtype=dtype),
     )
     for launch in launches:
-        result = launch(*trace).cpu().view(-1)
+        contributions = torch.full(
+            (3, 2, 1), float("nan"), device=trace[0].device, dtype=torch.float32
+        )
+        result = launch(*trace, workspace={"contributions": contributions}).cpu().view(-1)
+        assert contributions[1, 1, 0].item() == 7.03125
         torch.testing.assert_close(result, trace_expected)
         result = launch(*trace[:-1], invalid_ids).cpu().view(-1)
         torch.testing.assert_close(result, invalid_expected)

@@ -1,0 +1,340 @@
+{
+  "device": "AMD Radeon 8060S Graphics",
+  "gpu": "gfx1151",
+  "hsa_override_gfx_version": null,
+  "torch": "2.13.0+rocm10.1.0",
+  "hip": "7.16.26385",
+  "flydsl": "0.5.5",
+  "vllm": "0.35.0+rocm101",
+  "seed": 15,
+  "graph_invocations_per_capture": 2,
+  "iterations": 3,
+  "rounds": 5,
+  "cases": [
+    {
+      "shape": [
+        16,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "routing": "balanced",
+      "route_stats": {
+        "active_experts": 128,
+        "mean_rows_per_active_expert": 1.0,
+        "max_rows_per_expert": 1,
+        "padding_fraction": 0.9375
+      },
+      "vllm_tuned_or_override": false,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 16,
+        "BLOCK_SIZE_N": 64,
+        "BLOCK_SIZE_K": 128,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 4,
+        "num_stages": 2
+      },
+      "graph_error": {
+        "vllm-triton": {
+          "max_abs": 0.0078125,
+          "mean_abs": 2.3791013518348336e-05,
+          "outside_lesson_tolerance": 0
+        }
+      },
+      "timing_method": {
+        "graph": "synchronized-host",
+        "direct": "synchronized-host"
+      },
+      "median_us": {
+        "graph": {
+          "gather": 5253.968,
+          "vllm-triton": 5558.33
+        },
+        "direct": {
+          "gather": 36505.732,
+          "vllm-triton": 5689.776
+        }
+      },
+      "samples_us": {
+        "graph": {
+          "gather": [
+            5357.1241666666665,
+            5236.4775,
+            5309.351833333333,
+            5253.968,
+            5186.774666666667
+          ],
+          "vllm-triton": [
+            5558.330000000001,
+            5515.543666666667,
+            5606.798666666667,
+            5551.5235,
+            5591.454000000001
+          ]
+        },
+        "direct": {
+          "gather": [
+            39872.181333333334,
+            36505.73166666667,
+            36238.61166666667,
+            36360.033,
+            36621.765666666666
+          ],
+          "vllm-triton": [
+            5814.560333333334,
+            5657.156,
+            5600.382666666667,
+            5813.705333333334,
+            5689.775666666667
+          ]
+        }
+      }
+    },
+    {
+      "shape": [
+        16,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "routing": "skewed",
+      "route_stats": {
+        "active_experts": 23,
+        "mean_rows_per_active_expert": 5.565217391304348,
+        "max_rows_per_expert": 14,
+        "padding_fraction": 0.6521739130434783
+      },
+      "vllm_tuned_or_override": false,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 16,
+        "BLOCK_SIZE_N": 64,
+        "BLOCK_SIZE_K": 128,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 4,
+        "num_stages": 2
+      },
+      "graph_error": {
+        "vllm-triton": {
+          "max_abs": 0.0078125,
+          "mean_abs": 1.2933334801346064e-05,
+          "outside_lesson_tolerance": 0
+        }
+      },
+      "timing_method": {
+        "graph": "synchronized-host",
+        "direct": "synchronized-host"
+      },
+      "median_us": {
+        "graph": {
+          "gather": 1973.448,
+          "vllm-triton": 1541.658
+        },
+        "direct": {
+          "gather": 36261.266,
+          "vllm-triton": 1689.043
+        }
+      },
+      "samples_us": {
+        "graph": {
+          "gather": [
+            2028.7163333333335,
+            1969.2363333333333,
+            1824.7485,
+            2048.8701666666666,
+            1973.4476666666667
+          ],
+          "vllm-triton": [
+            1525.1258333333333,
+            1508.816,
+            1541.6576666666667,
+            1545.5118333333332,
+            1568.473
+          ]
+        },
+        "direct": {
+          "gather": [
+            43548.046,
+            36912.57166666666,
+            36261.265666666666,
+            35960.761,
+            35808.737
+          ],
+          "vllm-triton": [
+            1641.137,
+            1735.92,
+            1703.1033333333335,
+            1689.0426666666665,
+            1660.3106666666665
+          ]
+        }
+      }
+    },
+    {
+      "shape": [
+        1,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "routing": "balanced",
+      "route_stats": {
+        "active_experts": 8,
+        "mean_rows_per_active_expert": 1.0,
+        "max_rows_per_expert": 1,
+        "padding_fraction": 0.9375
+      },
+      "vllm_tuned_or_override": false,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 16,
+        "BLOCK_SIZE_N": 64,
+        "BLOCK_SIZE_K": 128,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 4,
+        "num_stages": 2
+      },
+      "graph_error": {
+        "vllm-triton": {
+          "max_abs": 0.00390625,
+          "mean_abs": 9.275972843170166e-06,
+          "outside_lesson_tolerance": 0
+        }
+      },
+      "timing_method": {
+        "graph": "synchronized-host",
+        "direct": "synchronized-host"
+      },
+      "median_us": {
+        "graph": {
+          "gather": 1339.866,
+          "vllm-triton": 818.212
+        },
+        "direct": {
+          "gather": 35807.485,
+          "vllm-triton": 909.435
+        }
+      },
+      "samples_us": {
+        "graph": {
+          "gather": [
+            1353.4805,
+            1339.1261666666667,
+            1338.9025,
+            1398.8999999999999,
+            1339.866
+          ],
+          "vllm-triton": [
+            846.4368333333333,
+            829.9833333333332,
+            818.2121666666667,
+            794.0755,
+            816.6475
+          ]
+        },
+        "direct": {
+          "gather": [
+            38662.15466666667,
+            35802.98933333333,
+            35783.958999999995,
+            35929.36,
+            35807.48466666666
+          ],
+          "vllm-triton": [
+            846.43,
+            938.8286666666667,
+            882.1323333333333,
+            939.607,
+            909.4353333333333
+          ]
+        }
+      }
+    },
+    {
+      "shape": [
+        64,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "routing": "balanced",
+      "route_stats": {
+        "active_experts": 256,
+        "mean_rows_per_active_expert": 2.0,
+        "max_rows_per_expert": 2,
+        "padding_fraction": 0.875
+      },
+      "vllm_tuned_or_override": false,
+      "vllm_config": {
+        "BLOCK_SIZE_M": 32,
+        "BLOCK_SIZE_N": 64,
+        "BLOCK_SIZE_K": 128,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 4,
+        "num_stages": 2
+      },
+      "graph_error": {
+        "vllm-triton": {
+          "max_abs": 0.00390625,
+          "mean_abs": 2.6696005079429597e-05,
+          "outside_lesson_tolerance": 0
+        }
+      },
+      "timing_method": {
+        "graph": "synchronized-host",
+        "direct": "synchronized-host"
+      },
+      "median_us": {
+        "graph": {
+          "gather": 17057.21,
+          "vllm-triton": 10424.805
+        },
+        "direct": {
+          "gather": 37972.898,
+          "vllm-triton": 10512.979
+        }
+      },
+      "samples_us": {
+        "graph": {
+          "gather": [
+            17057.210333333333,
+            16926.5695,
+            17063.996833333335,
+            16928.474666666665,
+            17131.058166666666
+          ],
+          "vllm-triton": [
+            10399.808500000001,
+            10450.403,
+            10452.216666666667,
+            10424.805166666667,
+            10364.294833333333
+          ]
+        },
+        "direct": {
+          "gather": [
+            40328.420333333335,
+            37978.098666666665,
+            37690.88966666666,
+            37492.002,
+            37972.89833333334
+          ],
+          "vllm-triton": [
+            10391.918333333333,
+            10706.877333333334,
+            10512.979000000001,
+            10312.381,
+            10571.545666666667
+          ]
+        }
+      }
+    }
+  ],
+  "triton": "3.8.0"
+}

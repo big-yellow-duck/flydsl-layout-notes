@@ -13,4 +13,4 @@ Qwen3.8-27B uses a recurrent state for its Gated DeltaNet layers and a paged K/V
 
 Each worked program checks its outputs against a Torch reference. The recurrent and Inkling exercises also verify the state written for the next step. The benchmark programs use GPU graph replay and the same raw inputs for each route. [Benchmark methods and results](results/README.md)
 
-[Previous · BF16 MoE](../15-bf16-moe/README.md) · [GPU programming](../README.md) · [Roadmap](../../../ROADMAP.md#16--attention)
+[Previous · BF16 MoE](../15-bf16-moe/README.md) · [GPU programming](../README.md) · [Roadmap](../../../ROADMAP.md#16--attention) · [Next · Quantized MoE](../17-quantized-moe/README.md)

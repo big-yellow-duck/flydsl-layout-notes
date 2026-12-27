@@ -98,6 +98,16 @@ For [RDNA 4 column scaling](lessons/01-gpu-programming/14-quantized-matmul/nvfp4
 
 For [double-buffered NVFP4 WMMA](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/05-double-buffered-lds/README.md), use `slot = i % lds_buffers` with K tile index `i` relative to the split. Keep staged A, decoded B and K16 scales in sync. Prefetch into registers and synchronize waves before reading the published slot. [Tune K32 and K64](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/06-tune-stages/README.md) with both slot counts.
 
+### FP8 W8A16 with a K-independent scale
+
+[expand_fp8(b)](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/format/01-half-bridge/solution.py) returns unscaled BF16 rows. [repack_fp8(b)](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/format/02-repack-panels/solution.py) moves byte `b[n,k]` to `packed[n//4,k//64,n%4,k%64]`. Use the [panel reader](experiments/fp8-w8a16-rdna3/format/README.md) for that layout.
+
+For [ordinary E4M3FN](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/README.md), A is BF16 `[M,K]`, B is one byte per weight `[N,K]` and the FP32 multiplier is shared or indexed by N. A 128-bit copy carries eight A values or sixteen B codes. Expand B exactly into BF16, accumulate into FP32 and compute `C[m,n] = bf16(acc[m,n] * scale[n])`. A tensor scale uses index zero everywhere.
+
+[Packed conversion](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/02-packed-decode/README.md) uses `fx.rocdl.perm_b32` to repair subnormals and interleave BF16 bytes. [Dispatch](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/03-dispatch/README.md) uses `fx.rocdl.fdot2_f32_bf16_` with wave shuffles for up to eight rows when K is a multiple of 1024. The WMMA paths can share B in LDS and sum four K parts within one block.
+
+Each preset names the block dimensions, waves, K split, traversal and staging settings. One [`lds_mode`](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/03-dispatch/README.md#choose-one-lds-layout-for-a-and-b) sets the row layout for both A and decoded B. A single K16 thread/value layout maps one FP8 load to two BF16 LDS stores. `fx.make_tiled_copy_A` and `fx.make_tiled_copy_B` read those panels using WMMA ownership. `thread_mma.partition_C` identifies the channel for scaling and `fx.make_tiled_copy_C` writes the result. [Trace thread 4](assets/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/03-dispatch/copies.svg).
+
 ### MXFP8 block scales
 
 Both A and B use one E4M3FN code per byte. With `Q = ceil(K/32)`, A's scale tensor is `(M,Q)` and B's is `(Q,N)`. For K coordinate `k`, read `a_scales[m,k//32]` and `b_scales[k//32,n]`. Shifting E4M3 into FP16 fields gives the original value multiplied by `2⁻⁸`. In FP32, `ldexp(value, scale_byte - 119)` corrects the exponent bias and applies E8M0. Handle element and scale NaNs explicitly before storing BF16. [Vector MXFP8 decoder](lessons/01-gpu-programming/14-quantized-matmul/mxfp8/format/02-vector-dequant/README.md)
@@ -169,6 +179,40 @@ In [BF16 matmul stage 16](lessons/01-gpu-programming/13-matmul/16-right-register
 [BF16 MoE](lessons/01-gpu-programming/15-bf16-moe/README.md) uses the same tiled-copy plan to partition the LDS destination and its identity coordinate view. The coordinate selects a worklist row and K position. Look up the original route ID to find the token row to gather, then use `flat_divide` and `slice` to select the K chunk. B's expert view keeps its physical row stride when split into gate and up views. In [decode](lessons/01-gpu-programming/15-bf16-moe/03-decode/README.md), adjacent lanes share a dot. For four K lanes, use `fx.shuffle_xor(value, distance, 32)` at distances 1 and 2 and let K lane zero store the sum.
 
 For direct GEMV, decode a thread with `idx2crd` on the `(wave, K lane, column)` layout. With four K lanes and eight columns per wave, `fx.shuffle_xor` with offsets 8 and 16 joins the four partial dots while preserving each lane's column.
+
+In [route ranks](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/07-route-ranks/README.md), `mbcnt_lo` counts matches below the current wave32 lane. Add the number of matches from earlier steps. With `R` rows per batch and `S` stripes, rank `q` goes to stripe `q // R % S` at local row `q // (R * S) * R + q % R`.
+
+[Workgroup scheduling](lessons/01-gpu-programming/15-bf16-moe/expert-ownership/08-counted-decode/README.md) gives expert `e` exactly `ceil(count[e] / rows)` batches. A prefix sum gives each expert its first task. Worker `w` processes `w, w + stride, …` while the task number is below the live total. Keep the whole workgroup on the same task until its down projection finishes.
+
+[Tile dispatch](lessons/01-gpu-programming/15-bf16-moe/prefil/medium/01-tile-dispatch/README.md) assigns short row tiles to fused workgroups. Every wave in a workgroup resolves the same task ID and advances by the grid size. With `SPACING = 16`, only `task % 16 == 0` can own a record. Apply the complementary row test after the grouped tile permutation.
+
+[Valid routes](lessons/01-gpu-programming/15-bf16-moe/prefil/05-valid-routes/README.md) uses `tile_count[1] == T * TOP_K` to prove that every contribution row was written. The first entry counts row tiles and cannot establish this property.
+
+In [prefill](lessons/01-gpu-programming/15-bf16-moe/prefil/README.md), `fx.make_layout((ROW_WAVES, BN // 16, 1), (1, ROW_WAVES, 0))` assigns consecutive wave IDs down the row dimension. Store weighted down results as BF16, widen each contribution to FP32 for summation and round the final token row once. [Sorted weights](lessons/01-gpu-programming/15-bf16-moe/prefil/04-sorted-weights/README.md) copies each FP32 coefficient to the same position as its route ID. Down reads both arrays at `start + row` and stores the contribution at the original route number.
+
+### NVFP4 routed projections
+
+[Expert decoding](lessons/01-gpu-programming/17-quantized-moe/nvfp4/format/README.md) takes a byte at `(e, n, k // 2)`, shifts by `4 * (k % 2)` and uses the scale at `(e, n, k // 16)`. Widen the expert coordinate before slicing. Write by route ID. A [route palette](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/format/06-route-palettes/README.md) stores 256 rows × 8 magnitudes × 2 bytes = 4 KiB for each route.
+
+For [W4A16 MoE on RDNA 3](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/README.md), let `r = token × S + slot`. Route `r` selects expert `e`. Reconstruct each BF16 weight in register from the appropriate nibble, its K16 scale and the expert's FP32 multiplier. Gate and up use rows `j` and `I + j` of the same expert.
+
+- A sorted row `p` holds route `r = sorted_ids[p]`. Read `x[r // S]`, write `activated[p]`, then scatter down to `parts[r]` with the router coefficient applied once. Keep duplicate slots separate.
+- Count rows and tiles separately. One expert with 21 routes needs six four-row gate/up tiles and two sixteen-row down tiles. Both lists address the same compact activation.
+- At K = 256 a four-lane dot group covers 64 values per lane. For WMMA, lanes `l` and `l XOR 16` can exchange packed windows before decoding into duplicated operands.
+- Include scheduling, scale preparation, both projections, activation, weighting and reduction in the [captured graph](experiments/nvfp4-moe-rdna3/README.md).
+
+[Prefill row reuse](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/12-prefill-row-reuse/README.md) preserves the six schedules. In MEDIUM, each descriptor holds up to 48 rows. A wave uses `ceil(live / 16)` WMMA row bands. For LONG, compare `T × S` to `128 × E` once before capture. At or below the threshold, stage 128 gate rows in four 32-row groups. Above it, stage 96 in two 48-row groups. Size scratch with the same lesson’s `_workspace_spec`.
+
+### MoE graph selection
+
+Both [BF16](lessons/01-gpu-programming/15-bf16-moe/07-integrated-dispatch/solution.py) and [NVFP4](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/11-integrated-dispatch/solution.py) accept an optional `config=` member from their own `Config` enum. Omit it to use `select_config(T,H,E,I,S)`. Use `_workspace_spec((T,H,E,I,S), config)` with the same preset for preallocation. Count tokens before expanding slots.
+
+| At `H=2048, E=256, I=512, S=8` | Inclusive upper bounds in tokens |
+| --- | --- |
+| [BF16](lessons/01-gpu-programming/15-bf16-moe/07-integrated-dispatch/README.md) | `COUNTED` 128, `MIXED` 512, `SORTED` 1,023, then `VALID`. |
+| [NVFP4 W4A16](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/11-integrated-dispatch/README.md) | `DIRECT` 3, `STRIPS` 12, `BATCHED` 128, `MIXED` 512, `MEDIUM` 1,536, then `LONG`. |
+
+Within a captured `MIXED` graph, BF16 fuses tiles with at most 16 live rows. NVFP4 uses gate/up dots for experts with at most four rows. [One changed ID](experiments/moe-integrated-dispatch/README.md) can flip either decision.
 
 ### Attention decode
 

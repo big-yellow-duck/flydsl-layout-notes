@@ -1,0 +1,701 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Qwen4 · Workgroup scheduling at 64 tokens</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        --bg: #f2f5f6;
+        --ink: #172d37;
+        --soft: #4e626c;
+        --line: #d5e0e4;
+        --teal: #007c73;
+        --blue: #445ea6;
+        --gold: #995816;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          15px/1.45 system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      main {
+        max-width: 1180px;
+        margin: auto;
+        padding: 25px 30px 32px;
+      }
+      header,
+      .line,
+      .rail,
+      .times,
+      .actions,
+      .title,
+      .worker {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      header {
+        padding-bottom: 14px;
+        border-bottom: 1px solid var(--line);
+        color: var(--soft);
+        font-size: 13px;
+      }
+      .brand,
+      .eyebrow {
+        font-size: 12px;
+        font-weight: 750;
+        letter-spacing: 1.3px;
+        text-transform: uppercase;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--teal);
+      }
+      .title {
+        margin: 22px 0;
+        gap: 28px;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(25px, 3vw, 32px);
+        line-height: 1.18;
+        letter-spacing: -1.1px;
+      }
+      h2 {
+        font-size: 18px;
+        letter-spacing: -0.35px;
+      }
+      h3 {
+        font-size: 15px;
+      }
+      p,
+      small {
+        color: var(--soft);
+      }
+      .title p {
+        margin-top: 7px;
+      }
+      .metrics {
+        display: flex;
+        gap: 24px;
+        flex-shrink: 0;
+      }
+      .metrics div {
+        padding-left: 20px;
+        border-left: 1px solid #c9d5db;
+      }
+      .metrics b {
+        display: block;
+        font-size: 27px;
+        color: var(--teal);
+        line-height: 1.2;
+      }
+      .metrics span {
+        font-size: 13px;
+        color: var(--soft);
+      }
+      select,
+      button {
+        font: inherit;
+        color: var(--ink);
+        background: white;
+        border: 1px solid #acbdc4;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      button:focus-visible,
+      select:focus-visible {
+        outline: 3px solid #3161c4;
+        outline-offset: 3px;
+        position: relative;
+        z-index: 2;
+      }
+      select {
+        padding: 6px;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      .card {
+        background: white;
+        padding: 20px 23px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+      }
+      .card > p,
+      .caption {
+        font-size: 13px;
+        margin-top: 4px;
+      }
+      .rail {
+        font-size: 13px;
+        margin-top: 12px;
+        color: var(--soft);
+        flex-wrap: wrap;
+      }
+      .actions {
+        gap: 6px;
+      }
+      .actions button {
+        font-size: 18px;
+        width: 32px;
+        height: 34px;
+      }
+      .actions select {
+        font-weight: 650;
+        font-size: 14px;
+      }
+      #layers {
+        display: grid;
+        grid-template-columns: repeat(40, minmax(0, 1fr));
+        gap: 3px;
+        margin-top: 10px;
+      }
+      .layer {
+        font-size: 11px;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        align-items: stretch;
+        height: 85px;
+        border: none;
+        padding: 0;
+        color: var(--soft);
+        gap: 4px;
+      }
+      .layer i {
+        display: block;
+        min-height: 1px;
+        border-radius: 3px 3px 0 0;
+        background: #b6c8cf;
+      }
+      .layer:hover i {
+        background: #7599a9;
+      }
+      .layer[aria-pressed="true"] {
+        color: var(--teal);
+        font-weight: bold;
+      }
+      .layer[aria-pressed="true"] i {
+        background: var(--teal);
+      }
+      .layer.loss i {
+        background: #bc6023;
+      }
+      #scope {
+        font-size: 13px;
+        font-weight: 600;
+      }
+      #scope b {
+        color: var(--teal);
+      }
+      .two {
+        display: grid;
+        grid-template-columns: 1.04fr 1fr;
+        gap: 16px;
+        margin: 16px 0;
+      }
+      .times span {
+        font-size: 14px;
+      }
+      .times b {
+        font-size: 16px;
+      }
+      .track {
+        height: 11px;
+        border-radius: 4px;
+        background: #f1f4f7;
+        margin: 6px 0 12px;
+      }
+      .track i {
+        display: block;
+        height: 100%;
+        border-radius: 4px;
+      }
+      #timings {
+        margin: 19px 0;
+      }
+      #timings b.main {
+        color: var(--teal);
+      }
+      #decode {
+        color: var(--teal);
+        font-weight: 700;
+        font-size: 14px;
+      }
+      #facts {
+        padding: 13px 0;
+        border-block: 1px solid var(--line);
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 7px;
+      }
+      #facts b {
+        display: block;
+        font-size: 21px;
+      }
+      #facts span {
+        display: block;
+        font-size: 12px;
+        color: var(--soft);
+      }
+      #matrix {
+        display: grid;
+        grid-template-columns: repeat(16, minmax(0, 1fr));
+        gap: 3px;
+        margin: 13px 0 8px;
+      }
+      #matrix button {
+        background: var(--fill);
+        height: 16px;
+        padding: 0;
+        border-radius: 2px;
+        border: none;
+      }
+      #matrix button.selected {
+        outline: 2px solid #132732;
+        outline-offset: 1px;
+      }
+      #matrix button:hover {
+        box-shadow: 0 0 0 2px #253d4a;
+      }
+      .legend {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 12px;
+        font-size: 12px;
+        color: var(--soft);
+      }
+      .legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        margin-right: 4px;
+      }
+      #detail {
+        margin-top: 15px;
+        background: #f0f7f6;
+        border-radius: 8px;
+        padding: 14px 16px;
+      }
+      #jobs,
+      .worker {
+        font-size: 13px;
+      }
+      .worker {
+        margin: 10px 0 0;
+        align-items: flex-start;
+        justify-content: flex-start;
+        flex-wrap: wrap;
+      }
+      .worker span {
+        min-width: 82px;
+        font-weight: 650;
+      }
+      .worker em {
+        font-style: normal;
+        color: var(--teal);
+        font-weight: 650;
+      }
+      #tasks {
+        margin-top: 6px;
+        font-size: 13px;
+      }
+      #rows {
+        font-size: 13px;
+      }
+      details {
+        margin-top: 13px;
+        color: var(--soft);
+        font-size: 13px;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 650;
+        color: var(--ink);
+      }
+      details p {
+        margin-top: 8px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 10px;
+        font-variant-numeric: tabular-nums;
+      }
+      td,
+      th {
+        text-align: right;
+        border-bottom: 1px solid #d5e0e6;
+        padding: 6px 0;
+      }
+      th:first-child {
+        text-align: left;
+      }
+      #dataset {
+        overflow-wrap: anywhere;
+      }
+      footer {
+        color: var(--soft);
+        font-size: 12px;
+        display: flex;
+        gap: 15px;
+        justify-content: space-between;
+        flex-wrap: wrap;
+      }
+      @media (max-width: 850px) {
+        main {
+          padding: 17px;
+        }
+        .title {
+          align-items: flex-start;
+          flex-direction: column;
+          gap: 15px;
+        }
+        .two {
+          grid-template-columns: 1fr;
+        }
+        .metrics div:first-child {
+          border: 0;
+          padding-left: 0;
+        }
+        .layer {
+          font-size: 10px;
+        }
+        #layers {
+          gap: 2px;
+        }
+        header {
+          flex-wrap: wrap;
+        }
+      }
+      @media (max-width: 600px) {
+        main {
+          padding: 12px;
+        }
+        .card {
+          padding: 16px;
+        }
+        .line,
+        .rail {
+          flex-wrap: wrap;
+        }
+        .metrics {
+          gap: 14px;
+        }
+        .metrics b {
+          font-size: 23px;
+        }
+        .metrics div {
+          padding-left: 14px;
+        }
+        #layers {
+          grid-template-columns: repeat(20, minmax(0, 1fr));
+          row-gap: 8px;
+        }
+        .layer {
+          height: 78px;
+        }
+        #matrix button {
+          height: 14px;
+        }
+        .legend {
+          gap: 7px;
+        }
+        #facts span {
+          font-size: 11px;
+        }
+        .title {
+          margin: 17px 4px;
+        }
+        .brand {
+          font-size: 11px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <svg width="24" height="20" viewBox="0 0 24 20" aria-hidden="true">
+            <path fill="currentColor" d="M1 0h6v20H1zM9 4h6v16H9zM17 9h6v11h-6z" />
+          </svg>
+          Qwen4-35B-A3B &nbsp; / &nbsp; BF16 MoE
+        </div>
+        <span>AMD Radeon 8060S · gfx1151 &nbsp; / &nbsp; 64 tokens · top 8</span>
+      </header>
+      <section class="title">
+        <div>
+          <h1>Scheduling the routed experts</h1>
+          <p>40 independent decode steps, one call per layer. Select a layer to see the work.</p>
+        </div>
+        <div class="metrics">
+          <div><b id="overall07"></b><span>vs lesson 07</span></div>
+          <div><b id="overallT"></b><span>vs vLLM Triton</span></div>
+        </div>
+      </section>
+      <section class="card">
+        <div class="line">
+          <h2>Time saved per graph replay</h2>
+          <div class="actions">
+            <button type="button" id="prev" aria-label="Previous layer">‹</button>
+            <select id="choose" aria-label="Layer"></select>
+            <button type="button" id="next" aria-label="Next layer">›</button>
+          </div>
+        </div>
+        <div id="layers" aria-label="Percent faster than lesson 07, by layer"></div>
+        <div class="rail">
+          <span>Layer IDs · change in median time from lesson 07</span
+          ><span id="scope" aria-live="polite"></span>
+        </div>
+      </section>
+      <div class="two">
+        <section class="card">
+          <div class="line">
+            <h2>Captured graph time</h2>
+            <span id="decode"></span>
+          </div>
+          <p id="timingnote"></p>
+          <div id="timings"></div>
+          <div id="facts"></div>
+          <section id="detail">
+            <div class="line">
+              <h3 id="expert"></h3>
+              <span id="rows"></span>
+            </div>
+            <div id="jobs"></div>
+            <p id="tasks"></p>
+          </section>
+          <details>
+            <summary>How many workgroups run the projections?</summary>
+            <table aria-label="Projection workgroups by task count">
+              <thead>
+                <tr>
+                  <th scope="col">Batches per group</th>
+                  <th scope="col">07</th>
+                  <th scope="col">08</th>
+                </tr>
+              </thead>
+              <tbody id="assignment"></tbody>
+            </table>
+            <p id="explain"></p>
+            <p>
+              Lesson 07 reserves eight groups per expert. At 64 tokens no expert needs more than four
+              16-row batches, since a token chooses distinct experts. Even a group with no matrix work
+              checks the routing IDs. Lesson 08 creates one list on the GPU, then lets groups take
+              batches across expert boundaries.
+            </p>
+          </details>
+          <details>
+            <summary>What is included in the timing?</summary>
+            <p>
+              Each graph starts with the same five tensors, including recorded expert choices and
+              coefficients. The timed work includes any layout preparation, the gate and up projection,
+              SwiGLU, down, weighting and reduction. A synchronized host clock includes submission and
+              completion. The router and other model layers are outside this measurement.
+            </p>
+            <p id="dataset"></p>
+          </details>
+        </section>
+        <section class="card">
+          <div class="line">
+            <h2>Routes per expert</h2>
+            <div class="actions">
+              <select aria-label="Expert" id="inspect"></select
+              ><button
+                type="button"
+                id="peak"
+                aria-label="Select busiest expert"
+                style="width: auto; font-size: 13px; padding: 0 10px"
+              >
+                Busiest
+              </button>
+            </div>
+          </div>
+          <p>512 choices across 256 experts. Choose a cell to see its workgroups.</p>
+          <div id="matrix" aria-label="Expert IDs 0 to 255 in row order"></div>
+          <div class="legend" id="legend"></div>
+          <details>
+            <summary>How does each worker get its batches?</summary>
+            <p>
+              Read the grid left to right, starting at expert 0. Each expert contributes one task per
+              group of up to 16 routes. Prefix counts assign task numbers in expert order. Each worker
+              takes its own number first, then advances by the number of participating workgroups.
+            </p>
+            <p>
+              One worker is a two-wave workgroup. One wave computes gate and up, then both share the
+              activation in LDS and split the down columns. A separate untimed replay recorded both
+              waves' workgroup IDs and checked that each wave visited every assigned batch once.
+            </p>
+          </details>
+        </section>
+      </div>
+      <footer>
+        <span>Recorded Qwen4 routing with INT4 expert weights · seeded BF16 benchmark tensors</span
+        ><span>Overall speedups use the geometric mean of 40 median ratios.</span>
+      </footer>
+    </main>
+    <script>
+      const study = "__TRACE_DATA__";
+      const $ = (id) => document.getElementById(id);
+      const palette = ["#edf0f3", "#c9dee5", "#90c8ce", "#4da7ac", "#127b7c", "#105158", "#db8031"];
+      const shade = (n) =>
+        n === 0 ? 0 : n === 1 ? 1 : n === 2 ? 2 : n <= 4 ? 3 : n <= 8 ? 4 : n <= 16 ? 5 : 6;
+      const saved = (r) => 100 * (1 - r.median[0] / r.median[1]);
+      const ms = (us) => (us / 1000).toFixed(3) + " ms";
+      const rows = study.rows,
+        max = Math.max(...rows.map((r) => Math.abs(saved(r))));
+      let index = 16,
+        expert = 0,
+        jobs = [];
+      $("overall07").textContent = study.ratios[0].toFixed(3) + "×";
+      $("overallT").textContent = study.ratios[1].toFixed(3) + "×";
+      $("timingnote").textContent =
+        `Median of ${study.rounds} paired rounds with ${study.replays} replays each.`;
+      $("dataset").textContent =
+        `The trace used a BF16 router and INT4 routed expert weights. Benchmark tensors are synthetic BF16 activations and weights with real IDs and coefficients. All three results agree bit for bit. FlyDSL ${study.flydsl} · vLLM ${study.vllm} · candidate ${study.hash.slice(0, 12)}.`;
+      $("legend").innerHTML = ["0", "1", "2", "3–4", "5–8", "9–16", "17+"]
+        .map((n, i) => `<span><i style="background:${palette[i]}"></i>${n}</span>`)
+        .join("");
+      for (const r of rows) {
+        $("choose").add(new Option("Layer " + r.layer, r.layer));
+        const button = document.createElement("button"),
+          v = saved(r);
+        button.title = `Layer ${r.layer} · ${v.toFixed(2)}% saved · ${r.tasks} batches`;
+        button.setAttribute("aria-label", button.title);
+        button.className = "layer" + (v < 0 ? " loss" : "");
+        button.innerHTML = `<i style="height:${(Math.abs(v) / max) * 70}%"></i>${r.layer}`;
+        button.onclick = () => show(r.layer);
+        $("layers").append(button);
+      }
+      for (let e = 0; e < 256; e++) {
+        $("inspect").add(new Option("Expert " + e, e));
+        const b = document.createElement("button");
+        b.onclick = () => inspect(e);
+        b.onkeydown = (ev) => {
+          const move = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -16, ArrowDown: 16 }[ev.key];
+          if (move) {
+            ev.preventDefault();
+            inspect(Math.max(0, Math.min(255, e + move)));
+            $("matrix").children[expert].focus();
+          }
+        };
+        $("matrix").append(b);
+      }
+      function inspect(e) {
+        expert = e;
+        $("inspect").value = e;
+        const r = rows[index],
+          n = r.counts[e];
+        Array.from($("matrix").children).forEach((b, i) => {
+          b.tabIndex = i === e ? 0 : -1;
+          b.classList.toggle("selected", i === e);
+          b.setAttribute("aria-pressed", i === e);
+        });
+        $("expert").textContent = `Expert ${e}`;
+        const tasks = jobs.filter((t) => t.e === e);
+        $("rows").textContent =
+          `${n} ${n === 1 ? "route" : "routes"} · ${tasks.length} ${tasks.length === 1 ? "batch" : "batches"}`;
+        const workers = [...new Set(tasks.map((t) => t.w))];
+        $("jobs").innerHTML = workers
+          .map((w) => {
+            const parts = jobs
+              .filter((t) => t.w === w)
+              .map((t) => {
+                const label = `#${t.id} · E${t.e} (${t.n})`;
+                return t.e === e ? `<em>${label}</em>` : label;
+              });
+            return `<div class="worker"><span>Worker ${w}</span><div>${parts.join(" &nbsp;→&nbsp; ")}</div></div>`;
+          })
+          .join("");
+        $("tasks").textContent = n
+          ? "Each entry gives the task ID, expert ID and number of rows."
+          : "No task is created for an empty expert.";
+      }
+      function busiest() {
+        inspect(rows[index].counts.indexOf(Math.max(...rows[index].counts)));
+      }
+      function show(i) {
+        index = i;
+        const r = rows[i],
+          a = r.median;
+        $("choose").value = i;
+        $("prev").disabled = i === 0;
+        $("next").disabled = i === 39;
+        Array.from($("layers").children).forEach((b, j) => b.setAttribute("aria-pressed", i === j));
+        $("scope").innerHTML =
+          `Step ${r.step} &nbsp;·&nbsp; <b>${saved(r).toFixed(2)}% saved</b> &nbsp;·&nbsp; ${r.times[0].filter((v, n) => v < r.times[1][n]).length}/${study.rounds} rounds won`;
+        $("decode").textContent = r.workers === r.tasks ? "One pass" : "Two passes";
+        const second = r.tasks - r.workers;
+        $("assignment").innerHTML = [
+          ["No batches", 2048 - r.tasks, 320 - r.workers],
+          ["One batch", r.tasks, r.workers - second],
+          ["Two batches", 0, second],
+          ["Total launched", 2048, 320],
+        ]
+          .map(
+            ([caption, old, now]) =>
+              `<tr><th scope="row">${caption}</th><td>${old}</td><td>${now}</td></tr>`,
+          )
+          .join("");
+        $("explain").textContent = second
+          ? `At ${r.tasks} batches, round half the count up and add six. This gives ${r.workers} workers in the first pass. The first ${second} workers take another batch.`
+          : `The ${r.tasks} batches fall outside the 141–184 range. Each participating worker takes one batch.`;
+        $("timings").innerHTML = [
+          "Lesson 08 · live batches",
+          "Lesson 07 · route ranks",
+          "vLLM · TritonExperts",
+        ]
+          .map(
+            (name, j) =>
+              `<div class="times"><span>${name}</span><b class="${j ? "" : "main"}">${ms(a[j])}</b></div><div class="track"><i style="width:${(100 * a[j]) / Math.max(...a)}%;background:${["var(--teal)", "var(--blue)", "#8796a6"][j]}"></i></div>`,
+          )
+          .join("");
+        $("facts").innerHTML = [
+          [r.counts.filter(Boolean).length, "active experts"],
+          [r.tasks, "live batches"],
+          [r.workers, "active workgroups"],
+        ]
+          .map(([n, label]) => `<div><b>${n}</b><span>${label}</span></div>`)
+          .join("");
+        jobs = [];
+        r.counts.forEach((n, e) => {
+          const b = $("matrix").children[e];
+          b.title = `Expert ${e} · ${n} ${n === 1 ? "route" : "routes"}`;
+          b.setAttribute("aria-label", b.title);
+          b.style.setProperty("--fill", palette[shade(n)]);
+          for (let p = 0; p < n; p += 16)
+            jobs.push({ id: jobs.length, e, n: Math.min(16, n - p), w: r.groups[jobs.length] });
+        });
+        if (jobs.length !== r.tasks) throw Error("Task count mismatch");
+        busiest();
+      }
+      $("choose").onchange = (e) => show(+e.target.value);
+      $("prev").onclick = () => show(index - 1);
+      $("next").onclick = () => show(index + 1);
+      $("inspect").onchange = (e) => inspect(+e.target.value);
+      $("peak").onclick = busiest;
+      show(index);
+    </script>
+  </body>
+</html>

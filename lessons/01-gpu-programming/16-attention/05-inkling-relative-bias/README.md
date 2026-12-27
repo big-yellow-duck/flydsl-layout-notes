@@ -33,4 +33,4 @@ It increases the denominator by shifting probability mass to the zero value vect
 
 </details>
 
-[Previous · WMMA paged decode](../04-wmma-paged-decode/README.md) · [Attention](../README.md) · [Inkling 2 Mini model card](https://thinkingmachines.ai/model-card/inkling-2-mini/) · [Draft vLLM RDNA path](https://github.com/vllm-project/vllm/pull/70848)
+[Previous · WMMA paged decode](../04-wmma-paged-decode/README.md) · [Attention](../README.md) · [Inkling 2 Mini model card](https://thinkingmachines.ai/model-card/inkling-2-mini/) · [Draft vLLM RDNA path](https://github.com/vllm-project/vllm/pull/70848) · [Next · Quantized MoE](../../17-quantized-moe/README.md)

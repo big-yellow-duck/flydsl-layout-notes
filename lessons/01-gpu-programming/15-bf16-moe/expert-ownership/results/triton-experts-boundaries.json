@@ -1,0 +1,825 @@
+{
+  "device": "AMD Radeon 8060S Graphics",
+  "arch": "gfx1151",
+  "hsa_override": null,
+  "torch": "2.13.0+rocm10.1.0",
+  "hip": "7.16.26385",
+  "flydsl": "0.4.1",
+  "vllm": "0.35.0+rocm101",
+  "triton": "3.8.0+git669b31ac.rocm10.1.0",
+  "source_sha256": {
+    "07-route-ranks": "a5a363c6ef900362b6ce6ca5c22a989e9ea4272349660905029e141d60d89e74",
+    "04-sorted-weights": "13ec7c0cd7406fbd45a48675c5ae13093dc10742f80084b8f1d99e756946d5c2"
+  },
+  "order": [
+    "07-route-ranks",
+    "04-sorted-weights",
+    "vllm-triton"
+  ],
+  "options": {
+    "vllm": true,
+    "triton_experts": true,
+    "track": "dispatch",
+    "start": 0,
+    "candidate": null,
+    "rounds": 13,
+    "order_seed": 53,
+    "cases": [
+      "q2049",
+      "q2049s",
+      "q2049r",
+      "q3072",
+      "q3072s",
+      "q3072r",
+      "q6144",
+      "q6144s",
+      "q6144r"
+    ],
+    "profile": 0
+  },
+  "cases": {
+    "q2049": {
+      "shape": [
+        2049,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "04-sorted-weights",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "04-sorted-weights": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "vllm_entrypoint": "TritonExperts.apply",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-sorted-weights": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "04-sorted-weights": 12956.621,
+          "vllm-triton": 15434.083
+        },
+        "samples_us": {
+          "04-sorted-weights": [
+            12857.917,
+            12962.613,
+            12888.045,
+            13022.489,
+            12866.36,
+            12915.545,
+            12956.621,
+            12890.019,
+            12967.626,
+            12791.482,
+            13120.425,
+            13630.231,
+            13034.298
+          ],
+          "vllm-triton": [
+            15266.869,
+            15162.277,
+            15492.693,
+            15651.567,
+            15434.083,
+            15339.046,
+            15335.909,
+            15181.036,
+            15489.66,
+            15293.481,
+            15480.83,
+            15715.41,
+            15565.423
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "vllm-triton",
+            "candidate": "04-sorted-weights",
+            "wins": 13,
+            "speedup": 1.1912,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q2049s": {
+      "shape": [
+        2049,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "04-sorted-weights",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "04-sorted-weights": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "vllm_entrypoint": "TritonExperts.apply",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-sorted-weights": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "04-sorted-weights": 15504.823,
+          "vllm-triton": 17412.355
+        },
+        "samples_us": {
+          "04-sorted-weights": [
+            15504.823,
+            15404.565,
+            15429.11,
+            15386.207,
+            15390.859,
+            15421.575,
+            15403.717,
+            15653.938,
+            16083.328,
+            15935.622,
+            15654.008,
+            15640.198,
+            15882.844
+          ],
+          "vllm-triton": [
+            17414.666,
+            17391.238,
+            17378.156,
+            17340.106,
+            17414.383,
+            17677.057,
+            17231.87,
+            17290.319,
+            17495.433,
+            17712.239,
+            17412.355,
+            17158.641,
+            17610.368
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "vllm-triton",
+            "candidate": "04-sorted-weights",
+            "wins": 13,
+            "speedup": 1.123,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q2049r": {
+      "shape": [
+        2049,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "04-sorted-weights",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "04-sorted-weights": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "vllm_entrypoint": "TritonExperts.apply",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-sorted-weights": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "04-sorted-weights": 13019.172,
+          "vllm-triton": 14842.255
+        },
+        "samples_us": {
+          "04-sorted-weights": [
+            13025.705,
+            12985.527,
+            13048.479,
+            12954.29,
+            12980.471,
+            13098.188,
+            13019.172,
+            13049.845,
+            12999.317,
+            13046.796,
+            13002.183,
+            12979.977,
+            13048.82
+          ],
+          "vllm-triton": [
+            14781.11,
+            14718.168,
+            14839.172,
+            14979.614,
+            14864.792,
+            14773.712,
+            14878.555,
+            14851.944,
+            14842.255,
+            14802.197,
+            15127.94,
+            14839.018,
+            15112.494
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "vllm-triton",
+            "candidate": "04-sorted-weights",
+            "wins": 13,
+            "speedup": 1.14,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q3072": {
+      "shape": [
+        3072,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "04-sorted-weights",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "04-sorted-weights": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "vllm_entrypoint": "TritonExperts.apply",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-sorted-weights": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "04-sorted-weights": 14057.634,
+          "vllm-triton": 16406.069
+        },
+        "samples_us": {
+          "04-sorted-weights": [
+            14057.634,
+            14033.958,
+            14052.093,
+            14018.391,
+            14176.307,
+            14239.098,
+            14003.359,
+            14097.247,
+            14094.619,
+            14163.235,
+            14142.605,
+            13958.085,
+            14030.785
+          ],
+          "vllm-triton": [
+            16473.96,
+            16406.069,
+            16329.989,
+            16300.732,
+            16409.272,
+            16219.555,
+            16530.343,
+            16209.652,
+            16499.313,
+            16352.469,
+            16291.531,
+            16424.608,
+            16510.615
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "vllm-triton",
+            "candidate": "04-sorted-weights",
+            "wins": 13,
+            "speedup": 1.1671,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q3072s": {
+      "shape": [
+        3072,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "04-sorted-weights",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "04-sorted-weights": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "vllm_entrypoint": "TritonExperts.apply",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-sorted-weights": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "04-sorted-weights": 17659.777,
+          "vllm-triton": 19317.396
+        },
+        "samples_us": {
+          "04-sorted-weights": [
+            17526.7,
+            17628.33,
+            17569.696,
+            17668.744,
+            17668.721,
+            17635.797,
+            17681.559,
+            17648.248,
+            17705.609,
+            17700.145,
+            17659.777,
+            17578.861,
+            17678.233
+          ],
+          "vllm-triton": [
+            19441.506,
+            19394.919,
+            19211.084,
+            19433.988,
+            19355.947,
+            19012.787,
+            19317.396,
+            19339.616,
+            19674.347,
+            19285.444,
+            19227.092,
+            19283.711,
+            19197.768
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "vllm-triton",
+            "candidate": "04-sorted-weights",
+            "wins": 13,
+            "speedup": 1.0939,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q3072r": {
+      "shape": [
+        3072,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "04-sorted-weights",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "04-sorted-weights": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "vllm_entrypoint": "TritonExperts.apply",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-sorted-weights": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "04-sorted-weights": 14059.414,
+          "vllm-triton": 15796.861
+        },
+        "samples_us": {
+          "04-sorted-weights": [
+            14024.393,
+            13973.424,
+            14133.607,
+            14059.414,
+            14033.962,
+            14024.359,
+            14116.013,
+            14061.428,
+            14101.435,
+            14042.481,
+            14032.719,
+            14079.613,
+            14146.676
+          ],
+          "vllm-triton": [
+            15980.787,
+            15796.861,
+            15668.416,
+            15818.309,
+            15796.296,
+            15874.154,
+            15787.496,
+            15991.073,
+            15762.444,
+            15998.999,
+            15831.902,
+            15732.556,
+            15640.205
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "vllm-triton",
+            "candidate": "04-sorted-weights",
+            "wins": 13,
+            "speedup": 1.1236,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q6144": {
+      "shape": [
+        6144,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "04-sorted-weights",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "04-sorted-weights": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "vllm_entrypoint": "TritonExperts.apply",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-sorted-weights": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "04-sorted-weights": 22313.274,
+          "vllm-triton": 23251.247
+        },
+        "samples_us": {
+          "04-sorted-weights": [
+            22257.345,
+            22358.875,
+            22313.274,
+            22272.258,
+            22249.781,
+            22261.283,
+            22929.305,
+            22889.992,
+            22858.321,
+            22404.173,
+            22295.82,
+            22813.147,
+            22219.779
+          ],
+          "vllm-triton": [
+            23037.751,
+            23251.247,
+            23233.573,
+            23067.753,
+            23359.791,
+            23191.903,
+            23844.969,
+            23756.06,
+            23586.195,
+            23189.869,
+            23275.902,
+            23466.203,
+            23241.769
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "vllm-triton",
+            "candidate": "04-sorted-weights",
+            "wins": 13,
+            "speedup": 1.042,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q6144s": {
+      "shape": [
+        6144,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "04-sorted-weights",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "04-sorted-weights": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "vllm_entrypoint": "TritonExperts.apply",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-sorted-weights": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "04-sorted-weights": 23921.684,
+          "vllm-triton": 25204.261
+        },
+        "samples_us": {
+          "04-sorted-weights": [
+            24459.962,
+            24818.856,
+            24446.369,
+            23814.734,
+            23730.969,
+            23905.219,
+            24216.411,
+            23475.825,
+            23775.024,
+            23938.627,
+            23921.684,
+            23983.019,
+            23808.368
+          ],
+          "vllm-triton": [
+            25509.585,
+            25898.053,
+            25418.833,
+            25298.013,
+            25188.01,
+            25204.261,
+            25191.483,
+            25171.582,
+            24988.39,
+            25179.036,
+            25253.537,
+            25159.682,
+            25354.248
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "vllm-triton",
+            "candidate": "04-sorted-weights",
+            "wins": 13,
+            "speedup": 1.0536,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "q6144r": {
+      "shape": [
+        6144,
+        2048,
+        256,
+        512,
+        8
+      ],
+      "active_experts": 256,
+      "order": [
+        "04-sorted-weights",
+        "vllm-triton"
+      ],
+      "schedules": {
+        "04-sorted-weights": {
+          "block_m": 128,
+          "block_n": 64,
+          "stage_k": 64,
+          "prefetch": true,
+          "group_m": 4,
+          "row_waves": 4
+        }
+      },
+      "vllm_entrypoint": "TritonExperts.apply",
+      "vllm_config": {
+        "BLOCK_SIZE_M": 128,
+        "BLOCK_SIZE_N": 128,
+        "BLOCK_SIZE_K": 64,
+        "GROUP_SIZE_M": 1,
+        "SPLIT_K": 1,
+        "num_warps": 8,
+        "num_stages": 2
+      },
+      "vllm_tuned_or_override": false,
+      "max_abs_error": {
+        "04-sorted-weights": 0.0078125,
+        "vllm-triton": 0.0078125
+      },
+      "graph": {
+        "repeats": 3,
+        "median_us": {
+          "04-sorted-weights": 22176.035,
+          "vllm-triton": 22364.239
+        },
+        "samples_us": {
+          "04-sorted-weights": [
+            22662.152,
+            22947.14,
+            22764.847,
+            22589.184,
+            22135.784,
+            22176.035,
+            22299.019,
+            22038.245,
+            22177.467,
+            21889.865,
+            21280.857,
+            21378.87,
+            21758.404
+          ],
+          "vllm-triton": [
+            22521.857,
+            22800.219,
+            22926.179,
+            22872.168,
+            22290.807,
+            22198.415,
+            22451.708,
+            22434.765,
+            22364.239,
+            22244.641,
+            22169.315,
+            21753.688,
+            22235.386
+          ]
+        },
+        "comparisons": [
+          {
+            "baseline": "vllm-triton",
+            "candidate": "04-sorted-weights",
+            "wins": 11,
+            "speedup": 1.0085,
+            "passed": true
+          }
+        ]
+      }
+    }
+  }
+}

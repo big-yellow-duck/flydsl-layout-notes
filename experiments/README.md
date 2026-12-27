@@ -1,6 +1,16 @@
 # GPU experiments
 
+[FP8 W8A16 on RDNA 3](fp8-w8a16-rdna3/README.md) records the Qwen3.8 projection sweeps, decode ablations, compiler scheduling experiments and rejected variants.
+
+[BF16 expert ownership and prefill](bf16-expert-ownership/README.md) preserves the graph sweeps, profiler evidence and rejected schedules behind the Qwen4 expert lessons.
+
+[Qwen4 expert routing](qwen4-bf16-comparison/README.md) provides the original comparison, the mixed-request capture method, per-layer distributions and replay fixtures.
+
 [RDNA 4 NVFP4 W4A8](nvfp4-rdna4/README.md) records WMMA scheduling, LDS buffering, addressing, cache and checkpoint preparation trials.
+
+[NVFP4 MoE on RDNA 3](nvfp4-moe-rdna3/README.md) replays Qwen4 routing on a seeded packed checkpoint and records the full-graph comparisons, stage counters and rejected experiments.
+
+[Integrated MoE dispatch](moe-integrated-dispatch/README.md) checks the BF16 and NVFP4 selectors against the retained kernels. Follow a one-slot edit through a captured graph, then compare timings, workgroups and resource use.
 
 ## Skinny GEMM research
 

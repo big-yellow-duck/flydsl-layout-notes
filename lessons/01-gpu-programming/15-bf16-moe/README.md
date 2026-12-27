@@ -2,6 +2,18 @@
 
 Start in [00 · Naive MoE](00-naive/README.md). Run the [full PyTorch layer](00-naive/reference.py) on CPU to follow one token from router scores through the weighted sum. Then switch to the five expert inputs below. Each GPU lesson contains a standalone expert-only PyTorch reference and a FlyDSL implementation for gfx11.
 
+For one file with automatic kernel selection, use [07 · Integrated dispatch](07-integrated-dispatch/README.md). Its [`moe_bf16` launcher](07-integrated-dispatch/solution.py) selects one of four schedules before capture. The GPU assigns rows from the current expert IDs on every replay.
+
+## Choose a progression
+
+[Expert ownership and fusion](expert-ownership/README.md) covers short batches in [eight measured steps](expert-ownership/README.md#measurements). [Workgroup scheduling](expert-ownership/08-counted-decode/README.md) uses three launches at the Qwen4 shape. Its first launch assigns batches from the live expert counts.
+
+[Medium prompts](prefil/medium/README.md) use a live worklist. A workgroup can finish a short tile in LDS while separate grouped projections handle the larger tiles in the same graph.
+
+[Prefill](prefil/README.md) takes the grouped WMMA path to longer prompts. Follow one sorted row through the wave layout, BF16 contribution storage, repeated K stages, the scatter of routing coefficients and the final check for valid slots. See the [graph comparison against vLLM Triton](expert-ownership/results/README.md) for Qwen4-35B-A3B dimensions, replay timings and profiler data.
+
+The original progression below explores alternative schedules, including decode and adaptive dispatch.
+
 | Stage | What to trace |
 | --- | --- |
 | [00 · Naive MoE](00-naive/README.md) | Decode a route ID into its token and top-k slot, run its expert, and reduce the token's contributions. |
@@ -11,6 +23,8 @@ Start in [00 · Naive MoE](00-naive/README.md). Run the [full PyTorch layer](00-
 | [04 · Prefill](04-prefill/README.md) | Fetch the next K stage into registers while computing from LDS. |
 | [05 · Expert scheduling](05-expert-scheduling/README.md) | Reorder row tiles within an expert and handle the short final group. |
 | [06 · Adaptive dispatch](06-adaptive-dispatch/README.md) | Choose GEMV, direct WMMA or grouped WMMA from the shape before graph capture. |
+
+[07 · Integrated dispatch](07-integrated-dispatch/README.md) brings the measured ownership and prefill branches together. Compare it with the [selected implementation for each shape](../../../experiments/moe-integrated-dispatch/README.md). The seven-stage timing table below covers 00–06.
 
 ## Where the router hands off
 
@@ -31,9 +45,9 @@ Every FlyDSL launcher takes the same five positional tensors as vLLM's Triton `f
 
 The caller supplies routing and adds any shared-expert contribution separately. Quantized weights and distributed expert maps have separate backend contracts. The lesson treats IDs outside `[0,E)` as zero contributions and returns an empty output for zero tokens. All launches use the current GPU stream. Pass `out=` to reuse an output buffer, and use dedicated `workspace=` buffers per concurrent stream or graph.
 
-The grouped and fused stages accept `config=Config(block_m, block_n, stage_k, prefetch, group_m)`. Pass a separate `down_config` to tune the down projection. Both configs share `block_m` because the two projections consume the same worklist.
+In the original progression, the grouped and fused stages accept `config=Config(block_m, block_n, stage_k, prefetch, group_m)`. Pass a separate `down_config` to tune the down projection. Both configs share `block_m` because the two projections consume the same worklist. In [07](07-integrated-dispatch/README.md) a single `config=` selects the full schedule and its internal tile sizes.
 
-## Compare the seven lessons
+## Compare the original seven lessons
 
 See [measured results and trade-offs on gfx1152](results/README.md#seven-lesson-comparison). Lesson 02 keeps its original dispatch options for comparison. Lessons 03–06 change the defaults in turn and introduce no new tuning parameters.
 
