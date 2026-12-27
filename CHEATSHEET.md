@@ -98,6 +98,16 @@ For [RDNA 4 column scaling](lessons/01-gpu-programming/14-quantized-matmul/nvfp4
 
 For [double-buffered NVFP4 WMMA](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/05-double-buffered-lds/README.md), use `slot = i % lds_buffers` with K tile index `i` relative to the split. Keep staged A, decoded B and K16 scales in sync. Prefetch into registers and synchronize waves before reading the published slot. [Tune K32 and K64](lessons/01-gpu-programming/14-quantized-matmul/nvfp4/rdna4/w4a8/06-tune-stages/README.md) with both slot counts.
 
+### FP8 W8A16 with a K-independent scale
+
+[expand_fp8(b)](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/format/01-half-bridge/solution.py) returns unscaled BF16 rows. [repack_fp8(b)](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/format/02-repack-panels/solution.py) moves byte `b[n,k]` to `packed[n//4,k//64,n%4,k%64]`. Use the [panel reader](experiments/fp8-w8a16-rdna3/format/README.md) for that layout.
+
+For [ordinary E4M3FN](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/README.md), A is BF16 `[M,K]`, B is one byte per weight `[N,K]` and the FP32 multiplier is shared or indexed by N. A 128-bit copy carries eight A values or sixteen B codes. Expand B exactly into BF16, accumulate into FP32 and compute `C[m,n] = bf16(acc[m,n] * scale[n])`. A tensor scale uses index zero everywhere.
+
+[Packed conversion](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/02-packed-decode/README.md) uses `fx.rocdl.perm_b32` to repair subnormals and interleave BF16 bytes. [Dispatch](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/03-dispatch/README.md) uses `fx.rocdl.fdot2_f32_bf16_` with wave shuffles for up to eight rows when K is a multiple of 1024. The WMMA paths can share B in LDS and sum four K parts within one block.
+
+Each preset names the block dimensions, waves, K split, traversal and staging settings. One [`lds_mode`](lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/03-dispatch/README.md#choose-one-lds-layout-for-a-and-b) sets the row layout for both A and decoded B. A single K16 thread/value layout maps one FP8 load to two BF16 LDS stores. `fx.make_tiled_copy_A` and `fx.make_tiled_copy_B` read those panels using WMMA ownership. `thread_mma.partition_C` identifies the channel for scaling and `fx.make_tiled_copy_C` writes the result. [Trace thread 4](assets/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/03-dispatch/copies.svg).
+
 ### MXFP8 block scales
 
 Both A and B use one E4M3FN code per byte. With `Q = ceil(K/32)`, A's scale tensor is `(M,Q)` and B's is `(Q,N)`. For K coordinate `k`, read `a_scales[m,k//32]` and `b_scales[k//32,n]`. Shifting E4M3 into FP16 fields gives the original value multiplied by `2⁻⁸`. In FP32, `ldexp(value, scale_byte - 119)` corrects the exponent bias and applies E8M0. Handle element and scale NaNs explicitly before storing BF16. [Vector MXFP8 decoder](lessons/01-gpu-programming/14-quantized-matmul/mxfp8/format/02-vector-dequant/README.md)

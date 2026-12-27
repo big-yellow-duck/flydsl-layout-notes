@@ -1,5 +1,7 @@
 # GPU experiments
 
+[FP8 W8A16 on RDNA 3](fp8-w8a16-rdna3/README.md) records the Qwen3.8 projection sweeps, decode ablations, compiler scheduling experiments and rejected variants.
+
 [BF16 expert ownership and prefill](bf16-expert-ownership/README.md) preserves the graph sweeps, profiler evidence and rejected schedules behind the Qwen4 expert lessons.
 
 [Qwen4 expert routing](qwen4-bf16-comparison/README.md) provides the original comparison, the mixed-request capture method, per-layer distributions and replay fixtures.

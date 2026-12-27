@@ -1,6 +1,6 @@
 --- a/config.py
 +++ b/config.py
-@@ -19,6 +19,12 @@
+@@ -19,6 +19,12 @@ BLOCK = 64
  TAIL_ROWS = 2 * MMA
 
 
@@ -13,7 +13,7 @@
  def situ_config_error(beta: float | None, linear_beta: float | None) -> str | None:
      if beta is None or not math.isfinite(beta) or beta <= 0:
          return "SiTU requires a positive finite activation_situ_beta"
-@@ -27,10 +33,9 @@
+@@ -27,10 +33,9 @@ def situ_config_error(beta: float | None, linear_beta: float | None) -> str | No
      return None
 
 
@@ -28,7 +28,7 @@
 
 --- a/dot.py
 +++ b/dot.py
-@@ -13,7 +13,7 @@
+@@ -13,7 +13,7 @@ from .common import (
      _lookup_palette,
      _output_coordinates,
  )
@@ -37,7 +37,7 @@
 
 
  def _dot_bf16_pair(left, right, acc):
-@@ -41,9 +41,7 @@
+@@ -41,9 +41,7 @@ def _dot_loads(a, STEPS, ALIGNED):
          fx.Uint8,
      )
      load_s = fx.make_copy_atom(
@@ -48,7 +48,7 @@
          fx.Uint8,
      )
      return a_groups, load_a, load_w, load_s
-@@ -89,7 +87,6 @@
+@@ -89,7 +87,6 @@ def _dot_impl(
      K: fx.Constexpr,
      TOP_K: fx.Constexpr,
      ACT: fx.Constexpr,
@@ -56,7 +56,7 @@
      ALIGNED: fx.Constexpr,
      STRIPS: fx.Constexpr,
      GROUPED: fx.Constexpr,
-@@ -99,7 +96,7 @@
+@@ -99,7 +96,7 @@ def _dot_impl(
      # Direct waves receive (ids, weights), grouped waves (sorted_ids, tiles, total).
      BM = DOT_ROWS if GROUPED else 1
      PAIR = ACT != DOWN
@@ -65,7 +65,7 @@
      a_groups, load_a, load_w, load_s = _dot_loads(a, STEPS, ALIGNED)
      lane = fx.thread_idx.x
      COLS = WAVE // SUB
-@@ -221,12 +218,11 @@
+@@ -221,12 +218,11 @@ def _launch_direct_impl(
      K: fx.Constexpr,
      TOP_K: fx.Constexpr,
      ACT: fx.Constexpr,
@@ -79,7 +79,7 @@
      _dot_impl(
          a,
          packed,
-@@ -238,7 +234,6 @@
+@@ -238,7 +234,6 @@ def _launch_direct_impl(
          K,
          TOP_K,
          ACT,
@@ -87,7 +87,7 @@
          ALIGNED,
          STRIPS,
          False,
-@@ -265,12 +260,11 @@
+@@ -265,12 +260,11 @@ def _launch_dot_gate_impl(
      K: fx.Constexpr,
      TOP_K: fx.Constexpr,
      ACT: fx.Constexpr,
@@ -101,7 +101,7 @@
      _dot_impl(
          a,
          packed,
-@@ -282,7 +276,6 @@
+@@ -282,7 +276,6 @@ def _launch_dot_gate_impl(
          K,
          TOP_K,
          ACT,
@@ -111,7 +111,7 @@
          True,
 --- a/launch.py
 +++ b/launch.py
-@@ -10,7 +10,7 @@
+@@ -10,7 +10,7 @@ import torch
  from vllm.model_executor.layers.fused_moe.activation import MoEActivation
 
  from .common import _launch_palette_impl, _output_coordinates
@@ -120,7 +120,7 @@
  from .cooperative import _launch_cooperative_impl
  from .dot import (
      _launch_direct_impl,
-@@ -50,7 +50,7 @@
+@@ -50,7 +50,7 @@ def moe_nvfp4(
      E, intermediate, TOP_K = w1.size(0), w1.size(1) // 2, topk_ids.size(1)
      if not T:
          return
@@ -129,7 +129,7 @@
      plan = workspace_plan(T, TOP_K, E, H, intermediate)
      R, schedule = plan.routes, plan.schedule
      s1, s2 = s1.view(torch.uint8), s2.view(torch.uint8)
-@@ -78,7 +78,6 @@
+@@ -78,7 +78,6 @@ def moe_nvfp4(
                  H,
                  TOP_K,
                  gate_act,
@@ -137,7 +137,7 @@
                  _aligned(x, w1, s1, 4),
                  strips,
                  stream,
-@@ -97,7 +96,6 @@
+@@ -97,7 +96,6 @@ def moe_nvfp4(
                  intermediate,
                  TOP_K,
                  DOWN,
@@ -145,7 +145,7 @@
                  _aligned(act, w2, s2, 4),
                  strips,
                  stream,
-@@ -117,8 +115,14 @@
+@@ -117,8 +115,14 @@ def moe_nvfp4(
                  sparse,
                  stream,
              )
@@ -162,7 +162,7 @@
              wide = schedule is Schedule.LONG and H == 2048 and TOP_K == 8
              workers = 768 if wide else THREADS
              _launch_moe_nvfp4(
-@@ -152,7 +156,6 @@
+@@ -152,7 +156,6 @@ def _schedule(ids, storage, routes, experts, plan, stream):
              routes,
              experts,
              rows,
@@ -170,7 +170,7 @@
              mixed,
              threads,
              stream,
-@@ -171,40 +174,21 @@
+@@ -171,40 +174,21 @@ def _schedule(ids, storage, routes, experts, plan, stream):
              routes,
              experts,
              rows,
@@ -219,7 +219,7 @@
          _launch_wave_impl(
              x,
              w1,
-@@ -213,7 +197,7 @@
+@@ -213,7 +197,7 @@ def _gate(x, w1, s1, weights, storage, shape, plan, activation, stream):
              weights,
              ids,
              tiles,
@@ -228,7 +228,7 @@
              total,
              act,
              intermediate,
-@@ -227,8 +211,8 @@
+@@ -227,8 +211,8 @@ def _gate(x, w1, s1, weights, storage, shape, plan, activation, stream):
              tiles.shape[0],
              stream,
          )
@@ -239,7 +239,7 @@
          _launch_dot_gate_impl(
              x,
              w1,
-@@ -242,41 +226,58 @@
+@@ -242,41 +226,58 @@ def _gate(x, w1, s1, weights, storage, shape, plan, activation, stream):
              H,
              TOP_K,
              activation,
@@ -248,10 +248,6 @@
              dots.shape[0],
              stream,
          )
--
--
--def _down(w2, s2, weights, storage, shape, plan, stream):
--    H, E, intermediate, TOP_K = shape
 +    _launch_wave_impl(
 +        act,
 +        w2,
@@ -274,8 +270,10 @@
 +        tiles.shape[0],
 +        stream,
 +    )
-+
-+
+
+
+-def _down(w2, s2, weights, storage, shape, plan, stream):
+-    H, E, intermediate, TOP_K = shape
 +def _cooperative(x, w1, w2, s1, s2, weights, storage, shape, activation, stream):
 +    T, H, E, intermediate, TOP_K = shape
      act, parts, table = storage["activated"], storage["parts"], storage["palette"]
@@ -329,7 +327,7 @@
          (storage["short_down"], total[3:], TAIL_ROWS),
 --- a/schedule.py
 +++ b/schedule.py
-@@ -6,11 +6,15 @@
+@@ -6,11 +6,15 @@ import flydsl.expr as fx
 
  from .config import (
      BLOCK,
@@ -345,7 +343,7 @@
  )
 
  ROW_BASE = 2 * MAX_LOCAL_ROUTES
-@@ -46,7 +50,6 @@
+@@ -46,7 +50,6 @@ def _schedule_impl(
      R: fx.Constexpr,
      E: fx.Constexpr,
      BM: fx.Constexpr,
@@ -353,7 +351,7 @@
      MIXED: fx.Constexpr,
  ):
      # A workgroup-local histogram gives each route a unique row.
-@@ -89,11 +92,11 @@
+@@ -89,11 +92,11 @@ def _schedule_impl(
          size = hist[tid]
          count = fx.ceildiv(size, BM)
          dots = fx.Int32(0)
@@ -367,7 +365,7 @@
          inclusive = _wave_sum(size + count * ROW_BASE + dots * DOT_BASE, lane)
          if lane == WAVE - 1:
              ends[wave] = inclusive
-@@ -104,13 +107,13 @@
+@@ -104,13 +107,13 @@ def _schedule_impl(
              end = end + ends[previous]
          first_row = end % ROW_BASE - size
          first_tile = end // ROW_BASE % MAX_LOCAL_ROUTES - count
@@ -385,7 +383,7 @@
          hist[tid] = first_row
          for batch in range(count):
              tiles[first_tile + batch, 0] = tid
-@@ -119,7 +122,7 @@
+@@ -119,7 +122,7 @@ def _schedule_impl(
          if tid == PADDED - 1:
              total[0] = first_tile + count
              total[1] = end % ROW_BASE
@@ -394,7 +392,7 @@
                  total[2] = end // DOT_BASE
      fx.barrier()
      if (index >= 0) & (index < E):
-@@ -136,14 +139,13 @@
+@@ -136,14 +139,13 @@ def _launch_schedule_impl(
      R: fx.Constexpr,
      E: fx.Constexpr,
      BM: fx.Constexpr,
@@ -412,7 +410,7 @@
 
 
  @flyc.kernel
-@@ -173,9 +175,9 @@
+@@ -173,9 +175,9 @@ def _index_impl(
      gate_tiles: fx.Tensor,
      short_down: fx.Tensor,
      tile_count: fx.Tensor,
@@ -423,7 +421,7 @@
      MIXED: fx.Constexpr,
  ):
      # One block scans successive tiles of experts. All lanes participate,
-@@ -235,13 +237,14 @@
+@@ -235,13 +237,14 @@ def _index_impl(
                  short_down[tail, 0] = expert
                  short_down[tail, 1] = start + size - extra
                  short_down[tail, 2] = extra
@@ -442,7 +440,7 @@
          if expert < E:
              offsets[expert] = start
              cursors[expert] = fx.Int32(0)
-@@ -253,7 +256,7 @@
+@@ -253,7 +256,7 @@ def _index_impl(
      if tid == 0:
          tile_count[0] = tiles_total
          tile_count[1] = rows_total
@@ -451,7 +449,7 @@
              tile_count[2] = gates_total
          if fx.const_expr(BM == BLOCK):
              tile_count[3] = tails_total
-@@ -293,7 +296,6 @@
+@@ -293,7 +296,6 @@ def _launch_worklist_impl(
      R: fx.Constexpr,
      E: fx.Constexpr,
      BM: fx.Constexpr,
@@ -459,7 +457,7 @@
      MIXED: fx.Constexpr,
      stream: fx.Stream,
  ):
-@@ -310,9 +312,9 @@
+@@ -310,9 +312,9 @@ def _launch_worklist_impl(
          gate_tiles,
          short_down,
          tile_count,
@@ -472,18 +470,19 @@
      _scatter_impl(ids, offsets, cursors, sorted_ids, R, E).launch(
 --- a/selector.py
 +++ b/selector.py
-@@ -1,10 +1,7 @@
+@@ -1,11 +1,8 @@
  # SPDX-License-Identifier: Apache-2.0
  # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 -from dataclasses import dataclass
  from enum import Enum, auto
--
--from .config import BLOCK, BLOCK_M, DOT_ROWS, MMA
 
+-from .config import BLOCK, BLOCK_M, DOT_ROWS, MMA
+-
 
  class Schedule(Enum):
-@@ -16,91 +13,25 @@
+     DIRECT = auto()
+@@ -16,97 +13,25 @@ class Schedule(Enum):
      LONG = auto()
 
 
@@ -494,7 +493,11 @@
 -    mixed_rows: int = MMA
 -    # LONG can switch down to cooperative tiles before the gate.
 -    wave_gate_limit: int = 0
--    cooperative_rows: int = 128
+-    # Maximum route count that keeps the 128-row cooperative gate; zero means
+-    # 128 per expert.
+-    cooperative_route_limit: int = 0
+-    # LONG gate height above cooperative_route_limit.
+-    large_rows: int = 96
 -    # K16 groups per dot lane. BATCHED also covers busy experts.
 -    gate_steps: int = 4
 -    down_steps: int = 4
@@ -524,7 +527,8 @@
 -        if schedule is Schedule.LONG:
 -            if tokens <= self.wave_gate_limit:
 -                return BLOCK_M
--            return self.cooperative_rows if routes <= 128 * experts else 96
+-            limit = self.cooperative_route_limit or 128 * experts
+-            return 128 if routes <= limit else self.large_rows
 -        return 0
 -
 -
@@ -537,7 +541,10 @@
      # (hidden, intermediate, experts, top_k)
 -    (2048, 512, 256, 2): ShapeConfig((3, 48, 128, 1024, 1536)),
 -    (2048, 512, 256, 8): ShapeConfig(
--        (3, 12, 128, 512, 639), mixed_rows=BLOCK_M, wave_gate_limit=2048
+-        (3, 12, 128, 512, 639),
+-        mixed_rows=BLOCK_M,
+-        wave_gate_limit=2048,
+-        cooperative_route_limit=36608,
 -    ),
 -    (2048, 512, 256, 16): ShapeConfig((3, 12, 96, 256, 1536)),
 -    (2048, 512, 512, 8): ShapeConfig((3, 12, 128, 640, 1536)),
@@ -548,16 +555,15 @@
 -        (2, 8, 20, 96, 448),
 -        mixed_rows=BLOCK_M,
 -        wave_gate_limit=1280,
--        cooperative_rows=64,
+-        large_rows=128,
 -        gate_steps=1,
 -        down_steps=2,
 -        batched_steps=1,
 -    ),
 -    (2560, 640, 512, 10): ShapeConfig(
--        (3, 12, 63, 192, 1023),
+-        (3, 12, 63, 256, 1023),
 -        mixed_rows=BLOCK_M,
 -        wave_gate_limit=2304,
--        cooperative_rows=64,
 -        gate_steps=1,
 -        down_steps=2,
 -    ),
@@ -565,7 +571,6 @@
 -        (3, 12, 48, 96, 255),
 -        mixed_rows=BLOCK_M,
 -        wave_gate_limit=1280,
--        cooperative_rows=64,
 -        gate_steps=1,
 -        down_steps=1,
 -        batched_steps=1,
@@ -595,7 +600,7 @@
 +    return Schedule.LONG
 --- a/workspace.py
 +++ b/workspace.py
-@@ -8,17 +8,29 @@
+@@ -8,12 +8,16 @@ from functools import cache, lru_cache
  import torch
 
  from .config import (
@@ -614,20 +619,22 @@
 
 
  def _tile_capacity(routes: int, experts: int, block_m: int) -> int:
-     # sum(ceil(M_e/BM)) <= ceil(sum(M_e)/BM) + active_experts - 1.
+@@ -21,6 +25,14 @@ def _tile_capacity(routes: int, experts: int, block_m: int) -> int:
      return max(0, min(routes, math.ceil(routes / block_m) + min(experts, routes) - 1))
-+
-+
+
+
 +def _block_rows(schedule: Schedule) -> int:
 +    if schedule is Schedule.LONG:
 +        return BLOCK
 +    if schedule is Schedule.MEDIUM:
 +        return BLOCK_M
 +    return MMA
-
-
++
++
  def _use_local_schedule(routes: int, experts: int, schedule: Schedule) -> bool:
-@@ -31,7 +43,7 @@
+     # At 1024 distinct routes the 10-bit tile count can overflow.
+     return (
+@@ -31,7 +43,7 @@ def _use_local_schedule(routes: int, experts: int, schedule: Schedule) -> bool:
 
 
  def _metadata_shapes(
@@ -636,7 +643,7 @@
  ) -> dict[str, tuple[int, ...]]:
      if schedule in (Schedule.DIRECT, Schedule.STRIPS):
          return {"palette": (2 * min(experts, routes), SCALE_CODES, PALETTE_WORDS)}
-@@ -46,14 +58,15 @@
+@@ -46,14 +58,15 @@ def _metadata_shapes(
      spec = {
          "palette": (2 * experts, SCALE_CODES, PALETTE_WORDS),
          "sorted_ids": (routes,),
@@ -656,7 +663,7 @@
          spec["short_down"] = (experts, 3)
      if not _use_local_schedule(routes, experts, schedule):
          spec.update(dict.fromkeys(("counts", "offsets", "cursors"), (experts,)))
-@@ -64,9 +77,6 @@
+@@ -64,9 +77,6 @@ def _metadata_shapes(
  class WorkspacePlan:
      schedule: Schedule
      rows: int
@@ -666,7 +673,7 @@
      routes: int
      hidden: int
      intermediate: int
-@@ -123,24 +133,13 @@
+@@ -123,24 +133,13 @@ def _workspace_plan(
          raise ValueError(
              "RDNA 3 NVFP4 MoE requires signed 32-bit intra-expert and workspace indices"
          )
@@ -674,20 +681,13 @@
 -    schedule = config.schedule(tokens)
 -    gate_steps = (
 -        config.batched_steps if schedule is Schedule.BATCHED else config.gate_steps
-+    schedule = select_schedule(tokens, topk, experts, hidden, intermediate, gfx1151)
-+    shapes = _metadata_shapes(routes, experts, schedule)
-+    return WorkspacePlan(
-+        schedule,
-+        _block_rows(schedule),
-+        routes,
-+        hidden,
-+        intermediate,
-+        tuple((name, shape, math.prod(shape)) for name, shape in shapes.items()),
-     )
+-    )
 -    rows = config.block_rows(schedule)
 -    gate_rows = config.gate_rows(schedule, tokens, routes, experts)
 -    shapes = _metadata_shapes(routes, experts, schedule, rows, gate_rows)
--    return WorkspacePlan(
++    schedule = select_schedule(tokens, topk, experts, hidden, intermediate, gfx1151)
++    shapes = _metadata_shapes(routes, experts, schedule)
+     return WorkspacePlan(
 -        schedule=schedule,
 -        rows=rows,
 -        gate_rows=gate_rows,
@@ -699,4 +699,10 @@
 -        metadata=tuple(
 -            (name, shape, math.prod(shape)) for name, shape in shapes.items()
 -        ),
--    )
++        schedule,
++        _block_rows(schedule),
++        routes,
++        hidden,
++        intermediate,
++        tuple((name, shape, math.prod(shape)) for name, shape in shapes.items()),
+     )

@@ -1,0 +1,105 @@
+diff -ruN -x __pycache__ a/rdna3_nvfp4/dot.py b/rdna3_nvfp4/dot.py
+--- a/rdna3_nvfp4/dot.py	2026-12-25 00:18:16.612456585 +0800
++++ b/rdna3_nvfp4/dot.py	2026-12-25 15:18:33.838104862 +0800
+@@ -93,6 +93,7 @@
+     ALIGNED: fx.Constexpr,
+     STRIPS: fx.Constexpr,
+     GROUPED: fx.Constexpr,
++    TILE_STRIDE: fx.Constexpr,
+     R: fx.Constexpr,
+     E: fx.Constexpr,
+ ):
+@@ -196,9 +197,14 @@
+ 
+     if fx.const_expr(GROUPED):
+         _, tiles, total = routing
+-        if tile < total[0]:
+-            expert = tiles[tile, 0]
+-            project(expert, expert, tiles[tile, 1], tiles[tile, 2], output)
++        if fx.const_expr(TILE_STRIDE > 0):
++            for work in range(tile, total[0], TILE_STRIDE):
++                expert = tiles[work, 0]
++                project(expert, expert, tiles[work, 1], tiles[work, 2], output)
++        else:
++            if tile < total[0]:
++                expert = tiles[tile, 0]
++                project(expert, expert, tiles[tile, 1], tiles[tile, 2], output)
+     else:
+         ids, _ = routing
+         expert = ids[tile]
+@@ -242,6 +248,7 @@
+         ALIGNED,
+         STRIPS,
+         False,
++        0,
+         R,
+         E,
+     ).launch(
+@@ -268,9 +275,11 @@
+     LAYOUT: fx.Constexpr,
+     ALIGNED: fx.Constexpr,
+     CAPACITY: fx.Constexpr,
++    TILE_STRIDE: fx.Constexpr,
+     stream: fx.Stream,
+ ):
+     _, SUB = LAYOUT
++    grid_tiles = CAPACITY if TILE_STRIDE == 0 else TILE_STRIDE
+     _dot_impl(
+         a,
+         packed,
+@@ -286,10 +295,11 @@
+         ALIGNED,
+         False,
+         True,
++        TILE_STRIDE,
+         0,
+         0,
+     ).launch(
+-        grid=(CAPACITY * fx.ceildiv(N, WAVE // SUB), 1, 1),
++        grid=(grid_tiles * fx.ceildiv(N, WAVE // SUB), 1, 1),
+         block=(WAVE, 1, 1),
+         stream=stream,
+     )
+diff -ruN -x __pycache__ a/rdna3_nvfp4/launch.py b/rdna3_nvfp4/launch.py
+--- a/rdna3_nvfp4/launch.py	2026-12-25 00:18:16.612549786 +0800
++++ b/rdna3_nvfp4/launch.py	2026-12-25 15:18:33.856228236 +0800
+@@ -229,6 +229,9 @@
+         )
+     if schedule in (Schedule.BATCHED, Schedule.MIXED):
+         dots = storage["light"] if schedule is Schedule.MIXED else storage["gate_tiles"]
++        stride = 0
++        if schedule is Schedule.MIXED and x.shape[0] * TOP_K > 5 * E:
++            stride = 16
+         _launch_dot_gate_impl(
+             x,
+             w1,
+@@ -245,6 +248,7 @@
+             plan.gate_dot,
+             _aligned(x, w1, s1, 4),
+             dots.shape[0],
++            stride,
+             stream,
+         )
+ 
+diff -ruN -x __pycache__ a/rdna3_nvfp4/selector.py b/rdna3_nvfp4/selector.py
+--- a/rdna3_nvfp4/selector.py	2026-12-25 00:18:16.612585925 +0800
++++ b/rdna3_nvfp4/selector.py	2026-12-25 15:18:33.856285466 +0800
+@@ -1,7 +1,7 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ 
+-from dataclasses import dataclass
++from dataclasses import dataclass, replace
+ from enum import Enum, auto
+ 
+ from .config import BLOCK, BLOCK_M, DOT_ROWS, MMA
+@@ -109,4 +109,8 @@
+ ) -> ShapeConfig:
+     if not gfx1151:
+         return _DEFAULT
+-    return _GFX1151.get((hidden, intermediate, experts, topk), _DEFAULT)
++    config = _GFX1151.get((hidden, intermediate, experts, topk))
++    if config is None:
++        return _DEFAULT
++    a, b, c, _, e = config.limits
++    return replace(config, limits=(a, b, c, e, e))

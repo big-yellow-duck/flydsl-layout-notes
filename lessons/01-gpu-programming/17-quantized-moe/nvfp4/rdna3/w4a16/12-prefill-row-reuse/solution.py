@@ -66,7 +66,11 @@ class ShapeConfig:
     mixed_rows: int = MMA
     # LONG can switch down to cooperative tiles before the gate.
     wave_gate_limit: int = 0
-    cooperative_rows: int = 128
+    # Maximum route count that keeps the 128-row cooperative gate; zero means
+    # 128 per expert.
+    cooperative_route_limit: int = 0
+    # LONG gate height above cooperative_route_limit.
+    large_rows: int = 96
     # K16 groups per dot lane. BATCHED also covers busy experts.
     gate_steps: int = 4
     down_steps: int = 4
@@ -96,7 +100,8 @@ class ShapeConfig:
         if schedule is Schedule.LONG:
             if tokens <= self.wave_gate_limit:
                 return BLOCK_M
-            return self.cooperative_rows if routes <= 128 * experts else 96
+            limit = self.cooperative_route_limit or 128 * experts
+            return 128 if routes <= limit else self.large_rows
         return 0
 
 
@@ -105,7 +110,10 @@ _GFX1151 = {
     # (hidden, intermediate, experts, top_k)
     (2048, 512, 256, 2): ShapeConfig((3, 48, 128, 1024, 1536)),
     (2048, 512, 256, 8): ShapeConfig(
-        (3, 12, 128, 512, 639), mixed_rows=BLOCK_M, wave_gate_limit=2048
+        (3, 12, 128, 512, 639),
+        mixed_rows=BLOCK_M,
+        wave_gate_limit=2048,
+        cooperative_route_limit=36608,
     ),
     (2048, 512, 256, 16): ShapeConfig((3, 12, 96, 256, 1536)),
     (2048, 512, 512, 8): ShapeConfig((3, 12, 128, 640, 1536)),
@@ -116,16 +124,15 @@ _GFX1151 = {
         (2, 8, 20, 96, 448),
         mixed_rows=BLOCK_M,
         wave_gate_limit=1280,
-        cooperative_rows=64,
+        large_rows=128,
         gate_steps=1,
         down_steps=2,
         batched_steps=1,
     ),
     (2560, 640, 512, 10): ShapeConfig(
-        (3, 12, 63, 192, 1023),
+        (3, 12, 63, 256, 1023),
         mixed_rows=BLOCK_M,
         wave_gate_limit=2304,
-        cooperative_rows=64,
         gate_steps=1,
         down_steps=2,
     ),
@@ -133,7 +140,6 @@ _GFX1151 = {
         (3, 12, 48, 96, 255),
         mixed_rows=BLOCK_M,
         wave_gate_limit=1280,
-        cooperative_rows=64,
         gate_steps=1,
         down_steps=1,
         batched_steps=1,

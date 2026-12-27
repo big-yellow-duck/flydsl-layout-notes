@@ -50,6 +50,7 @@ assets/
     │   ├── 14-targeted-guards/
     │   └── 15-edge-load-widths/
     └── 14-quantized-matmul/
+        ├── fp8/rdna3/w8a16/
         ├── mxfp4/
         │   ├── format/
         │   └── rdna3/w4a16/
@@ -102,5 +103,7 @@ Stage 15 includes the `mixed-width-tail` SVG/PNG pair. Regenerate with `python3 
 Lesson 14.1 includes the `block-scales`, `scalar-decode`, `mxfp4-w4a16`, and `register-lookup` SVG/PNG pairs. Its `reuse-across-m-tiles` figure follows one B slice through 16- and 256-row workgroups at M=512. `lds-bank-groups` shows how padding and a K32 physical row swizzle spread 16-byte accesses across 32 banks. Regenerate them with `python3 tools/draw_mxfp4_lesson.py`.
 
 Lesson 14.3 includes SVG/PNG pairs for the NVFP4 format, scalar trace, fused lane ownership, register lookup, decoded-scale reuse, and standalone repacked decode. The matmul tuning figure compares B reuse across 64- and 128-row tiles. Regenerate them with `python3 tools/draw_nvfp4_lesson.py`.
+
+Lesson 14.4 traces the [FP16 bridge](01-gpu-programming/14-quantized-matmul/fp8/rdna3/format/01-half-bridge/bridge.svg) and [4 × 64 panel copy](01-gpu-programming/14-quantized-matmul/fp8/rdna3/format/02-repack-panels/panel.svg). Lesson 14.4 includes the FP8 register and byte traces, [tiled copies](01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/03-dispatch/copies.svg), K ownership, LDS and block layouts, and paired timings against resident BF16. Regenerate the SVG/PNG pairs with `python3 tools/draw_fp8_w8a16.py`.
 
 Lesson 16 includes SVG/PNG pairs for the recurrent state row, fused GDN ownership, logical page translation, split softmax partials, wave32 WMMA ownership, and relative-bias window. Regenerate them with `python3 tools/draw_attention_lessons.py`.

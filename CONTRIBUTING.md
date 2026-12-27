@@ -50,6 +50,7 @@ python3 tools/draw_targeted_guards.py
 python3 tools/draw_edge_load_widths.py
 python3 tools/draw_mxfp4_lesson.py
 python3 tools/draw_mxfp8_lesson.py
+python3 tools/draw_fp8_w8a16.py
 python3 tools/draw_nvfp4_lesson.py
 python3 tools/draw_bf16_moe.py
 python3 tools/draw_expert_ownership.py

@@ -522,6 +522,21 @@ def public_api_checks():
             reference = torch.tensor(
                 [[1.0] * 32 + [2.0], [0.75] * 32 + [1.5]], dtype=torch.bfloat16
             )
+        elif operation == "expand_fp8":
+            codes = torch.arange(96, dtype=torch.uint8).reshape(3, 32)
+            args = (codes.cuda(),)
+            reference = codes.view(torch.float8_e4m3fn).float().bfloat16()
+        elif operation == "repack_fp8":
+            codes = torch.arange(12 * 192).byte().reshape(12, 192)
+            args = (codes.cuda(),)
+            reference = codes.view(3, 4, 3, 64).transpose(1, 2)
+        elif operation == "matmul_fp8":
+            # Distinct channels catch swapped tensor and per-channel scales.
+            a = torch.ones((17, 64), dtype=torch.bfloat16, device="cuda")
+            b = torch.full((64, 64), 0x3C, dtype=torch.uint8, device="cuda")
+            scales = torch.arange(1, 65, device="cuda", dtype=torch.float32) / 64
+            args = (a, b, scales)
+            reference = (96 * scales.cpu()).bfloat16().repeat(17, 1)
         elif operation == "matmul_mxfp8":
             shape = module["TRACE_SHAPE"]
             m, n, k = shape
