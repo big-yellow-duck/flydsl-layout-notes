@@ -5,15 +5,15 @@ import hashlib
 import json
 import random
 import runpy
-from dataclasses import replace
 from functools import partial
 from statistics import median
 
 import flydsl
 import torch
-from adaptive import NESTED, Prepared, matmul_fp8, prepare
+from adaptive import NESTED, matmul_fp8, prepare
 from bench import HERE, REVISION, ROTATION, SNAPSHOT, activations, capture, projection
 from benchmark import elapsed
+from grouped import OncePrepared
 from replay import ORIGINAL
 from standalone import PROTOCOL_M, PROTOCOL_WEIGHTS, compare
 
@@ -44,16 +44,6 @@ LAYOUTS = (
 TRAIN = (881,)
 SCREEN_TEST = (2203, 5021, 7867)
 TEST = (2861, 5507, 9133)
-
-
-class OncePrepared(Prepared):
-    """A single immutable layout with the large WMMA tile tuned for this reader."""
-
-    def schedule(self, m):
-        tile = super().schedule(m)
-        if tile.name == "tall":
-            return replace(tile, lds_mode="swizzle", stagger_k=64)
-        return tile
 
 
 def pack_once(b, layout):
