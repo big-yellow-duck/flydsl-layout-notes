@@ -1,8 +1,8 @@
 # 08 · Interleave strips of output columns
 
-Route-major launches finish every output panel of one route before the next. Change just the order of workgroups. Visiting a strip across all routes brings uses of the same expert and weight range closer together.
+Skip sorting and give each wave one route. The route index selects the activation and output row directly. With up to three tokens, visit every panel of one route before the next. For larger batches, interleave short strips across routes so nearby blocks can reuse weights.
 
-Start from [Decode · Small · 07 · direct routes](../07-direct-routes/README.md). The [input contract](../../../README.md#one-launcher-throughout) and the [NVFP4 format guide](../../../../../../../14-quantized-matmul/nvfp4/format/README.md) give the packing and rounding rules.
+Start from [Decode · Small · 06 · live palettes](../06-live-palettes/README.md). The [input contract](../../../README.md#one-launcher-throughout) and the [NVFP4 format guide](../../../../../../../14-quantized-matmul/nvfp4/format/README.md) give the packing and rounding rules.
 
 ## Trace the memory views
 
@@ -21,7 +21,7 @@ A panel is the set of columns produced by one wave. Its width `COLS` depends on 
 
 ```python
 COLUMNS = (N + COLS - 1) // COLS
-SPAN = min(WIDTH, COLUMNS & -COLUMNS)
+SPAN = COLUMNS if R <= 3 * TOP_K else min(WIDTH, COLUMNS & -COLUMNS)
 band = fx.block_idx.x // SPAN
 route = band % R
 panel = _panel(fx.block_idx.x, band, SPAN, R)
@@ -46,7 +46,7 @@ Gate and up give 1 and 4. Rounding SiLU(1) to BF16 gives 0.73046875, so the acti
 
 ## Measure the change
 
-On `answer-majority-2-8-p95` (4 tokens), the median went from **218.9 to 206.7 µs** against [Decode · Small · 07 · direct routes](../07-direct-routes/README.md), a 1.059× speedup. The gain across the 7 declared inputs ranged from 1.014× to 1.219×. The closest paired result was 28/28 wins.
+On `answer-majority-2-8-p95` (4 tokens), the median went from **218.9 to 206.7 µs** against the original route-major order, a 1.059× speedup. The gain across the 7 declared inputs ranged from 1.014× to 1.219×. The closest paired result was 28/28 wins.
 
 The four-token decode sample `d4` showed a gate/up fetch counter of 34.0 MiB against 36.1 MiB, while instruction count rose from 11.12 to 11.53 million. The interleave also beat sorted four-row dots on all seven cases. The three-token check favored the previous order.
 
@@ -74,4 +74,4 @@ It is a power of two that divides the panel count. Capping it at 64 preserves di
 
 [NVFP4 W4A16 matmul](../../../../../../../14-quantized-matmul/nvfp4/rdna3/w4a16/README.md) · [AMD wave32 WMMA](https://gpuopen.com/learn/wmma_on_rdna3/) · [Sources](../../../../../../../../../SOURCES.md#nvfp4-moe-on-rdna-3-2026-12-23)
 
-[Previous · Decode · Small · 07 · direct routes](../07-direct-routes/README.md) · [Parent · Small decode](../README.md) · [Next · Integrated dispatch](../../../11-integrated-dispatch/README.md)
+[Previous · Decode · Small · 06 · live palettes](../06-live-palettes/README.md) · [Parent · Small decode](../README.md) · [Next · Integrated dispatch](../../../11-integrated-dispatch/README.md)

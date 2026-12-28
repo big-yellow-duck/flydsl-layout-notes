@@ -51,7 +51,11 @@ def load(path):
 def original(kind, shape):
     if kind == "bf16":
         return next(iter(ownership.select(POLICIES[kind], shape, "dispatch")))
-    return replay.choose(shape[0])
+    original_label = replay.choose(shape[0])
+    return {
+        "decode/small/07": "decode/small/08",
+        "prefil/medium/06": "decode/batched/09",
+    }.get(original_label, original_label)
 
 
 def pair(kind, shape):

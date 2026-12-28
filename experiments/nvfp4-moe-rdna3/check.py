@@ -143,12 +143,17 @@ def layout(module, shape):
     if hasattr(module, "select_config"):
         # The integrated module contains every layout. Infer the one this
         # shape actually uses independently of the descriptor builder.
+        if hasattr(module, "ShapeConfig"):
+            plan = module._resolve(shape, None)
+            if plan.schedule is module.Schedule.STRIPS:
+                return (0, 0, 0, 0)
+            mixed = plan.schedule is module.Schedule.MIXED
+            tail = module.TAIL_ROWS if plan.schedule is module.Schedule.LONG else 0
+            return (plan.rows, module.DOT_LIMIT if mixed else 0, plan.gate_rows, tail)
         return {
-            "DIRECT": (0, 0, 0, 0),
             "STRIPS": (0, 0, 0, 0),
             "BATCHED": (16, 0, 4, 0),
             "MIXED": (16, 4, 4, 0),
-            "MEDIUM": (32, 0, 0, 0),
             "LONG": (64, 0, 96, 32),
         }[module.select_config(*shape).name]
     block = next(

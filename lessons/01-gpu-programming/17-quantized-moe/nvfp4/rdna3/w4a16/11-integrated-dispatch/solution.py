@@ -50,23 +50,21 @@ def wave_layout(k: int) -> tuple[int, int]:
 class Schedule(Enum):
     """Each schedule names the lesson that introduced its work assignment."""
 
-    DIRECT = "decode/small/07"
     STRIPS = "decode/small/08"
     BATCHED = "decode/batched/07"
     MIXED = "decode/batched/09"
-    MEDIUM = "prefil/medium/06"
     LONG = "prefil/10"
 
 
 # Inclusive token limits in order of increasing batch size. Only specialize
 # measured shapes. Other RDNA 3/3.5 devices use the original top-8 policy.
-_DEFAULT = (3, 12, 128, 512, 1536)
+_DEFAULT = (3, 12, 128, 1536)
 _GFX1151_LIMITS = {
     # (hidden, intermediate, experts, top_k)
-    (2048, 512, 256, 2): (3, 48, 128, 1024, 1536),
-    (2048, 512, 256, 16): (3, 12, 96, 256, 1536),
-    (2048, 512, 512, 8): (3, 12, 128, 640, 1536),
-    (2304, 1152, 128, 8): (2, 8, 40, 192, 1023),
+    (2048, 512, 256, 2): (3, 48, 128, 1536),
+    (2048, 512, 256, 16): (3, 12, 96, 1536),
+    (2048, 512, 512, 8): (3, 12, 128, 1536),
+    (2304, 1152, 128, 8): (2, 8, 40, 1023),
 }
 
 
@@ -83,9 +81,7 @@ def _check_shape(tokens, hidden, experts, intermediate, top_k):
         raise ValueError("Intra-expert and workspace indices must fit in signed int32")
 
 
-def select_schedule(tokens, hidden=2048, experts=256, intermediate=512, top_k=8):
-    """Choose the graph for (T,H,E,I,S) on the current device."""
-    _check_shape(tokens, hidden, experts, intermediate, top_k)
+def _limits(hidden, experts, intermediate, top_k):
     key = hidden, intermediate, experts, top_k
     limits = _DEFAULT
     if (
@@ -94,7 +90,13 @@ def select_schedule(tokens, hidden=2048, experts=256, intermediate=512, top_k=8)
         and torch.cuda.get_device_properties().gcnArchName.startswith("gfx1151")
     ):
         limits = _GFX1151_LIMITS[key]
-    for upper, schedule in zip(limits, Schedule):
+    return limits
+
+
+def select_schedule(tokens, hidden=2048, experts=256, intermediate=512, top_k=8):
+    _check_shape(tokens, hidden, experts, intermediate, top_k)
+    limits = _limits(hidden, experts, intermediate, top_k)
+    for upper, schedule in zip(limits[1:], Schedule):
         fits = tokens <= upper
         if fits:
             return schedule
@@ -345,8 +347,6 @@ def tile_capacity(routes, experts, block_m):
 def _block_rows(config):
     if config is Schedule.LONG:
         return BLOCK
-    if config is Schedule.MEDIUM:
-        return BLOCK_M
     return MMA
 
 
@@ -361,14 +361,14 @@ def _workspace_spec(shape, config=None):
         ("activated", (routes, intermediate), torch.bfloat16),
         ("parts", (routes, hidden), torch.bfloat16),
     ]
-    if config in (Schedule.DIRECT, Schedule.STRIPS):
+    if config is Schedule.STRIPS:
         spec.append(("palette", (2 * min(experts, routes), 256, 4), torch.int32))
         return spec
 
     def descriptors(name, rows):
         return (name, (tile_capacity(routes, experts, rows), 3), torch.int32)
 
-    counters = 4 if config is Schedule.LONG else 2 if config is Schedule.MEDIUM else 3
+    counters = 4 if config is Schedule.LONG else 3
     spec.extend(
         [
             ("sorted_ids", (routes,), torch.int32),
@@ -444,9 +444,9 @@ def moe_nvfp4(
     ids, weights = topk_ids.view(-1), topk_weights.view(-1)
     with torch.cuda.device(x.device):
         stream = fx.Stream(torch.cuda.current_stream(x.device))
-        if schedule in (Schedule.DIRECT, Schedule.STRIPS):
+        if schedule is Schedule.STRIPS:
             banks = min(E, R)
-            strips = schedule is Schedule.STRIPS
+            strips = T > _limits(H, E, intermediate, TOP_K)[0]
             _launch_palette_impl(g1, g2, table, ids, E, banks, False, stream)
             _launch_direct_impl(
                 x,
@@ -580,7 +580,7 @@ def _grouped(x, w1, w2, s1, s2, weights, storage, shape, schedule, activation, s
     ids, tiles, total = storage["sorted_ids"], storage["tiles"], storage["total"]
     mixed = schedule is Schedule.MIXED
     light = storage.get("light", tiles)
-    # MEDIUM uses only WMMA. BATCHED uses only dot for gate/up.
+    # BATCHED uses only dot for gate/up.
     # MIXED issues both gates against disjoint subsets of the same worklist.
     if schedule is not Schedule.BATCHED:
         _launch_wave_impl(
@@ -605,25 +605,24 @@ def _grouped(x, w1, w2, s1, s2, weights, storage, shape, schedule, activation, s
             tiles.shape[0],
             stream,
         )
-    if schedule is not Schedule.MEDIUM:
-        dots = light if mixed else storage["gate_tiles"]
-        _launch_dot_gate_impl(
-            x,
-            w1,
-            s1,
-            table[:E],
-            ids,
-            dots,
-            total[2:],
-            act,
-            intermediate,
-            H,
-            TOP_K,
-            activation,
-            _aligned(x, w1, s1, 4),
-            dots.shape[0],
-            stream,
-        )
+    dots = light if mixed else storage["gate_tiles"]
+    _launch_dot_gate_impl(
+        x,
+        w1,
+        s1,
+        table[:E],
+        ids,
+        dots,
+        total[2:],
+        act,
+        intermediate,
+        H,
+        TOP_K,
+        activation,
+        _aligned(x, w1, s1, 4),
+        dots.shape[0],
+        stream,
+    )
     _launch_wave_impl(
         act,
         w2,
@@ -965,7 +964,7 @@ def _schedule_impl(
 
     # Pack rows, WMMA tiles and dot tiles into 11, 10 and 10 bits.
     # With fewer than 1024 experts, at least two of 1024 routes
-    # must share a tile. MEDIUM uses only the first two fields.
+    # must share a tile.
     size = fx.Int32(0)
     count = fx.Int32(0)
     inclusive = fx.Int32(0)
@@ -2080,11 +2079,11 @@ def _launch_cooperative_impl(
 
 
 def solve():
-    assert select_schedule(0) is select_schedule(3) is Schedule.DIRECT
+    assert select_schedule(0) is select_schedule(3) is Schedule.STRIPS
     assert select_schedule(4) is select_schedule(12) is Schedule.STRIPS
     assert select_schedule(13) is select_schedule(128) is Schedule.BATCHED
     assert select_schedule(129) is select_schedule(512) is Schedule.MIXED
-    assert select_schedule(513) is select_schedule(1536) is Schedule.MEDIUM
+    assert select_schedule(513) is select_schedule(1536) is Schedule.MIXED
     assert select_schedule(1537) is Schedule.LONG
 
     assert wave_layout(2304) == (8, 2)
@@ -2092,9 +2091,7 @@ def solve():
     assert wave_layout(704) == (4, 1)
     assert wave_layout(80) == (1, 1)
     if torch.cuda.get_device_properties().gcnArchName.startswith("gfx1151"):
-        for edge, left, right in zip(
-            (2, 8, 40, 192, 1023), Schedule, list(Schedule)[1:]
-        ):
+        for edge, left, right in zip((8, 40, 1023), Schedule, list(Schedule)[1:]):
             assert select_schedule(edge, 2304, 128, 1152, 8) is left
             assert select_schedule(edge + 1, 2304, 128, 1152, 8) is right
 

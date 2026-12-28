@@ -13,8 +13,9 @@ from grid import HERE
 LESSONS = (
     HERE.parents[1] / "lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16"
 )
-BASE = LESSONS / "11-integrated-dispatch/solution.py"
-FINAL = LESSONS / "12-prefill-row-reuse/solution.py"
+# The archived patches and timing hashes refer to the six-schedule baseline.
+BASE = HERE / "results/lesson11.py"
+FINAL = LESSONS / "12-tuned-dispatch/solution.py"
 MEASURED = HERE / "results/lesson12.py"
 
 

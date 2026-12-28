@@ -399,7 +399,7 @@ def _project_impl(
     limb = _depth_lane(lane, SUB)
     WIDTH = 64
     COLUMNS = (N + COLS - 1) // COLS
-    SPAN = min(WIDTH, COLUMNS & -COLUMNS)
+    SPAN = COLUMNS if R <= 3 * TOP_K else min(WIDTH, COLUMNS & -COLUMNS)
     band = fx.block_idx.x // SPAN
     route = band % R
     panel = _panel(fx.block_idx.x, band, SPAN, R)

@@ -48,6 +48,10 @@ def module_path(name, source_dir=None):
         candidate = Path(source_dir) / f"{name}.py"
         if candidate.is_file():
             return candidate
+    # Keep the original six-way replay and its recorded comparisons reproducible.
+    archived = {"decode/small/07": "direct.py", "prefil/medium/06": "medium.py"}
+    if name in archived:
+        return Path(__file__).parent / "archive" / archived[name]
     matches = list(LESSONS.glob(f"{name}-*/solution.py"))
     if len(matches) != 1:
         raise ValueError(f"Expected exactly one solution for {name!r}, got {matches}")

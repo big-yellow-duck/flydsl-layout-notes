@@ -1,8 +1,8 @@
 # 11 · Dispatch NVFP4 routed experts from one file
 
-[Direct routes](../decode/small/07-direct-routes/README.md) and [cooperative prefill](../prefil/10-down-tails/README.md) consume the same checkpoint bytes. They use very different workgroups. This lesson puts six measured schedules behind `moe_nvfp4` and shows when the GPU can change work assignments inside a captured graph.
+[Direct routes](../decode/small/08-column-strips/README.md) and [cooperative prefill](../prefil/10-down-tails/README.md) consume the same checkpoint bytes. They use very different workgroups. This lesson puts four schedules behind `moe_nvfp4` and shows when the GPU can change work assignments inside a captured graph.
 
-Copy the [standalone solution](solution.py) for all six paths. It embeds the [replay policy](../../../../../../../experiments/nvfp4-moe-rdna3/replay.py) and uses the [W4A16 input contract](../README.md#one-launcher-throughout). For the byte format, see [NVFP4 matmul](../../../../../14-quantized-matmul/nvfp4/format/README.md).
+Copy the [standalone solution](solution.py) for all four paths. It uses the [W4A16 input contract](../README.md#one-launcher-throughout). For the byte format, see [NVFP4 matmul](../../../../../14-quantized-matmul/nvfp4/format/README.md).
 
 ## Select the graph from shape
 
@@ -17,26 +17,25 @@ The launcher infers `(T,H,E,I,S)` from the tensors. `select_schedule(T)` default
 
 | Tokens | Schedule | Main work |
 | --- | --- | --- |
-| 1–3 | [`DIRECT`](../decode/small/07-direct-routes/README.md) | One original route per group of columns, with no sort. |
+| 1–3 | [`STRIPS`](../decode/small/08-column-strips/README.md) | One original route per group of columns, with no sort. |
 | 4–12 | [`STRIPS`](../decode/small/08-column-strips/README.md) | Visit column strips across the original routes. |
 | 13–128 | [`BATCHED`](../decode/batched/07-buffer-down/README.md) | Four-row gate/up dots and a 16-row WMMA down projection. |
-| 129–512 | [`MIXED`](../decode/batched/09-common-down/README.md) | Split gate/up by each expert's live count. Join the two lists for down. |
-| 513–1,536 | [`MEDIUM`](../prefil/medium/06-buffer-loads/README.md) | One wave computes two 16-row WMMA bands for both projections. |
+| 129–1,536 | [`MIXED`](../decode/batched/09-common-down/README.md) | Split gate/up by each expert's live count. Join the two lists for down. |
 | 1,537 and above | [`LONG`](../prefil/10-down-tails/README.md) | Four waves share a 96-row gate/up tile. Down uses 64 rows and a separate grid for tails of 1–32. |
 
 Zero tokens return an empty output. To pin the whole graph, including its workspace, pass `config=Schedule.BATCHED` or another member of `Schedule`. The older names `Config` and `select_config` remain aliases for replay scripts.
 
 ### Shape-specific limits on gfx1151
 
-Each number is the last token count assigned to that schedule. Larger batches use `LONG`. The selector looks up the exact tuple of widths, expert count and top-k. Unlisted tuples and other supported devices use the first row.
+The first limit controls block order inside STRIPS. The other limits are inclusive schedule endpoints. Larger batches use LONG. [Lesson 12](../12-tuned-dispatch/README.md#choose-a-schedule) adds the final tuned presets.
 
-| Shape (H, E, I, S) | DIRECT | STRIPS | BATCHED | MIXED | MEDIUM |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Default, including (2048, 256, 512, 8) | 3 | 12 | 128 | 512 | 1536 |
-| (2048, 256, 512, 2) | 3 | 48 | 128 | 1024 | 1536 |
-| (2048, 256, 512, 16) | 3 | 12 | 96 | 256 | 1536 |
-| (2048, 512, 512, 8) | 3 | 12 | 128 | 640 | 1536 |
-| Inkling 2 Mini (2304, 128, 1152, 8) | 2 | 8 | 40 | 192 | 1023 |
+| Shape (H, E, I, S) | Direct order through | STRIPS | BATCHED | MIXED |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 3 | 12 | 128 | 1536 |
+| (2048, 256, 512, 2) | 3 | 48 | 128 | 1536 |
+| (2048, 256, 512, 16) | 3 | 12 | 96 | 1536 |
+| (2048, 512, 512, 8) | 3 | 12 | 128 | 1536 |
+| Inkling 2 Mini (2304, 128, 1152, 8) | 2 | 8 | 40 | 1023 |
 
 At 54 tokens both top-8 models have 432 slots. The Qwen4 shape takes `BATCHED`. Inkling 2 Mini takes `MIXED`, so its gate can use WMMA for experts with at least five live rows. The [Inkling measurements](../../../../../../../experiments/moe-integrated-dispatch/README.md#inkling-2-mini) show the effect of changing the load pattern and schedule separately.
 
@@ -107,7 +106,7 @@ The [one-slot driver](../../../../../../../experiments/moe-integrated-dispatch/s
 
 `out[4,5]` moves from 0.1962890625 to 0.12890625. Token 215 already selected expert 28, so its gate also switches from dots to WMMA. These algorithms accumulate in a different order. For route 1723, the activation at channel 9 changes from 0.0751953125 to 0.07568359375. Five final channels of token 215 change, by at most 0.001953125. The other 314 token outputs stay identical.
 
-The driver matches the four pre-existing expert 28 activation rows to a forced `BATCHED` call before the edit and a forced `MEDIUM` call afterward. Both comparisons are exact. Both full results pass the independent PyTorch check. See [the rounding check](../../../../../../../experiments/moe-integrated-dispatch/README.md#change-one-route-in-the-same-graph).
+The driver matches the four pre-existing expert 28 activation rows to a forced `BATCHED` call before the edit and the archived WMMA-only kernel afterward. Both comparisons are exact. Both full results pass the independent PyTorch check. See [the rounding check](../../../../../../../experiments/moe-integrated-dispatch/README.md#change-one-route-in-the-same-graph).
 
 ## Reuse storage during capture
 
@@ -142,7 +141,7 @@ Keep the tensors alive and copy new values into their existing storage. Each rep
 
 ## Check two slots by hand
 
-`trace_inputs()` gives `(T,H,E,I,S) = (2,256,3,256,2)`. The default `DIRECT` graph has six palette workgroups of 256 threads, 128 wave32 groups in each projection and four 128-thread reduction groups. Each projection has four K64 chunks. Four lanes cooperate on a column and one wave covers eight columns.
+`trace_inputs()` gives `(T,H,E,I,S) = (2,256,3,256,2)`. The default `STRIPS` graph in direct order has six palette workgroups of 256 threads, 128 wave32 groups in each projection and four 128-thread reduction groups. Each projection has four K64 chunks. Four lanes cooperate on a column and one wave covers eight columns.
 
 Token 0 has `x[0,163] = 2`, IDs `[2,0]` and coefficients `[0.75,0.25]`. The contiguous packed `w1[3,512,128]` has byte strides `(65536,128,1)`. For expert 2 the gate byte `w1[2,3,81]` holds `0x20`. The up byte `w1[2,259,81]` holds `0x60`. K index 163 uses both high nibbles. Scale group 10 has byte `0x38`, and the global multiplier is 0.5. The decoded weights are 0.5 and 2.
 
@@ -167,7 +166,7 @@ pixi run --frozen python lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3
 pixi run --frozen python lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/11-integrated-dispatch/solution.py
 ```
 
-Expect `Practice not finished: Fill in fits.` at first. The completed exercise checks both sides of every cutoff, compares the default and all six forced schedules with a separate PyTorch decode, reuses output storage and tests a masked slot. It also checks SiTU and GELU-tanh on both four-group WMMA layouts. It prints `Exercise passed: out[0, 5] = -1.453125, masked = 0.73046875`.
+Expect `Practice not finished: Fill in fits.` at first. The completed exercise checks both sides of every cutoff, compares the default and all four forced schedules with a separate PyTorch decode, reuses output storage and tests a masked slot. It also checks SiTU and GELU-tanh on both four-group WMMA layouts. It prints `Exercise passed: out[0, 5] = -1.453125, masked = 0.73046875`.
 
 <details>
 <summary>Does a fifth row for expert 28 require another graph capture?</summary>
@@ -176,4 +175,4 @@ No. The selected graph already contains both gate grids. The scheduler emits a W
 
 </details>
 
-[FlyDSL](https://github.com/ROCm/FlyDSL) · [AMD wave32 WMMA](https://gpuopen.com/learn/wmma_on_rdna3/) · [Previous · Down tails](../prefil/10-down-tails/README.md) · [W4A16 MoE](../README.md) · [Next · Prefill row reuse](../12-prefill-row-reuse/README.md) · [Graph results](../results/README.md) · [BF16 integration](../../../../../15-bf16-moe/07-integrated-dispatch/README.md)
+[FlyDSL](https://github.com/ROCm/FlyDSL) · [AMD wave32 WMMA](https://gpuopen.com/learn/wmma_on_rdna3/) · [Previous · Down tails](../prefil/10-down-tails/README.md) · [W4A16 MoE](../README.md) · [Next · Tuned dispatch](../12-tuned-dispatch/README.md) · [Graph results](../results/README.md) · [BF16 integration](../../../../../15-bf16-moe/07-integrated-dispatch/README.md)

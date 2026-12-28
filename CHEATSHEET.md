@@ -201,7 +201,7 @@ For [W4A16 MoE on RDNA 3](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna
 - At K = 256 a four-lane dot group covers 64 values per lane. For WMMA, lanes `l` and `l XOR 16` can exchange packed windows before decoding into duplicated operands.
 - Include scheduling, scale preparation, both projections, activation, weighting and reduction in the [captured graph](experiments/nvfp4-moe-rdna3/README.md).
 
-[Prefill row reuse](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/12-prefill-row-reuse/README.md) preserves the six schedules. In MEDIUM, each descriptor holds up to 48 rows. A wave uses `ceil(live / 16)` WMMA row bands. For LONG, compare `T × S` to `128 × E` once before capture. At or below the threshold, stage 128 gate rows in four 32-row groups. Above it, stage 96 in two 48-row groups. Size scratch with the same lesson’s `_workspace_spec`.
+[Tuned dispatch](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/12-tuned-dispatch/README.md) preserves the six schedules. In MEDIUM, each descriptor holds up to 48 rows. A wave uses `ceil(live / 16)` WMMA row bands. For LONG, compare `T × S` to `128 × E` once before capture. At or below the threshold, stage 128 gate rows in four 32-row groups. Above it, stage 96 in two 48-row groups. Size scratch with the same lesson’s `_workspace_spec`.
 
 ### MoE graph selection
 

@@ -1,5 +1,7 @@
 # NVFP4 MoE performance on Radeon 8060S
 
+These measurements predate the schedule merge. See [the current dispatch table](../12-tuned-dispatch/README.md#choose-a-schedule) for the final lesson.
+
 With recorded Qwen4-35B-A3B routes, the [six-way selector](../../../../../../../experiments/nvfp4-moe-rdna3/replay.py) beat the default packed vLLM kernel on **125 of 125 entries**. The median speedup was **3.32×**. Searching vLLM launch settings reduced the gap. Against the fastest tested setting for each of nine inputs, FlyDSL won **9 of 9** with a median **1.59×** speedup.
 
 These results cover one routed layer on `gfx1151`, a 40-CU RDNA 3.5 GPU with 32-lane waves. The shape is `H = 2048`, `I = 512`, 256 experts and eight routes per token. The [recordings](../../../../../../../experiments/qwen4-bf16-comparison/routing/README.md) supply real expert IDs and FP32 coefficients from coding, GSM8K and general requests to an INT4 model. The NVFP4 weights and BF16 hidden states are seeded tensors. This experiment measures compute for the recorded routes. It cannot predict model quality or serving throughput.
@@ -8,7 +10,7 @@ These results cover one routed layer on `gfx1151`, a 40-CU RDNA 3.5 GPU with 32-
 
 ## Prefill update after integrated dispatch
 
-[Lesson 12](../12-prefill-row-reuse/README.md) keeps the six selection ranges and changes how MEDIUM and LONG divide work. In [a separate comparison against lesson 11](../../../../../../../experiments/nvfp4-moe-workgroups/README.md), it reduced latency on all 42 recorded prefill and mixed inputs above 512 tokens and five synthetic inputs. The median per-case saving was 6.74%. The earlier tables below still refer to the original branch lessons and replay policy.
+The original version of lesson 12 kept the six selection ranges and changed how MEDIUM and LONG divide work. In [a separate comparison against lesson 11](../../../../../../../experiments/nvfp4-moe-workgroups/README.md), it reduced latency on all 42 recorded prefill and mixed inputs above 512 tokens and five synthetic inputs. The median per-case saving was 6.74%. The earlier tables below still refer to the original branch lessons and replay policy.
 
 ## What is timed?
 
@@ -28,11 +30,11 @@ The [integrated launcher](../11-integrated-dispatch/README.md) uses these schedu
 
 | T | Selected lesson | Entries | Min speedup | Median | Max |
 | ---: | --- | ---: | ---: | ---: | ---: |
-| 1–3 | [decode/small/07 · Direct routes](../decode/small/07-direct-routes/README.md) | 10 | 3.33× | 3.49× | 3.83× |
+| 1–3 | [decode/small/07 · Direct routes](../../../../../../../experiments/nvfp4-moe-rdna3/archive/direct.py) | 10 | 3.33× | 3.49× | 3.83× |
 | 4–12 | [decode/small/08 · Column strips](../decode/small/08-column-strips/README.md) | 23 | 2.99× | 3.12× | 3.26× |
 | 13–128 | [decode/batched/07 · Buffer down](../decode/batched/07-buffer-down/README.md) | 44 | 2.13× | 2.74× | 5.15× |
 | 129–512 | [decode/batched/09 · Common down](../decode/batched/09-common-down/README.md) | 6 | 4.11× | 4.23× | 4.57× |
-| 513–1,536 | [prefil/medium/06 · Buffer loads](../prefil/medium/06-buffer-loads/README.md) | 9 | 4.18× | 4.80× | 5.21× |
+| 513–1,536 | [prefil/medium/06 · Buffer loads](../../../../../../../experiments/nvfp4-moe-rdna3/archive/medium.py) | 9 | 4.18× | 4.80× | 5.21× |
 | 1,537+ | [prefil/10 · Down tails](../prefil/10-down-tails/README.md) | 33 | 2.95× | 3.39× | 3.92× |
 
 The table uses the packed vLLM time divided by the selected FlyDSL time for each entry. The 45 `queue1`, 27 `small` and 53 `int4` examples count equally. They span 1–8,044 tokens. Two `int4` entries at two tokens have the same fixture hash, leaving 124 distinct files. Some recordings also guided tuning. These ratios describe this sample with equal weighting, independent of production request frequencies.
@@ -75,7 +77,7 @@ The [three-schedule comparison](../../../../../../../experiments/nvfp4-moe-rdna3
 | --- | ---: | ---: |
 | [Four-row gate, 16-row down](../decode/batched/07-buffer-down/README.md) | 574.8 ms | 642.3 µs |
 | [Counted gate, common down](../decode/batched/09-common-down/README.md) | 657.2 ms | 540.3 µs |
-| [32-row WMMA](../prefil/medium/06-buffer-loads/README.md) | 792.2 ms | 539.7 µs |
+| [32-row WMMA](../../../../../../../experiments/nvfp4-moe-rdna3/archive/medium.py) | 792.2 ms | 539.7 µs |
 
 The counted gate beat the selected kernel in all 12 paired rounds on each of the four exceptions. On the 21-expert call, the two alternatives split their head-to-head rounds 6–6. For the other 368 calls the four-row gate already had the lowest median.
 
@@ -178,14 +180,14 @@ The [course environment](../../../../../../../SOURCES.md#nvfp4-moe-on-rdna-3-202
 | [04 · Half wave loads](../04-half-wave-loads/README.md) | `03` | 12 | 1.025–1.716× | 10/12 |
 | [decode/05 · Packed dots](../decode/05-packed-dots/README.md) | `04` | 7 | 1.030–2.207× | 20/20 |
 | [decode/small/06 · Live palettes](../decode/small/06-live-palettes/README.md) | `decode/05` | 5 | 1.024–1.118× | 18/20 |
-| [decode/small/07 · Direct routes](../decode/small/07-direct-routes/README.md) | `decode/small/06` | 6 | 1.023–1.102× | 24/24 |
+| [decode/small/07 · Direct routes](../../../../../../../experiments/nvfp4-moe-rdna3/archive/direct.py) | `decode/small/06` | 6 | 1.023–1.102× | 24/24 |
 | [decode/small/08 · Column strips](../decode/small/08-column-strips/README.md) | `decode/small/07` | 7 | 1.014–1.219× | 28/28 |
 | [decode/batched/06 · Projection tiles](../decode/batched/06-projection-tiles/README.md) | `decode/05` | 4 | 1.040–1.118× | 20/20 |
 | [decode/batched/07 · Buffer down](../decode/batched/07-buffer-down/README.md) | `decode/batched/06` | 5 | 1.021–1.024× | 30/32 |
 | [decode/batched/08 · Counted experts](../decode/batched/08-counted-experts/README.md) | `decode/batched/07` | 6 | 1.062–1.247× | 24/24 |
 | [decode/batched/09 · Common down](../decode/batched/09-common-down/README.md) | `decode/batched/08` | 6 | 1.020–1.057× | 21/24 |
 | [prefil/05 · Row reuse](../prefil/05-row-reuse/README.md) | `04` | 4 | 1.021–1.313× | 11/14 |
-| [prefil/medium/06 · Buffer loads](../prefil/medium/06-buffer-loads/README.md) | `prefil/05` | 6 | 1.030–1.051× | 23/24 |
+| [prefil/medium/06 · Buffer loads](../../../../../../../experiments/nvfp4-moe-rdna3/archive/medium.py) | `prefil/05` | 6 | 1.030–1.051× | 23/24 |
 | [prefil/06 · Shared stage](../prefil/06-shared-stage/README.md) | `prefil/05` | 5 | 1.104–1.204× | 14/14 |
 | [prefil/07 · Buffer stage](../prefil/07-buffer-stage/README.md) | `prefil/06` | 5 | 1.005–1.019× | 29/40 |
 | [prefil/08 · Gate rows](../prefil/08-gate-rows/README.md) | `prefil/07` | 5 | 1.034–1.065× | 27/28 |
@@ -196,7 +198,7 @@ The narrowest gains are small enough to be sensitive to compiler versions and cl
 
 ## Verify a change
 
-The [correctness checks](../../../../../../../experiments/nvfp4-moe-rdna3/check.py) exercise all 19 optimization-track solutions and the integrated solution, their unfinished starters and their temporarily completed practices as isolated files. The [saved validation](../../../../../../../experiments/nvfp4-moe-rdna3/results/validation.json) covers six shapes per original lesson and nine for integrated dispatch, with five input states per graph. These include all-invalid IDs, duplicate expert choices, severe skew, changing weights, nonzero storage offsets, short K tiles and both signs of every finite E4M3FN scale. The checker verifies tile coverage, intermediate activations, weighted contributions and the final result against independent PyTorch calculations.
+The [correctness checks](../../../../../../../experiments/nvfp4-moe-rdna3/check.py) exercised the original 19 optimization-track solutions and the integrated solution, their unfinished starters and their temporarily completed practices as isolated files. The [saved validation](../../../../../../../experiments/nvfp4-moe-rdna3/results/validation.json) covers six shapes per original lesson and nine for integrated dispatch, with five input states per graph. These include all-invalid IDs, duplicate expert choices, severe skew, changing weights, nonzero storage offsets, short K tiles and both signs of every finite E4M3FN scale. The checker verifies tile coverage, intermediate activations, weighted contributions and the final result against independent PyTorch calculations.
 
 For the full-size replays, each element must satisfy `abs(error) ≤ 0.008 + 0.018 × abs(reference)`. The largest absolute deviation for the selected kernels over the three fixed manifests was 0.015625. The small worked example in each lesson is checked exactly.
 

@@ -37,8 +37,8 @@ def contract(kind, module):
     for invalid in (1.5, False, None):
         reject(TypeError, choose, invalid)
     if kind == "nvfp4":
-        assert choose(1, 32, 257, 32, 9) is module.Schedule.DIRECT
-        assert choose(1, 2048, 513, 2048, 16) is module.Schedule.DIRECT
+        assert choose(1, 32, 257, 32, 9) is module.Schedule.STRIPS
+        assert choose(1, 2048, 513, 2048, 16) is module.Schedule.STRIPS
         for dims in [(1, 31), (1, 32, 257, 31), (1, 65536, 1, 32768, 1)]:
             reject(ValueError, choose, *dims)
     shape = (2, 32, 4, 32, 2)
