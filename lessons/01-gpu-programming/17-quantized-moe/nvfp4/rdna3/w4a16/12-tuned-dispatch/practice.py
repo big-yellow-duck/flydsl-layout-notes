@@ -51,18 +51,16 @@ def wave_layout(k: int) -> tuple[int, int]:
 class Schedule(Enum):
     """Each schedule names the lesson that introduced its work assignment."""
 
-    DIRECT = "decode/small/07"
     STRIPS = "decode/small/08"
     BATCHED = "decode/batched/07"
     MIXED = "decode/batched/09"
-    MEDIUM = "prefil/medium/06"
     LONG = "prefil/10"
 
 
 @dataclass(frozen=True)
 class ShapeConfig:
-    # Inclusive limits in Schedule order. Repeating a limit skips a schedule.
-    limits: tuple[int, int, int, int, int]
+    # Inclusive limits for direct order, STRIPS, BATCHED and MIXED.
+    limits: tuple[int, int, int, int]
     mixed_rows: int = MMA
     # LONG can switch down to cooperative tiles before the gate.
     wave_gate_limit: int = 0
@@ -77,16 +75,17 @@ class ShapeConfig:
     batched_steps: int = 4
 
     def schedule(self, tokens: int) -> Schedule:
-        for upper, schedule in zip(self.limits, Schedule):
+        for upper, schedule in zip(self.limits[1:], Schedule):
             if tokens <= upper:
                 return schedule
         return Schedule.LONG
 
+    def direct_order(self, tokens: int) -> bool:
+        return tokens <= self.limits[0]
+
     def block_rows(self, schedule: Schedule) -> int:
         if schedule is Schedule.LONG:
             return BLOCK
-        if schedule is Schedule.MEDIUM:
-            return BLOCK_M
         if schedule is Schedule.MIXED:
             return self.mixed_rows
         return MMA
@@ -105,23 +104,23 @@ class ShapeConfig:
         return 0
 
 
-_DEFAULT = ShapeConfig((3, 12, 128, 512, 1536))
+_DEFAULT = ShapeConfig((3, 12, 128, 1536))
 _GFX1151 = {
     # (hidden, intermediate, experts, top_k)
-    (2048, 512, 256, 2): ShapeConfig((3, 48, 128, 1024, 1536)),
+    (2048, 512, 256, 2): ShapeConfig((3, 48, 128, 1536)),
     (2048, 512, 256, 8): ShapeConfig(
-        (3, 12, 128, 512, 639),
+        (3, 12, 128, 639),
         mixed_rows=BLOCK_M,
         wave_gate_limit=2048,
         cooperative_route_limit=36608,
     ),
-    (2048, 512, 256, 16): ShapeConfig((3, 12, 96, 256, 1536)),
-    (2048, 512, 512, 8): ShapeConfig((3, 12, 128, 640, 1536)),
+    (2048, 512, 256, 16): ShapeConfig((3, 12, 96, 1536)),
+    (2048, 512, 512, 8): ShapeConfig((3, 12, 128, 1536)),
     (2048, 768, 128, 8): ShapeConfig(
-        (3, 12, 104, 256, 319), mixed_rows=BLOCK_M, wave_gate_limit=1280
+        (3, 12, 104, 319), mixed_rows=BLOCK_M, wave_gate_limit=1280
     ),
     (2304, 1152, 128, 8): ShapeConfig(
-        (2, 8, 20, 96, 448),
+        (2, 8, 20, 448),
         mixed_rows=BLOCK_M,
         wave_gate_limit=1280,
         large_rows=128,
@@ -130,14 +129,14 @@ _GFX1151 = {
         batched_steps=1,
     ),
     (2560, 640, 512, 10): ShapeConfig(
-        (3, 12, 63, 256, 1023),
+        (3, 12, 63, 1023),
         mixed_rows=BLOCK_M,
         wave_gate_limit=2304,
         gate_steps=1,
         down_steps=2,
     ),
     (2816, 704, 128, 8): ShapeConfig(
-        (3, 12, 48, 96, 255),
+        (3, 12, 48, 255),
         mixed_rows=BLOCK_M,
         wave_gate_limit=1280,
         gate_steps=1,
@@ -207,6 +206,7 @@ def _gate_activation(activation):
 @dataclass(frozen=True)
 class _Plan:
     schedule: Schedule
+    direct_order: bool
     rows: int
     gate_rows: int
     gate_dot: tuple[int, int]
@@ -226,6 +226,7 @@ def _resolve(shape, config):
     routes = tokens * top_k
     return _Plan(
         schedule,
+        schedule is Schedule.STRIPS and tuned.direct_order(tokens),
         tuned.block_rows(schedule),
         tuned.gate_rows(schedule, tokens, routes, experts),
         dot_layout(hidden, True, gate_steps),
@@ -444,13 +445,19 @@ def tile_capacity(routes, experts, block_m):
 
 def _gate_rows(routes, experts):
     """Use four 32-row wave groups while the mean fits a 128-row tile."""
-    fits_gate = routes <= 128 * experts
+    # TODO 1. Fill in fits_gate. See the lesson README.
+    fits_gate = None
+    if fits_gate is None:
+        raise NotImplementedError("Fill in fits_gate.")
     return 128 if fits_gate else 96
 
 
 def _row_waves(height):
     """Number of wave groups along M. Two waves in each group cover N."""
-    groups = 4 if height == 128 else 2
+    # TODO 2. Fill in groups. See the lesson README.
+    groups = None
+    if groups is None:
+        raise NotImplementedError("Fill in groups.")
     return groups
 
 
@@ -466,16 +473,14 @@ def _workspace_spec(shape, config=None):
         ("activated", (routes, intermediate), torch.bfloat16),
         ("parts", (routes, hidden), torch.bfloat16),
     ]
-    if schedule in (Schedule.DIRECT, Schedule.STRIPS):
+    if schedule is Schedule.STRIPS:
         spec.append(("palette", (2 * min(experts, routes), 256, 4), torch.int32))
         return spec
 
     def descriptors(name, rows):
         return (name, (tile_capacity(routes, experts, rows), 3), torch.int32)
 
-    counters = (
-        4 if schedule is Schedule.LONG else 2 if schedule is Schedule.MEDIUM else 3
-    )
+    counters = 4 if schedule is Schedule.LONG else 3
     spec.extend(
         [
             ("sorted_ids", (routes,), torch.int32),
@@ -551,9 +556,9 @@ def moe_nvfp4(
     ids, weights = topk_ids.view(-1), topk_weights.view(-1)
     with torch.cuda.device(x.device):
         stream = fx.Stream(torch.cuda.current_stream(x.device))
-        if schedule in (Schedule.DIRECT, Schedule.STRIPS):
+        if schedule is Schedule.STRIPS:
             banks = min(E, R)
-            strips = schedule is Schedule.STRIPS
+            strips = not plan.direct_order
             _launch_palette_impl(g1, g2, table, ids, E, banks, False, stream)
             _launch_direct_impl(
                 x,
@@ -726,6 +731,7 @@ def _gate(x, w1, s1, weights, storage, shape, plan, activation, stream):
         )
     if schedule in (Schedule.BATCHED, Schedule.MIXED):
         dots = storage["light"] if schedule is Schedule.MIXED else storage["gate_tiles"]
+        stride = 16 if schedule is Schedule.MIXED and shape[0] * TOP_K > 5 * E else 0
         _launch_dot_gate_impl(
             x,
             w1,
@@ -741,7 +747,8 @@ def _gate(x, w1, s1, weights, storage, shape, plan, activation, stream):
             activation,
             plan.gate_dot,
             _aligned(x, w1, s1, 4),
-            dots.shape[0],
+            stride,
+            stride or dots.shape[0],
             stream,
         )
 
@@ -1070,7 +1077,7 @@ def _schedule_impl(
 
     # Pack rows, WMMA tiles and dot tiles into 11, 10 and 10 bits.
     # With fewer than 1024 experts, at least two of 1024 routes
-    # must share a tile. MEDIUM uses only the first two fields.
+    # must share a tile.
     size = fx.Int32(0)
     count = fx.Int32(0)
     inclusive = fx.Int32(0)
@@ -1386,6 +1393,7 @@ def _dot_impl(
     ALIGNED: fx.Constexpr,
     STRIPS: fx.Constexpr,
     GROUPED: fx.Constexpr,
+    TILE_STRIDE: fx.Constexpr,
     R: fx.Constexpr,
     E: fx.Constexpr,
 ):
@@ -1489,7 +1497,11 @@ def _dot_impl(
 
     if fx.const_expr(GROUPED):
         _, tiles, total = routing
-        if tile < total[0]:
+        if fx.const_expr(TILE_STRIDE > 0):
+            for work in range(tile, total[0], TILE_STRIDE):
+                expert = tiles[work, 0]
+                project(expert, expert, tiles[work, 1], tiles[work, 2], output)
+        elif tile < total[0]:
             expert = tiles[tile, 0]
             project(expert, expert, tiles[tile, 1], tiles[tile, 2], output)
     else:
@@ -1535,6 +1547,7 @@ def _launch_direct_impl(
         ALIGNED,
         STRIPS,
         False,
+        0,
         R,
         E,
     ).launch(
@@ -1560,6 +1573,7 @@ def _launch_dot_gate_impl(
     ACT: fx.Constexpr,
     LAYOUT: fx.Constexpr,
     ALIGNED: fx.Constexpr,
+    TILE_STRIDE: fx.Constexpr,
     CAPACITY: fx.Constexpr,
     stream: fx.Stream,
 ):
@@ -1579,6 +1593,7 @@ def _launch_dot_gate_impl(
         ALIGNED,
         False,
         True,
+        TILE_STRIDE,
         0,
         0,
     ).launch(
@@ -2251,7 +2266,7 @@ def _prefill_example():
     changed = reference(*trace).cuda()
     out = torch.empty_like(data[0])
 
-    for config in (Schedule.MEDIUM, Schedule.LONG):
+    for config in (Schedule.MIXED, Schedule.LONG):
         work = {
             key: torch.empty(size, dtype=dtype, device="cuda")
             for key, size, dtype in _workspace_spec(shape, config)
@@ -2267,9 +2282,13 @@ def _prefill_example():
             graph.replay()
             torch.testing.assert_close(out, expected, rtol=0, atol=0)
             moved = int(expert == 1)
-            if config is Schedule.MEDIUM:
-                assert work["total"].tolist() == [7, 260]
-                assert work["tiles"][6].tolist() == [2, 243 + moved, 17 - moved]
+            if config is Schedule.MIXED:
+                assert work["total"].tolist() == [19 - moved, 260, 0]
+                assert work["tiles"][18 - moved].tolist() == [
+                    2,
+                    259 - 15 * moved,
+                    1 + 15 * moved,
+                ]
             else:
                 assert work["total"].tolist() == [4, 260, 4, 3 - moved]
                 assert work["gate_tiles"][3].tolist() == [2, 195 + moved, 65 - moved]
@@ -2281,7 +2300,9 @@ def solve():
     assert _gate_rows(385, 3) == 96
     assert [_row_waves(m) for m in (32, 64, 96, 128)] == [2, 2, 2, 4]
     gfx1151 = torch.cuda.get_device_properties().gcnArchName.startswith("gfx1151")
-    default_edges = (3, 12, 128, 512, 639 if gfx1151 else 1536)
+    tuned = select_config()
+    assert tuned.direct_order(3) and not tuned.direct_order(4)
+    default_edges = (12, 128, 639 if gfx1151 else 1536)
     for edge, left, right in zip(default_edges, Schedule, list(Schedule)[1:]):
         assert select_schedule(edge, 2048, 256, 512, 8) is left
         assert select_schedule(edge + 1, 2048, 256, 512, 8) is right
@@ -2291,7 +2312,7 @@ def solve():
     assert wave_layout(704) == (4, 1)
     assert wave_layout(80) == (1, 1)
     if gfx1151:
-        for edge, left, right in zip((2, 8, 20, 96, 448), Schedule, list(Schedule)[1:]):
+        for edge, left, right in zip((8, 20, 448), Schedule, list(Schedule)[1:]):
             assert select_schedule(edge, 2304, 128, 1152, 8) is left
             assert select_schedule(edge + 1, 2304, 128, 1152, 8) is right
 
@@ -2332,10 +2353,17 @@ def solve():
         torch.testing.assert_close(
             result.float(), target.float(), rtol=0.018, atol=0.008
         )
+    # With 19 light experts, three of the 16 gate groups take a second tile.
+    args = make_inputs(130, 128, 20, 64, 1)
+    args[-1].zero_()
+    args[-1][:19, 0] = torch.arange(1, 20, device="cuda")
+    torch.testing.assert_close(
+        moe_nvfp4(*args).float(), reference(*args).float(), rtol=0.018, atol=0.008
+    )
     before, after = _prefill_example()
     torch.cuda.synchronize()
     assert (before, after) == (-1.453125, 2.921875)
-    return f"expert 2 tail 17 -> 16, out[0, 5] = {before} -> {after}"
+    return f"expert 2 tiles 5 -> 4, out[0, 5] = {before} -> {after}"
 
 
 if __name__ == "__main__":

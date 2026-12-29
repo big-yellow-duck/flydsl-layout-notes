@@ -2,6 +2,8 @@
 
 These are the alternatives behind [three FP8 lessons](../../lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/README.md). They use real E4M3FN weights from NVIDIA Qwen3.8-27B-NVFP4-QAD and synthetic BF16 activations. The [lesson report](../../lessons/01-gpu-programming/14-quantized-matmul/fp8/rdna3/w8a16/results/README.md) is the source for promotion decisions. The early screens used shorter runs and sometimes shared the machine with compilation or verification. The final [checkpoint experiment](#all-94-fp8-matrices) tests how well the sampled layers represent the full set of FP8 projections.
 
+The [gfx1151 selector and vLLM integration](gfx1151/README.md) cover 24 distinct dense FP8 weight shapes from six checkpoints, with [Stage 3 tuning results](gfx1151/results/README.md).
+
 The [adaptive packing experiment](adaptive/README.md) chooses one persistent layout for a mix of M values and handles incomplete N and K tiles in the fused kernel. The [Adaptive repack exercise](adaptive/adaptive-repack/README.md) selects once from N and K with no workload profile.
 
 The [fused-only profiler study](format/forward.md) isolates the effect of 128 × 64 panels, lookup removal and bit pairing across 27 shapes.

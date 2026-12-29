@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FP8 W8A16 on Radeon 8060S</title>
+<style>
+:root{
+  color-scheme:light dark;
+  --paper:Canvas;--ink:CanvasText;
+  --line:color-mix(in srgb,var(--ink) 14%,var(--paper));
+  --muted:color-mix(in srgb,var(--ink) 72%,var(--paper));
+  --fail:light-dark(#a34018,#ffa079);--hit:light-dark(#077759,#35ce9f);
+  --high:light-dark(#185e98,#69baff);
+  --selected:light-dark(#502087,#ddb6ff);
+  --quiet:color-mix(in srgb,var(--ink) 4%,var(--paper));
+  font:15px/1.45 system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:auto;padding:clamp(12px,3vw,40px);max-width:1400px;background:var(--paper);color:var(--ink)}
+h1,h2,p{margin:0}
+h1{font-size:clamp(1.65rem,4vw,2.4rem);letter-spacing:-.035em;font-weight:650;line-height:1.2}
+h2{font-size:1.1rem;overflow-wrap:anywhere}
+small,.sub{font-size:.86rem;color:var(--muted)}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.kicker{font-size:.77rem;font-weight:650;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin-bottom:6px}
+header>div:nth-child(2){font-variant-numeric:tabular-nums}
+#total{font-weight:630;font-size:1.4rem}
+form{margin:22px 0 18px;display:flex;gap:12px;flex-wrap:wrap;align-items:end}
+label{font-size:.83rem;color:var(--muted);max-width:100%;display:grid;gap:4px}
+select,button,input{font:inherit;color:var(--ink);cursor:pointer}
+select{font-size:1rem;max-width:100%;width:100%;border:1px solid var(--line);border-radius:7px;background:var(--paper);padding:7px}
+label:last-child{display:flex;align-items:center;min-height:38px;gap:7px;font-size:.94rem}
+input{margin:0;width:1.1rem;height:1.1rem}
+#checkpoint{overflow-wrap:anywhere}
+#caption{margin-top:4px}
+#legend{gap:14px;display:flex;flex-wrap:wrap;font-size:.85rem;margin:10px 0}
+#legend span{display:inline-flex;align-items:center;gap:5px}
+#legend i{background:color-mix(in srgb,var(--color) 58%,var(--paper));width:.83rem;height:.83rem;border-radius:3px}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(265px,29%);gap:24px;align-items:start}
+.matrix{max-width:100%;overflow-x:auto}
+table{border-collapse:separate;border-spacing:3px;width:100%;font-variant-numeric:tabular-nums;font-size:.93rem}
+th{font-size:.83rem;text-align:center;padding:3px;white-space:nowrap}
+th small{font-weight:400;display:block;font-size:.78rem}
+tr th:first-child{min-width:54px;position:sticky;left:0;text-align:right;padding-right:8px;background:var(--paper);z-index:1}
+td{padding:0;min-width:85px}
+td button{
+  min-height:32px;width:100%;border:0;border-radius:4px;padding:4px 6px;background:color-mix(in srgb,var(--color) var(--tint),var(--paper));
+  white-space:nowrap
+}
+td button:hover{font-weight:680}
+td button[aria-pressed=true]{font-weight:700;text-decoration:underline;text-underline-offset:3px;box-shadow:inset 0 0 0 2px var(--selected)}
+td button:focus-visible{outline:2px solid var(--selected);outline-offset:1px}
+td button.miss{font-weight:600}
+td button.pass{opacity:.55}
+td button.pass[aria-pressed=true]{opacity:1}
+#detail{position:sticky;top:10px;border-top:3px solid var(--selected);padding:16px 0}
+#detail p,#detail h2{margin-bottom:6px}
+#detail dl{font-variant-numeric:tabular-nums;margin:14px 0;display:grid;grid-template-columns:auto 1fr;gap:5px 10px;font-size:.9rem}
+dd{margin:0;text-align:right;font-weight:580}
+dt{color:var(--muted)}
+code{font: .8rem/1.45 ui-monospace,monospace;display:block;background:var(--quiet);padding:8px;overflow-wrap:anywhere;border-radius:5px}
+.meter{margin:14px 0 4px;background:var(--quiet);height:8px;border-radius:4px;overflow:hidden}
+.meter span{display:block;height:100%}
+.meter-label{display:flex;flex-wrap:wrap;justify-content:space-between;font-size:.9rem;font-variant-numeric:tabular-nums}
+footer{padding-top:16px;margin-top:18px;border-top:1px solid var(--line);font-size:.86rem;color:var(--muted);max-width:88ch}
+footer p+p{margin-top:6px}
+@media(max-width:860px){
+  main{display:flex;flex-direction:column;gap:14px}
+  #detail{order:-1;position:static;width:100%;padding:10px 0 0}
+  #detail dl{grid-template-columns:1fr auto 1fr auto;margin:10px 0}
+  .matrix{width:100%}
+  .meter{margin-top:7px}
+  code{padding:5px}
+}
+@media(max-width:520px){
+  :root{font-size:14px}
+  form{gap:7px;margin-top:15px}
+  label{flex:1 0 45%}
+  label:first-child{flex-basis:100%}
+  select{font-size:16px}
+  #detail dl{grid-template-columns:1fr auto}
+  td{min-width:75px}
+  th small{font-size:.71rem}
+  header{gap:8px}
+  #legend{gap:7px}
+}
+@media(pointer:coarse){td button{min-height:44px}}
+</style>
+<header>
+  <div><div class="kicker">Radeon 8060S · gfx1151 · BF16 activations</div><h1>FP8 projection performance</h1></div>
+  <div><div id="total"></div><div class="sub">Common grid · cases reaching 85% out of 540 · before → after</div></div>
+</header>
+<form>
+  <label>Checkpoint<select id="model"></select></label>
+  <label>Token rows<select id="lengths">
+    <option value="core">Common grid + 33</option>
+    <option value="prefills">Extra prefills</option>
+    <option value="eval" id="eval-option">Observed in GSM8K</option>
+  </select></label>
+  <label>Cell value<select id="metric">
+    <option value="tuned_pct">Tuned roofline %</option>
+    <option value="base_pct">Baseline roofline %</option>
+    <option value="speedup">Speedup</option>
+    <option value="tuned_us">Tuned time (µs)</option>
+    <option value="base_us">Baseline time (µs)</option>
+  </select></label>
+  <label>Reference<select id="reference"><option value="measured">Dense BF16</option><option value="wmma">Register WMMA</option><option value="peak">Hardware peak</option></select></label>
+  <label><input type="checkbox" id="below">Rows with a tuned result below 85%</label>
+</form>
+<h2 id="checkpoint"></h2>
+<p class="sub" id="caption" aria-live="polite"></p>
+<div id="legend"></div>
+<main>
+  <div class="matrix">
+    <small id="scroll" hidden>Scroll across for more projections.</small>
+    <table aria-label="Performance by token count and projection">
+      <thead id="columns"></thead><tbody id="grid"></tbody>
+    </table>
+    <p class="sub" id="note"></p>
+  </div>
+  <aside id="detail" aria-live="polite"></aside>
+</main>
+<footer>
+  <p id="calibration"></p>
+  <p>Numbers are medians of independent run medians, one W8A16 projection at a time. The weight matrix is packed once. The estimated roof counts useful multiply-adds, one read of inputs, weights and scales, and one output write. A kernel can exceed the measured library reference.</p>
+  <p>Qwen3.8 QAD uses an explicit FP8 weight-only override. The native Qwen3.8 W8A16 checkpoint needs no override. The remaining checkpoints supply FP8 weights for projection tests with BF16 activations. These timings exclude other model operations.</p>
+</footer>
+<script id="results" type="application/json">__PERF_DATA__</script>
+<script>
+const $ = id => document.getElementById(id);
+const {data,models,refs,prefills} = JSON.parse($('results').textContent);
+const names={out:'Output',qkv:'QKV',qkvz:'QKVZ',gate_up:'Gate + up',down:'Down',full_out:'Full output',full_qkv:'Full QKV'};
+const groups = {qad:'Qwen3.8 27B · QAD',q38:'Qwen3.8 27B · W8A16',q35:'Qwen3.5 9B',g26:'Gemma 4 26B A4B',g31:'Gemma 4 31B',gran:'Granite 4.1 30B'};
+for(const [key,label] of Object.entries(groups)) $('model').add(new Option(label,key));
+let choice = {key:'qad.out',m:96};
+const fmt = (v,p=1) => v.toLocaleString('en-US',{minimumFractionDigits:p,maximumFractionDigits:p});
+const referenceTime = row => row[refs[$('reference').value].time];
+const pc = (row,tag) => 100 * referenceTime(row) / row[tag+'_us'];
+const hits = (rows,tag) => rows.filter(row=>pc(row,tag)>=85).length;
+const color = v => v<85?'fail':v<=95?'hit':'high';
+function detail(r) {
+  const time = (key,label) => {
+    const ratio = r[key+'_us']/Math.max(r.base_us,r.tuned_us)*100;
+    const ink = key==='base'?'var(--muted)':r.speedup>=1?'var(--hit)':'var(--fail)';
+    return '<div class="meter"><span style="width:'+ratio+'%;background:'+ink+'"></span></div><div class="meter-label"><span>'+label+'</span><b>'+fmt(r[key+'_us'],2)+' µs · '+fmt(pc(r,key))+'%</b></div>';
+  };
+  const ideal=referenceTime(r), factor=ideal/r.roof_us;
+  const stats = [
+    ['Speedup',fmt(r.speedup,3)+'×'],
+    ['Ideal time',fmt(ideal,2)+' µs'],
+    ['Useful math',fmt(r.tuned_tflops,2)+' TFLOP/s'],
+    ['Useful traffic',fmt(r.tuned_gbps,1)+' GB/s'],
+    ['Run range',fmt(r.low_pct*factor)+'–'+fmt(r.high_pct*factor)+'%'],
+    ['Weight panel',r.layout.replace('x',' × ')]
+  ];
+  if(r.eval_steps || r.torch_eval_steps)stats.push(['GSM8K steps',r.torch_eval_steps+' Torch · '+r.eval_steps+' FlyDSL']);
+  $('detail').innerHTML='<h2>'+names[r.projection]+' · M = '+r.m+'</h2><p class="sub">N × K = '+r.n+' × '+r.k+' · '+r.layers+' layers</p>'+time('base','Baseline')+time('tuned','Tuned')+'<dl>'+stats.map(([k,v])=>'<dt>'+k+'</dt><dd>'+v+'</dd>').join('')+'</dl><p class="sub">Selected schedule</p><code>'+r.tile+'</code>';
+}
+function choose(btn,r){
+  const old=$('grid').querySelector('[aria-pressed=true]');
+  if(old) old.setAttribute('aria-pressed','false');
+  choice={key:r.key,m:r.m};
+  btn.setAttribute('aria-pressed','true');
+  detail(r);
+}
+function hint(){
+  const el=$('grid').closest('.matrix');
+  $('scroll').hidden=el.scrollWidth<=el.clientWidth;
+}
+function update(){
+  const model=$('model').value, metric=$('metric').value, below=$('below').checked;
+  const all=data.filter(r=>r.on_grid);
+  const modelRows=data.filter(r=>r.key.startsWith(model+'.'));
+  const observed=r=>r.eval_steps || r.torch_eval_steps;
+  $('eval-option').disabled=!modelRows.some(observed);
+  if($('eval-option').disabled && $('lengths').value==='eval')$('lengths').value='core';
+  const scope=$('lengths').value;
+  const rows=modelRows.filter(r=>scope==='eval'?observed(r):scope==='prefills'?prefills.includes(r.m):r.on_grid||r.m===33);
+  const core=scope==='core'?rows.filter(r=>r.on_grid):rows;
+  const cols=modelRows.filter(r=>r.m===1);
+  const ms=Array.from(new Set(rows.map(r=>r.m))).sort((a,b)=>a-b);
+  const old=metric.startsWith('base'),speed=metric==='speedup';
+  $('total').textContent=hits(all,'base')+' → '+hits(all,'tuned');
+  $('checkpoint').textContent=models[model];
+  $('caption').textContent=hits(core,'base')+' → '+hits(core,'tuned')+' of '+core.length+' cases reached 85% · '+fmt(Math.min(...core.map(r=>pc(r,'tuned'))))+'% minimum after tuning';
+  $('legend').innerHTML=(speed?[['fail','Below 1×'],['hit','1× or faster']]:[['fail','Below 85%'],['hit','85–95%'],['high','Above 95%']]).map(([c,t])=>'<span><i style="--color:var(--'+c+')"></i>'+t+'</span>').join('');
+  $('columns').innerHTML='<tr><th scope="col">M</th>'+cols.map(r=>'<th scope="col">'+names[r.projection]+'<small>'+r.n+' × '+r.k+'</small></th>').join('')+'</tr>';
+  $('grid').replaceChildren();
+  const items=[];
+  for(const m of ms){
+    const line=rows.filter(r=>r.m===m);
+    if(below&&line.every(r=>pc(r,'tuned')>=85))continue;
+    const tr=document.createElement('tr');
+    tr.innerHTML='<th scope="row">'+m+(m===33&&scope==='core'?'*':'')+'</th>';
+    for(const r of line){
+      const v=pc(r,old?'base':'tuned');
+      const label=speed?fmt(r.speedup,2)+'×':metric.endsWith('pct')?fmt(v):fmt(r[metric],1);
+      const c=speed?(r.speedup>=1?'hit':'fail'):color(v);
+      const btn=document.createElement('button');
+      btn.type='button';
+      btn.textContent=label;
+      btn.setAttribute('aria-label',names[r.projection]+', M '+m+', '+$('metric').selectedOptions[0].text+' '+label);
+      btn.setAttribute('aria-pressed','false');
+      btn.style.setProperty('--color','var(--'+c+')');
+      const tint=speed?Math.min(38,11+60*Math.abs(r.speedup-1)):c==='fail'?Math.min(42,14+(85-v)*.76):c==='hit'?14:21;
+      btn.style.setProperty('--tint',tint+'%');
+      if(c==='fail')btn.classList.add('miss');
+      if(below&&pc(r,'tuned')>=85)btn.classList.add('pass');
+      btn.addEventListener('click',()=>choose(btn,r));
+      tr.insertCell().append(btn);
+      items.push([btn,r]);
+    }
+    $('grid').append(tr);
+  }
+  const active=items.find(([,r])=>r.key===choice.key&&r.m===choice.m)||items.find(([,r])=>r.m===choice.m&&(!below||pc(r,'tuned')<85))||items.find(([,r])=>pc(r,'tuned')<85)||items[0];
+  if(active)choose(...active);
+  else $('detail').textContent='Every tuned case reached at least 85%.';
+  const notes={core:'* Extra vLLM prefill, excluded from grid counts. ',prefills:'Additional prefill sizes, excluded from grid counts. ',eval:'All sizes observed on either backend. Each size counts once per projection. '};
+  $('note').textContent=notes[scope]+(metric.endsWith('us')?'Color shows roofline utilization. ':'')+'Thresholds use unrounded results.';
+  hint();
+  const ref=refs[$('reference').value];
+  $('calibration').textContent=ref.label+' · '+fmt(ref.bw,2)+' GB/s · '+fmt(ref.tf,2)+' BF16 TFLOP/s';
+}
+document.querySelector('form').addEventListener('change',update);
+addEventListener('resize',hint);
+update();
+</script>
+</html>

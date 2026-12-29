@@ -80,14 +80,17 @@ def example(kind, gpu, dense):
         if kind == "nvfp4":
             # Force a second schedule with only one gate algorithm.
             # The four pre-existing routes must follow the matching gate.
-            control = (
-                module.Config.MEDIUM if expert == target else module.Config.BATCHED
-            )
-            other = env.allocate(module, shape, control)
-            launch(*inputs, config=control, workspace=other)
+            if expert == target:
+                # The archived WMMA-only kernel is an independent control.
+                control = env.load(env.POLICIES[kind]["prefil/medium/06"])
+                other = env.allocate(control, shape)
+                control.moe_nvfp4(*inputs, workspace=other)
+            else:
+                other = env.allocate(module, shape, module.Config.BATCHED)
+                launch(*inputs, config=module.Config.BATCHED, workspace=other)
             selected = activations(ws, existing)
             assert torch.equal(selected, activations(other, existing))
-            record["gate_control"] = control.name
+            record["gate_control"] = "MEDIUM" if expert == target else "BATCHED"
             if not results:
                 original_act = selected
         if not results:

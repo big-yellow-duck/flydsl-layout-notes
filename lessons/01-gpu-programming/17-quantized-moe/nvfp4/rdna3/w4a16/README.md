@@ -17,8 +17,8 @@ Start with [01 · Routed WMMA](01-routed-wmma/README.md), then follow the common
 | --- | --- |
 | Few rows per expert | [Decode](decode/README.md) splits K across lanes for packed dot products. Follow the [small](decode/small/README.md) and [batched](decode/batched/README.md) examples to see why the two projections can need different shapes. |
 | More rows per expert | [Prefill](prefil/README.md) reuses each decoded weight across more rows. The longest prompts share both operands in LDS. |
-| [11 · Integrated dispatch](11-integrated-dispatch/README.md) | Choose one of six kernel families before capture and follow a changed expert count through the live worklist. |
-| [12 · Prefill row reuse](12-prefill-row-reuse/README.md) | Reuse a gate panel across up to 48 live rows per wave. Share the down route and coefficient across both output panels. |
+| [11 · Integrated dispatch](11-integrated-dispatch/README.md) | Choose one of four schedules before capture and follow a changed expert count through the live worklist. |
+| [12 · Tuned dispatch](12-tuned-dispatch/README.md) | Reuse a gate panel across up to 48 live rows per wave. Share the down route and coefficient across both output panels. |
 | Choosing a path | [Graph timings, counter evidence and validation](results/README.md) cover the recorded workload and crossover points. |
 
 ## One launcher throughout
@@ -26,6 +26,8 @@ Start with [01 · Routed WMMA](01-routed-wmma/README.md), then follow the common
 ```python
 out = moe_nvfp4(x, w1, w2, s1, s2, g1, g2, topk_weights, topk_ids)
 ```
+
+[Column strips](decode/small/08-column-strips/README.md#read-the-launcher) prepares `palette = prepare_palette(g1, g2)` once per layer and passes `palette` in place of the two tensor scales.
 
 Here `T` counts tokens, `H` is hidden width, `I` is intermediate width, `E` counts experts and `S` counts selected slots. The inputs are contiguous in the axis order shown.
 
@@ -40,7 +42,7 @@ Here `T` counts tokens, `H` is hidden width, `I` is intermediate width, `E` coun
 
 The low nibble holds even K, the high nibble odd K. For row `n` of expert `e`, reconstruct the weight at `k` as `BF16(E2M1(code) × (E4M3FN(s[e,n,k//16]) × g[e]))`. If a checkpoint stores reciprocal factors, pass the actual multipliers. See [NVFP4 format](../../../../14-quantized-matmul/nvfp4/format/README.md) and the [matmul LUT](../../../../14-quantized-matmul/nvfp4/rdna3/format/07-dequant-lookup/README.md).
 
-Lessons 01–10 accept positive multiples of 16 for both widths, `1 ≤ E ≤ 256`, `1 ≤ S ≤ min(8,E)`, and tensors addressable by the signed 32-bit indices in the code. The [integrated launcher](11-integrated-dispatch/README.md#follow-one-packed-row) supports larger expert banks, `1 ≤ S ≤ E`, and SiLU, GELU-tanh and SiTU. All lessons support `T = 0`. Use one ROCm device with autocast off for inference. Pass a non-overlapping `out=` or a `workspace=` dictionary to reuse allocations. Omitted entries are allocated as needed. The private `_workspace_spec((T,H,E,I,S))` gives the sizes for that lesson. Palette storage needs 16-byte alignment.
+All lessons require positive multiples of 16 for both widths and `1 ≤ S ≤ E`. Expert IDs stay in int32. For large banks, the kernels widen the expert index to int64 before applying the weight and scale strides. Within a single expert and in the route buffers, element offsets still use signed int32. This requires `H × I`, `R × H` and `R × I` each to be below `2**31`. The [integrated launcher](11-integrated-dispatch/README.md#follow-one-packed-row) supports SiLU, GELU-tanh and SiTU. All lessons support `T = 0`. Use one ROCm device with autocast off for inference. [Column strips](decode/small/08-column-strips/README.md#reuse-scratch-memory) accepts `workspace13=` and `workspace2=` and allows output to reuse `workspace13`. In other lessons, pass a non-overlapping `out=` or a `workspace=` dictionary to reuse allocations. Omitted entries are allocated as needed. The private `_workspace_spec((T,H,E,I,S))` gives the sizes for that lesson. Palette storage needs 16-byte alignment.
 
 ## What is inside a replay?
 
@@ -50,9 +52,11 @@ Lessons 01–10 accept positive multiples of 16 for both widths, `1 ≤ E ≤ 25
 4. Accumulate down in FP32, multiply by `topk_weights.flatten()[r]` once and round to BF16. Write `parts[r]`.
 5. Sum the original slots in FP32 and round once to BF16. The valid-route count lets the reducer skip ID tests when every route is valid.
 
-[Direct routes](decode/small/07-direct-routes/README.md) and [column strips](decode/small/08-column-strips/README.md) skip the histogram, sort and tile lists entirely. They index activations and down outputs by the original route. When there are fewer routes than experts, a route owns a private palette bank. Otherwise each expert owns a bank. These versions check the original IDs in the reducer.
+[Column strips](decode/small/08-column-strips/README.md) and its direct order skip the histogram, sort and tile lists entirely. They index activations and down outputs by the original route. When there are fewer routes than experts, a route owns a private palette bank. Otherwise each expert owns a bank. These versions check the original IDs in the reducer.
 
-Most sorted kernels use one workgroup for up to 1,024 routes. For larger route lists they clear and count, index the experts, then scatter the route IDs with separate GPU launches. [Down tails](prefil/10-down-tails/README.md) uses those four launches at every size because it keeps three tile counts and one row count. A projection with row tile `B` needs `sum_e ceil(count[e] / B)` work items along M. Capture reserves at most `min(R, ceil(R / B) + min(E,R) − 1)` entries for `R = T × S > 0`. Unused blocks check the device count and return. A graph can therefore change its active experts without a host readback.
+Most sorted kernels use one workgroup when both routes and experts fit. The scheduler rounds `max(R, E)` up to a multiple of 32 threads and pads the expert histogram to a whole number of waves. For example, 48 routes and 513 experts need 544 threads. The palette still has 256 rows per bank because a scale byte has 256 possible values.
+
+The local scan handles up to 1,024 routes and 1,024 experts. Kernels that pack two tile counts into ten bits each switch to the global worklist at 1,024 experts so neither field overflows. Outside the local range, separate GPU launches clear and count, index the experts, then scatter the route IDs. [Down tails](prefil/10-down-tails/README.md) uses those four launches at every size because it keeps three tile counts and one row count. A projection with row tile `B` needs `sum_e ceil(count[e] / B)` work items along M. Capture reserves at most `min(R, ceil(R / B) + min(E,R) − 1)` entries for `R = T × S > 0`. Unused blocks check the device count and return. A graph can therefore change its active experts without a host readback.
 
 [Counted experts](decode/batched/08-counted-experts/README.md) and [common down](decode/batched/09-common-down/README.md) split short and large experts into two lists from the same row counts. The [96-row gate](prefil/08-gate-rows/README.md) uses separate row counts per tile for gate/up and down. [Active waves](prefil/09-active-waves/README.md) skips private math for empty wave rows. [Down tails](prefil/10-down-tails/README.md) sends the last 1–32 rows of a down tile to a separate cooperative grid. All sorted variants preserve a single compact activation order, even with different tile sizes.
 
@@ -60,9 +64,9 @@ The benchmark supplies the router's outputs. Router logits, top-k selection, a s
 
 ## Pick a kernel for a recorded shape
 
-Copy the [latest standalone solution](12-prefill-row-reuse/solution.py) for automatic selection. Allocate any reusable workspace with that same file. Its `ShapeConfig` selector uses tuned `gfx1151` presets for shape-specific token cutoffs, gate tile heights and dot layouts, and the [default selector table](results/README.md#which-lesson-runs) elsewhere. The [integration lesson](11-integrated-dispatch/README.md) shows how to override the preset, allocate scratch and capture one graph. For the recorded Qwen4 shape, a 64-token graph uses [four-row gate dots with a 16-row down projection](decode/batched/07-buffer-down/solution.py). A 316-token graph uses [two gate paths and one common down projection](decode/batched/09-common-down/solution.py). An 8,027-token graph uses [cooperative LDS tiles and a short down grid](prefil/10-down-tails/solution.py).
+Copy the [latest standalone solution](12-tuned-dispatch/solution.py) for automatic selection. Allocate any reusable workspace with that same file. Its `ShapeConfig` selector uses tuned `gfx1151` presets for shape-specific token cutoffs, gate tile heights and dot layouts, and the [default selector table](12-tuned-dispatch/README.md#choose-a-schedule) elsewhere. The [integration lesson](11-integrated-dispatch/README.md) shows how to override the preset, allocate scratch and capture one graph. For the recorded Qwen4 shape, a 64-token graph uses [four-row gate dots with a 16-row down projection](decode/batched/07-buffer-down/solution.py). A 316-token graph uses [two gate paths and one common down projection](decode/batched/09-common-down/solution.py). An 8,027-token graph uses [cooperative LDS tiles and a short down grid](prefil/10-down-tails/solution.py).
 
-The [original experiment driver](../../../../../../experiments/nvfp4-moe-rdna3/replay.py) makes the same choice from `x.shape[0]` before capture. To reuse the graph, keep tensor addresses and shapes fixed, update the contents of the input buffers and replay. The graph rebuilds the worklist from those values. The [changing-route test](../../../../../../experiments/nvfp4-moe-rdna3/changing.py) shows how to update IDs and coefficients without recapturing.
+The [original experiment driver](../../../../../../experiments/nvfp4-moe-rdna3/replay.py) uses the historical six-way policy from `x.shape[0]` before capture. To reuse the graph, keep tensor addresses and shapes fixed, update the contents of the input buffers and replay. The graph rebuilds the worklist from those values. The [changing-route test](../../../../../../experiments/nvfp4-moe-rdna3/changing.py) shows how to update IDs and coefficients without recapturing.
 
 ## Try the example
 

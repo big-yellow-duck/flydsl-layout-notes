@@ -53,15 +53,16 @@ def profile():
             preset, pair = env.pair(kind, shape)
             tensors = gpu if kind == "nvfp4" else (gpu[0], *dense, *gpu[-2:])
             out = torch.empty_like(gpu[0])
-            workspace = env.allocate(pair["integrated"], shape)
+            _, kwargs = env.shared_workspace(pair, shape)
             for label, module in pair.items():
                 launch = getattr(module, "moe_" + kind)
+                inputs = compare.prepare_inputs(module, tensors)
                 for _ in range(2):
-                    launch(*tensors, out=out, workspace=workspace)
+                    launch(*inputs, out=out, **kwargs[label])
                 stream.synchronize()
                 compare.control(True)
                 try:
-                    launch(*tensors, out=out, workspace=workspace)
+                    launch(*inputs, out=out, **kwargs[label])
                     stream.synchronize()
                 finally:
                     compare.control(False)

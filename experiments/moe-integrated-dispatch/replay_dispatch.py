@@ -36,7 +36,8 @@ class GraphPair:
         self.buffers = [params] + [
             tuple(w.clone() for w in params) for _ in range(copies - 1)
         ]
-        self.workspace = env.allocate(modules["integrated"], shape)
+        self.workspace, kwargs = env.shared_workspace(modules, shape)
+        self.inputs = {}
         self.outputs = {}
         self.graphs = {}
         stream = torch.cuda.current_stream()
@@ -45,11 +46,20 @@ class GraphPair:
             outputs = [torch.empty_like(x) for _ in self.buffers]
             self.outputs[label] = outputs
 
-            def run(launch=launch, outputs=outputs):
-                for params, out in zip(self.buffers, outputs, strict=True):
-                    value = launch(
-                        x, *params, weights, ids, out=out, workspace=self.workspace
-                    )
+            # Hold references to prepared palettes for the lifetime of each graph.
+            self.inputs[label] = [
+                compare.prepare_inputs(module, (x, *params, weights, ids))
+                for params in self.buffers
+            ]
+
+            def run(
+                launch=launch,
+                outputs=outputs,
+                scratch=kwargs[label],
+                inputs=self.inputs[label],
+            ):
+                for args, out in zip(inputs, outputs, strict=True):
+                    value = launch(*args, out=out, **scratch)
                     assert value is out
 
             for _ in range(2):

@@ -3,14 +3,16 @@
 **The shared-LDS control in the hybrid experiment produced the most useful launch.** On the Radeon 8060S, it won at every M from 17 through 32 on the 16384 × 5120 QKVZ projection. The [optional dispatcher](tuned.py) uses that launch only there. It inherits the [N-group output projection](wave_n.md) and all other schedules from [grouped.py](grouped.py).
 
 ```python
-from tuned import matmul_fp8, prepare_tuned
+from tuned import matmul_fp8, prepare_shared
 
-w = prepare_tuned(b)
+w = prepare_shared(b)
 for x in batches:
     y = matmul_fp8(x, w, scales)
 ```
 
 Preparation keeps ordinary E4M3FN bytes in padded 8 × 512 panels. N and K determine the packing. All M values reuse one allocation. The [kernel](adaptive.py) selects the compute tile at launch, accumulates in FP32 and applies the scale once before the BF16 store.
+
+For the newer gfx1151 selector, see the [model projection benchmarks](../gfx1151/README.md). Use `prepare_shared` to repeat this fixed-panel experiment.
 
 ## Confirming the shared tile
 

@@ -38,7 +38,7 @@ The two A fragments share the B register fragment at each `fx.gemm`. The accumul
 
 ## Check the launch and result
 
-With 84 routes and three experts the scheduler has one block of 256 threads. Six blocks prepare palettes. Expert 0 takes two row tiles and the others one each. Each projection reserves five tiles times 16 panels, giving 80 one-wave groups with 64 live. The reducer grid is `(2,42)` with 128 threads.
+With 84 routes and three experts the scheduler has one block of 96 threads. Six blocks prepare palettes. Expert 0 takes two row tiles and the others one each. Each projection reserves five tiles times 16 panels, giving 80 one-wave groups with 64 live. The reducer grid is `(2,42)` with 128 threads.
 
 Gate and up give 1 and 4. Rounding SiLU(1) to BF16 gives 0.73046875, so the activation at channel 3 is **2.921875**. The high nibble of `w2[2,5,1] = 0xC0` gives weight −1 after scaling. Applying the slot coefficient 0.75 and rounding yields −2.1875. Expert 0 contributes +0.73046875 from slot 1. The final BF16 sum is **`out[0,5] = -1.453125`**. The second token gives `out[1,5] = 14.0625`.
 
@@ -46,7 +46,7 @@ Gate and up give 1 and 4. Rounding SiLU(1) to BF16 gives 0.73046875, so the acti
 
 On `prefill-4097-8192-p50` (8,027 tokens), the median went from **35,521.5 to 27,659.9 µs** against [04 · half wave loads](../../04-half-wave-loads/README.md), a 1.284× speedup. The gain across the 4 declared inputs ranged from 1.021× to 1.313×. The closest paired result was 11/14 wins.
 
-For this trace, row tiles fell from 4,132 to 2,133. Gate/up instruction count fell from 1,903.92 to 1,088.38 million. It used 208 VGPRs in place of 168. Continue with buffer loads for medium prompts or cooperative staging for longer prompts.
+For this trace, row tiles fell from 4,132 to 2,133. Gate/up instruction count fell from 1,903.92 to 1,088.38 million. It used 208 VGPRs in place of 168. Continue with cooperative staging for longer prompts.
 
 These are complete GPU graph replays on Radeon 8060S (`gfx1151`) with FlyDSL 0.4.1. The [case table and profiler notes](../../results/README.md) use recorded Qwen4-35B-A3B routes and coefficients with seeded NVFP4 weights and BF16 hidden states. [Raw run](../../../../../../../../experiments/nvfp4-moe-rdna3/results/pref5.json) · [Reproduce](../../../../../../../../experiments/nvfp4-moe-rdna3/README.md)
 
@@ -72,4 +72,4 @@ The first band already covers the live rows. The second band adds accumulator st
 
 [NVFP4 W4A16 matmul](../../../../../../14-quantized-matmul/nvfp4/rdna3/w4a16/README.md) · [AMD wave32 WMMA](https://gpuopen.com/learn/wmma_on_rdna3/) · [Sources](../../../../../../../../SOURCES.md#nvfp4-moe-on-rdna-3-2026-12-23)
 
-[Previous · 04 · half wave loads](../../04-half-wave-loads/README.md) · [Parent · Prefill](../README.md) · [Next · Prefill · Medium · 06 · buffer loads](../medium/06-buffer-loads/README.md) · [Next · Prefill · 06 · shared stage](../06-shared-stage/README.md)
+[Previous · 04 · half wave loads](../../04-half-wave-loads/README.md) · [Parent · Prefill](../README.md) · [Next · Prefill · 06 · shared stage](../06-shared-stage/README.md)

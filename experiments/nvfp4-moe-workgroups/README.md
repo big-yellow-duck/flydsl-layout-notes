@@ -1,6 +1,6 @@
 # NVFP4 MoE prefill on Radeon 8060S
 
-[Lesson 12](../../lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/12-prefill-row-reuse/README.md) cut full-layer latency on **47/47 cases** against [lesson 11](../../lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/11-integrated-dispatch/solution.py). The median per-case saving was **6.74%**. It won 1,864 of 1,880 paired graph timings. The smallest saving was 1.71% on `int4/gsm8k-long-6000-p95` and the largest was 14.63% on the synthetic Gemma4 shape.
+[Lesson 12](../../lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/12-tuned-dispatch/README.md) cut full-layer latency on **47/47 cases** against [lesson 11](../../lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/11-integrated-dispatch/solution.py). The median per-case saving was **6.74%**. It won 1,864 of 1,880 paired graph timings. The smallest saving was 1.71% on `int4/gsm8k-long-6000-p95` and the largest was 14.63% on the synthetic Gemma4 shape.
 
 Open [the interactive comparison](explore.html) locally to inspect the 40 pairs for any case. It works offline. The [layer table](results/layer.csv), [stage timings](results/stages.csv), [roofline](results/roofline.csv) and [kernel counters](results/counters.csv) are also available as CSV.
 

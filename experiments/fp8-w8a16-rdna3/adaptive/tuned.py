@@ -1,6 +1,7 @@
-"""Optional fixed-panel dispatcher with the measured QKVZ schedule."""
+"""Select measured gfx1151 schedules or the portable fixed-panel policy."""
 
 from adaptive import Config, matmul_fp8, prepare
+from gfx1151 import prepare_once, supports
 from grouped import Grouped
 
 __all__ = ["matmul_fp8", "prepare_tuned"]
@@ -25,7 +26,12 @@ class Tuned(Grouped):
         return super().schedule(m)
 
 
-def prepare_tuned(b):
+def prepare_shared(b):
     """Keep one ordinary E4M3FN buffer for all row counts."""
     w = prepare(b, "8x512")
     return Tuned(w.data, w.n, w.k, w.layout)
+
+
+def prepare_tuned(b):
+    """Use one persistent weight buffer for all activation row counts."""
+    return prepare_once(b) if supports(b) else prepare_shared(b)

@@ -38,7 +38,7 @@ for block in range(fx.ceildiv(K, BK) - 1):
     sync()
     stage_values()
     sync()
-    fetch(expert, block + 1)
+    fetch(groups, scale_rows, block + 1)
     compute()
     lookup(expert)
 ```

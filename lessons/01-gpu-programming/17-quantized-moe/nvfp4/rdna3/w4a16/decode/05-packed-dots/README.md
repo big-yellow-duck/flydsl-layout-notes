@@ -37,7 +37,7 @@ The group must divide the number of complete K windows. `CHUNKS & -CHUNKS` gives
 
 ## Check the launch and result
 
-One 256-thread workgroup builds three row tiles. Six 256-thread workgroups prepare the banks. Each projection uses `3 × (256 / 8) = 96` wave32 workgroups. The reducer uses a `(2,2)` grid of 128 threads.
+One 32-thread workgroup builds three row tiles. Six 256-thread workgroups prepare the banks. Each projection uses `3 × (256 / 8) = 96` wave32 workgroups. The reducer uses a `(2,2)` grid of 128 threads.
 
 Gate and up give 1 and 4. Rounding SiLU(1) to BF16 gives 0.73046875, so the activation at channel 3 is **2.921875**. The high nibble of `w2[2,5,1] = 0xC0` gives weight −1 after scaling. Applying the slot coefficient 0.75 and rounding yields −2.1875. Expert 0 contributes +0.73046875 from slot 1. The final BF16 sum is **`out[0,5] = -1.453125`**. The second token gives `out[1,5] = 14.0625`.
 

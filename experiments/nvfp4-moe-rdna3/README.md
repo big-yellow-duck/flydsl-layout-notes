@@ -25,6 +25,8 @@ pixi run --frozen python "$bench/compare.py" prefil/09 prefil/10 \
 pixi run --frozen python "$bench/check.py" decode/batched/09 prefil/10 --standalone
 ```
 
+Add `--large-bank` to the `check.py` command to test expert offsets at and beyond 4 GiB for gate/up and 2 GiB for down. The test compares three selected experts with a compact PyTorch reference and needs about 7 GiB of free GPU memory.
+
 The [driver](compare.py) resolves each short name to a standalone `solution.py`, and each case name to a recorded NPZ. `d1` is `decode-m1-p50`, `d64` is `decode-m64-p50`, `hot` is `decode-m64-initial-p95`, `m316` is `mixed-129-512-p50` and `p8k` / `p8h` are the p50 / p95 routing samples at 8,027 tokens. The percentile labels describe how examples were chosen. Each reported latency is a median of replays.
 
 A lesson is retained only after passing the checks, improving the median and winning a strict majority of paired rounds **on every case of its comparison**. Results from `--quick`, `--hot`, individual stages, or a profiler run cannot qualify a lesson. A branch can have its own domain. For example, the direct one-row route exercise targets tiny decode calls and is a poor choice for long prefill. The [audit](audit.py) records each predecessor, verifies source and fixture hashes, recomputes medians and paired wins, rebuilds the 2,148 profiler records and checks the archive without compiling kernels.

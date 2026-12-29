@@ -12,8 +12,8 @@ The first worked example follows one high nibble through a gate projection, a no
 | [Routed WMMA](nvfp4/rdna3/w4a16/01-routed-wmma/README.md) | Group routes by expert, compute the two projections and restore the slots. |
 | [Decode](nvfp4/rdna3/w4a16/decode/README.md) | Choose work for experts with few live rows. |
 | [Prefill](nvfp4/rdna3/w4a16/prefil/README.md) | Share a weight fragment across rows, then across waves. |
-| [Integrated dispatch](nvfp4/rdna3/w4a16/11-integrated-dispatch/README.md) | Use one standalone `moe_nvfp4` with six presets and an optional override. |
-| [Prefill row reuse](nvfp4/rdna3/w4a16/12-prefill-row-reuse/README.md) | Fit WMMA work to expert row counts and follow a replay from 17 rows to 16. |
+| [Integrated dispatch](nvfp4/rdna3/w4a16/11-integrated-dispatch/README.md) | Use one standalone `moe_nvfp4` with four schedules and an optional override. |
+| [Tuned dispatch](nvfp4/rdna3/w4a16/12-tuned-dispatch/README.md) | Fit WMMA work to expert row counts and follow a replay that removes one tile. |
 | [Measurements](nvfp4/rdna3/w4a16/results/README.md) | Compare complete graphs and inspect the counters behind the changes. |
 
 For the prerequisites, use [NVFP4 format](../14-quantized-matmul/nvfp4/format/README.md) and [BF16 expert ownership](../15-bf16-moe/expert-ownership/README.md).

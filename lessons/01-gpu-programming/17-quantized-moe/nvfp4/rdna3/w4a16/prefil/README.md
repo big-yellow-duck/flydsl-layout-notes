@@ -2,7 +2,7 @@
 
 If 130 rows reach an expert, a 16-row implementation reads its packed weights nine times per column panel. A 32-row tile needs five visits. A 64-row tile needs three. Each larger tile also increases the amount of work done for a final short group.
 
-Start with [05 · Row reuse](05-row-reuse/README.md). Both branches begin with this 32-row wave. Follow [medium prefill](medium/README.md) to keep the operands in private registers, or continue with the cooperative four-wave path below.
+Start with [05 · Row reuse](05-row-reuse/README.md), then share the operands across four waves. [Lesson 12](../12-tuned-dispatch/README.md) combines wave-local reuse with cooperative tiles.
 
 | Long prompt lesson | Change |
 | --- | --- |

@@ -40,17 +40,55 @@ class Config:
     prefetch: str = "none"
     grid_split: bool = False
     tail_width: int = 1
+    accumulation_k: int = 0
+    # At this column, switch to smaller tiles in the same launch. Zero
+    # keeps the regular grid. Both shapes use the same wave arrangement.
+    edge_start: int = 0
+    edge_m: int = 0
+    edge_n: int = 0
 
     def __post_init__(self):
+        if (self.edge_start or self.edge_m or self.edge_n) and (
+            min(self.edge_start, self.edge_m, self.edge_n) <= 0
+            or self.edge_start % self.block_n
+            or self.edge_start % self.edge_n
+            or self.block_m % self.edge_m
+            or self.edge_m % (16 * self.waves_m)
+            or self.edge_n % (16 * self.waves_n)
+            or self.edge_n > self.block_n
+            or self.operand_path not in ("shared", "a_registers")
+            or self.lds_mode != "swizzle"
+            or self.stage_k != 64
+            or self.dot
+            or self.stagger_k
+            or self.split_k != 1
+            or self.wave_groups_n != 1
+            or self.group_m != 1
+        ):
+            raise ValueError("invalid subdivision of the final column tiles")
+        if self.accumulation_k and (
+            self.dot
+            or self.accumulation_k < 2 * self.stage_k
+            or self.accumulation_k % (self.stage_k * self.k_unroll)
+        ):
+            raise ValueError("partial sums require at least two complete WMMA stages")
         modifiers = self.left_cache_modifier, self.right_cache_modifier
         if any(modifier not in range(8) for modifier in modifiers):
             raise ValueError("gfx11 cache modifiers must fit three bits")
         if self.k_unroll not in (1, 2, 4, 8) or self.tail_width not in (1, 2, 4):
             raise ValueError("invalid unroll or BF16 tail width")
-        if self.prefetch not in ("none", "b", "both") or (
-            self.prefetch != "none" and self.operand_path != "registers"
+        if self.prefetch not in ("none", "b", "both"):
+            raise ValueError("unknown prefetch mode")
+        if (
+            self.prefetch != "none"
+            and self.operand_path != "registers"
+            and (
+                self.dot
+                or self.operand_path not in ("shared", "a_registers")
+                or self.decode_order == "k8"
+            )
         ):
-            raise ValueError("packed lookahead requires direct WMMA")
+            raise ValueError("lookahead requires direct WMMA or shared K16 loads")
         if self.split_k > 1 and self.stagger_k:
             raise ValueError("K stagger requires an unsplit reduction")
         if self.grid_split and (
@@ -78,7 +116,7 @@ class Config:
             raise ValueError("operand paths apply only to WMMA")
         if not self.dot and self.block_n % (16 * self.waves_n * self.wave_groups_n):
             raise ValueError("each N group must contain complete WMMA tiles")
-        if self.decode_order not in ("even", "late", "post", "word", "k8"):
+        if self.decode_order not in ("even", "late", "post", "word", "k8", "mid"):
             raise ValueError("unknown WMMA conversion schedule")
         if self.dot:
             if self.lds_mode != "none" or self.lds_buffer_stages != 0:
@@ -656,21 +694,25 @@ def _create_staging_views(
     direct_a,
     direct_b,
     model,
+    arena,
 ):
     """A and decoded B share a K layout. Each split has its own buffer slots."""
     pitch = STAGE_K + 8 if LDS_MODE == "padding" else STAGE_K
 
-    def panel(rows, groups, owner):
+    def panel(rows, groups, owner, offset=0):
         slot_stride = rows * pitch
         split_stride = LDS_BUFFER_STAGES * slot_stride
-        storage = shared.allocate(
-            fx.Array[fx.BFloat16, groups * SPLIT_K * split_stride, 16]
-        ).peek()
         layout = fx.make_layout(
             (groups * SPLIT_K, LDS_BUFFER_STAGES, rows, STAGE_K),
             (split_stride, slot_stride, pitch, 1),
         )
-        all_slots = storage.view(layout)
+        if arena is None:
+            storage = shared.allocate(
+                fx.Array[fx.BFloat16, groups * SPLIT_K * split_stride, 16]
+            ).peek()
+            all_slots = storage.view(layout)
+        else:
+            all_slots = fx.make_view(fx.get_iter(arena) + offset, layout)
         first = fx.slice(all_slots, (owner * SPLIT_K + split_id, 0, None, None))
         if LDS_MODE == "swizzle":
             shift = _swizzle_shift(STAGE_K)
@@ -693,7 +735,14 @@ def _create_staging_views(
         )
     )
     b_view, b_stride = (
-        register_model(BLOCK_N) if direct_b else panel(BLOCK_N, WAVE_GROUPS_N, group_n)
+        register_model(BLOCK_N)
+        if direct_b
+        else panel(
+            BLOCK_N,
+            WAVE_GROUPS_N,
+            group_n,
+            0 if direct_a else BLOCK_M * STAGE_K * LDS_BUFFER_STAGES,
+        )
     )
     return a_view, b_view, a_stride, b_stride
 
@@ -704,14 +753,34 @@ def _lds_slot_view(first, slot, stride, slots):
     return fx.make_view(fx.get_iter(first) + slot * stride, first.layout)
 
 
-@flyc.kernel
-def _matmul_fp8(
+def _copy_threads(threads, rows, per_row):
+    """Use whole waves that can publish a whole number of rows to LDS."""
+    if rows * per_row <= threads:
+        return rows * per_row
+    for count in range(threads, 0, -WAVE_SIZE):
+        if count % per_row == 0 and rows * per_row % count == 0:
+            return count
+    raise ValueError("no whole-wave partition for this copy")
+
+
+def _irregular_width(width, extent):
+    # Non-power-of-two groups can cross a panel inside a thread's copy.
+    # An incomplete last group also needs bounded K16 loads.
+    return (width & (width - 1)) != 0 or extent % width != 0
+
+
+@flyc.jit
+def _matmul_tile(
     a: fx.Tensor,
     b: fx.Tensor,
     scales: fx.Tensor,
     c: fx.Tensor,
     partials_global,
     counters,
+    shared,
+    arena,
+    block_row,
+    physical_col,
     *,
     BLOCK_M: fx.Constexpr,
     BLOCK_N: fx.Constexpr,
@@ -721,6 +790,7 @@ def _matmul_fp8(
     RIGHT_CACHE_MODIFIER: fx.Constexpr,
     TAIL_WIDTH: fx.Constexpr,
     K_UNROLL: fx.Constexpr,
+    ACCUMULATION_K: fx.Constexpr,
     WAVES_M: fx.Constexpr,
     WAVES_N: fx.Constexpr,
     WAVE_GROUPS_N: fx.Constexpr,
@@ -728,7 +798,6 @@ def _matmul_fp8(
     PREFETCH: fx.Constexpr,
     GRID_SPLIT: fx.Constexpr,
     SPLIT_K: fx.Constexpr,
-    GROUP_M: fx.Constexpr,
     LDS_BUFFER_STAGES: fx.Constexpr,
     LDS_MODE: fx.Constexpr,
     OVERLAP: fx.Constexpr,
@@ -738,7 +807,10 @@ def _matmul_fp8(
     THREADS_PER_SPLIT = WAVE_SIZE * WAVES_M * WAVES_N
     GROUP_TILE_N = BLOCK_N // WAVE_GROUPS_N
     PRIVATE_A = OPERAND_PATH == "private"
-    A_THREADS = THREADS_PER_SPLIT if PRIVATE_A else THREADS_PER_SPLIT * WAVE_GROUPS_N
+    A_WORKERS = THREADS_PER_SPLIT if PRIVATE_A else THREADS_PER_SPLIT * WAVE_GROUPS_N
+    # Even when B stays in registers, only assign complete rows to
+    # the waves that publish shared A.
+    A_THREADS = _copy_threads(A_WORKERS, BLOCK_M, STAGE_K // 8)
     k = fx.size(b.shape[1]).to_py_value() * fx.size(b.shape[3]).to_py_value()
     padded_n = fx.size(b.shape[0]).to_py_value() * fx.size(b.shape[2]).to_py_value()
     if fx.const_expr(b.shape.rank == 6):
@@ -748,15 +820,28 @@ def _matmul_fp8(
     n = fx.size(c.shape[1]).to_py_value()
     per_channel = fx.size(scales.shape).to_py_value() != 1
 
+    # A 48-, 144- or 320-column tile can straddle weight panels.
+    # Round only the grid. The buffer descriptor still bounds loads to B.
+    PANEL_N = fx.size(b.shape[2]).to_py_value()
+    CROSS = (
+        OPERAND_PATH in ("shared", "a_registers")
+        and STAGE_K % 32 == 0
+        and DECODE_ORDER != "k8"
+        and b.shape.rank == 4
+        and PANEL_N in (64, 128, 256)
+        and fx.size(b.shape[3]).to_py_value() == 32
+        and _irregular_width(GROUP_TILE_N, padded_n)
+    )
+    if fx.const_expr(CROSS):
+        padded_n = (padded_n + BLOCK_N - 1) // BLOCK_N * BLOCK_N
+
     # 1. Interpret persistent B panels as logical tiles. A and B share the K axis.
     a_global_view = fx.rocdl.make_buffer_tensor(a, max_size=False)
     b_global_view = fx.rocdl.make_buffer_tensor(b, max_size=False)
     c_global_view = fx.rocdl.make_buffer_tensor(c, max_size=False)
     c_block_tiles = fx.flat_divide(c_global_view, (BLOCK_M, GROUP_TILE_N))
 
-    # 2. Adjacent blocks reuse B across a complete group of row tiles.
-    block_row = fx.block_idx.y * GROUP_M + fx.block_idx.x % GROUP_M
-    physical_col = fx.block_idx.x // GROUP_M
+    # 2. The launch has assigned each block its row and physical column.
     if fx.const_expr(GRID_SPLIT):
         group_n = fx.thread_idx.x // THREADS_PER_SPLIT
         block_col = physical_col * WAVE_GROUPS_N + group_n
@@ -771,7 +856,8 @@ def _matmul_fp8(
         split_id = (fx.thread_idx.x // THREADS_PER_SPLIT) % SPLIT_K
     c_block_view = fx.slice(c_block_tiles, (None, None, block_row, block_col))
     thread = fx.thread_idx.x % THREADS_PER_SPLIT
-    a_thread = thread if PRIVATE_A else group_n * THREADS_PER_SPLIT + thread
+    a_worker = thread if PRIVATE_A else group_n * THREADS_PER_SPLIT + thread
+    a_thread = a_worker % A_THREADS if A_THREADS < A_WORKERS else a_worker
     spaces = ir.ArrayAttr.get([ir.Attribute.parse("#gpu.address_space<workgroup>")])
 
     def lds_barrier():
@@ -780,7 +866,6 @@ def _matmul_fp8(
         else:
             fx.barrier(address_spaces=spaces, scope=gpu.BarrierScope.Workgroup)
 
-    shared = fx.SharedAllocator()
     # 3. WMMA owns the accumulator and determines both operand fragments.
     mma_atom = fx.make_mma_atom(fx.rocdl.WMMA(16, 16, MMA_K, fx.BFloat16, fx.Float32))
     mma = fx.make_tiled_mma(
@@ -789,6 +874,35 @@ def _matmul_fp8(
     thread_mma = mma.thr_slice(thread)
     c_accum = thread_mma.make_fragment_C(c_block_view)
     c_accum.fill(0)
+
+    # On long reductions, add short WMMA partials in FP32 to limit the
+    # rounding error of a long dependency chain. Each split runs its own sum.
+    if fx.const_expr(ACCUMULATION_K):
+        running = thread_mma.make_fragment_C(c_block_view)
+        running.fill(0)
+
+    def combine_chunk():
+        for idx in fx.range_constexpr(fx.size(c_accum.shape).to_py_value()):
+            running[idx] = running[idx] + c_accum[idx]
+        c_accum.fill(0)
+
+    def run_groups(groups, body):
+        if fx.const_expr(ACCUMULATION_K):
+            chunk = ACCUMULATION_K // (K_UNROLL * STAGE_K)
+            cycles, left = divmod(groups, chunk)
+            for part in range(cycles):
+                for within in range(chunk):
+                    for step in fx.range_constexpr(K_UNROLL):
+                        body((part * chunk + within) * K_UNROLL + step)
+                combine_chunk()
+            if fx.const_expr(left > 0):
+                for group in range(left):
+                    for step in fx.range_constexpr(K_UNROLL):
+                        body((cycles * chunk + group) * K_UNROLL + step)
+        else:
+            for group in range(groups):
+                for step in fx.range_constexpr(K_UNROLL):
+                    body(group * K_UNROLL + step)
 
     def decode_direct(codes_tile, b_r_tile):
         for col in fx.range_constexpr(GROUP_TILE_N // (16 * WAVES_N)):
@@ -843,9 +957,7 @@ def _matmul_fp8(
         stages = k // (STAGE_K * SPLIT_K)
         if fx.const_expr(PREFETCH == "none"):
             groups, tail = divmod(stages, K_UNROLL)
-            for base in range(groups):
-                for step in fx.range_constexpr(K_UNROLL):
-                    compute_direct(base * K_UNROLL + step)
+            run_groups(groups, compute_direct)
             for step in fx.range_constexpr(tail):
                 compute_direct(groups * K_UNROLL + step)
         else:
@@ -891,9 +1003,7 @@ def _matmul_fp8(
 
             fetch(panel_id(0, 0))
             groups, tail = divmod(stages - 1, K_UNROLL)
-            for base in range(groups):
-                for step in fx.range_constexpr(K_UNROLL):
-                    step_stage(base * K_UNROLL + step)
+            run_groups(groups, step_stage)
             for step in fx.range_constexpr(tail):
                 step_stage(groups * K_UNROLL + step)
             for step in fx.range_constexpr(STAGE_K // MMA_K):
@@ -903,7 +1013,13 @@ def _matmul_fp8(
         DIRECT_A = OPERAND_PATH == "a_registers" or A_PER_STEP
         DIRECT_B = OPERAND_PATH == "b_registers"
         a_block_tiles = fx.flat_divide(a_global_view, (BLOCK_M, STAGE_K))
-        b_block_tiles = _weight_tiles(b_global_view, GROUP_TILE_N, STAGE_K)
+        if fx.const_expr(CROSS):
+            b_vectors = fx.make_view(
+                fx.get_iter(b_global_view),
+                fx.make_layout((16, k * padded_n // 16), (1, 16)),
+            )
+        else:
+            b_block_tiles = _weight_tiles(b_global_view, GROUP_TILE_N, STAGE_K)
         a_lds_view, b_lds_view, a_slot_stride, b_slot_stride = _create_staging_views(
             shared,
             BLOCK_M,
@@ -919,6 +1035,7 @@ def _matmul_fp8(
             DIRECT_A,
             DIRECT_B,
             a_global_view,
+            arena,
         )
         a_gmem_load = fx.make_copy_atom(
             fx.rocdl.BufferCopy128b(LEFT_CACHE_MODIFIER), fx.BFloat16
@@ -971,7 +1088,9 @@ def _matmul_fp8(
         # 5. A K8 load makes one BF16 store, a K16 load makes two.
         # Narrower vectors give all 512 threads distinct work for N128 K32.
         if fx.const_expr(not DIRECT_B):
-            B_COPY_THREADS = min(THREADS_PER_SPLIT, GROUP_TILE_N * STAGE_K // B_LOAD_K)
+            B_COPY_THREADS = _copy_threads(
+                THREADS_PER_SPLIT, GROUP_TILE_N, STAGE_K // B_LOAD_K
+            )
             b_thread = thread % B_COPY_THREADS
             b_staging_thread_layout = fx.make_ordered_layout(
                 (B_COPY_THREADS // (STAGE_K // B_LOAD_K), STAGE_K // B_LOAD_K), (1, 0)
@@ -989,7 +1108,13 @@ def _matmul_fp8(
             )
             b_thread_staging_copy = b_staging_copy_plan.get_slice(b_thread)
             # The model tile supplies only the shape. load_stage selects the live panel.
-            b_block_model = fx.slice(b_block_tiles, (None, None, 0, 0))
+            if fx.const_expr(CROSS):
+                b_block_model = fx.make_view(
+                    fx.get_iter(b_global_view),
+                    fx.make_layout((GROUP_TILE_N, STAGE_K), (STAGE_K, 1)),
+                )
+            else:
+                b_block_model = fx.slice(b_block_tiles, (None, None, 0, 0))
             b_thread_model = b_global_thread_copy.partition_S(b_block_model)
             b_code_fragment = fx.make_fragment_like(b_thread_model)
             b_lds_destination = b_thread_staging_copy.partition_D(b_lds_view)
@@ -1036,21 +1161,30 @@ def _matmul_fp8(
                 panel = stage * SPLIT_K + split_id
             return panel
 
-        def load_stage(stage):
-            panel = panel_index(stage)
-            a_block_view = fx.slice(a_block_tiles, (None, None, block_row, panel))
-            b_block_view = fx.slice(b_block_tiles, (None, None, block_col, panel))
-            b_global_source = b_global_thread_copy.partition_S(b_block_view)
-            if fx.const_expr(DIRECT_B):
-                fx.copy(b_gmem_load, b_global_source, b_global_destination)
+        # Keep the following panel in registers while computing the current
+        # one and expanding the next. The number of LDS slots is unchanged.
+        last = k // (STAGE_K * SPLIT_K) - 1
+        LOOKAHEAD = PREFETCH != "none" and last > 0
+        if fx.const_expr(LOOKAHEAD):
+            future_b = fx.make_fragment_like(b_code_fragment)
+            if fx.const_expr(PREFETCH == "both"):
+                future_a = fx.make_fragment_like(a_staging_fragment)
+                future_a_view = a_global_thread_copy.retile(future_a)
+
+        def load_activation_tile(panel, destination):
+            view = fx.slice(a_block_tiles, (None, None, block_row, panel))
+            if fx.const_expr(DIRECT_A):
+                fx.copy(
+                    a_gmem_load,
+                    a_global_thread_copy.partition_S(view),
+                    destination,
+                )
             else:
-                fx.copy(b_gmem_load, b_global_source, b_code_fragment)
-            if fx.const_expr(not DIRECT_A):
                 _load_activations(
                     a_gmem_load,
                     a_global_thread_copy,
-                    a_block_view,
-                    a_global_destination,
+                    view,
+                    destination,
                     a_staging_copy_tv,
                     a_staging_copy_tile,
                     a_thread,
@@ -1063,12 +1197,41 @@ def _matmul_fp8(
                     LEFT_CACHE_MODIFIER,
                 )
 
-            elif fx.const_expr(not A_PER_STEP):
+        def load_codes(panel, destination):
+            if fx.const_expr(CROSS):
+                # Address K16 vectors in [N/P,K/32,P,2,16]. Row-to-panel
+                # carries vary per lane and cannot use the regular affine tile.
+                width = STAGE_K // 16
+                step = B_COPY_THREADS // width
+                first = block_col * GROUP_TILE_N + b_thread // width
+                col = b_thread % width
+                k_pos = panel * (width * PANEL_N) + (col // 2) * (2 * PANEL_N) + col % 2
+                for idx in fx.range_constexpr(GROUP_TILE_N // step):
+                    row = first + idx * step
+                    base = (row // PANEL_N) * (k * PANEL_N // 16)
+                    pos = base + (row % PANEL_N) * 2 + k_pos
+                    source = fx.slice(b_vectors, (None, pos))
+                    dest = fx.slice(destination, (None, idx, 0))
+                    fx.copy(b_gmem_load, source, dest)
+            else:
+                view = fx.slice(b_block_tiles, (None, None, block_col, panel))
                 fx.copy(
-                    a_gmem_load,
-                    a_global_thread_copy.partition_S(a_block_view),
-                    a_global_destination,
+                    b_gmem_load, b_global_thread_copy.partition_S(view), destination
                 )
+
+        def load_stage(stage, future):
+            panel = panel_index(stage)
+            if fx.const_expr(future):
+                load_codes(panel, future_b)
+                if fx.const_expr(PREFETCH == "both"):
+                    load_activation_tile(panel, future_a_view)
+            else:
+                if fx.const_expr(DIRECT_B):
+                    load_codes(panel, b_global_destination)
+                else:
+                    load_codes(panel, b_code_fragment)
+                if fx.const_expr(not A_PER_STEP):
+                    load_activation_tile(panel, a_global_destination)
 
         def decode_half(chunk):
             vector, half = divmod(chunk, B_LOAD_K // 8)
@@ -1086,7 +1249,7 @@ def _matmul_fp8(
             # Partition the next load over K16 steps without changing K order.
             steps = STAGE_K // MMA_K
             chunks = B_CHUNKS
-            if fx.const_expr(DECODE_ORDER == "late"):
+            if fx.const_expr(DECODE_ORDER == "late" or DECODE_ORDER == "mid"):
                 steps = steps // 2
                 step = step - steps
             if fx.const_expr(DECODE_ORDER == "word"):
@@ -1123,7 +1286,16 @@ def _matmul_fp8(
                 a_slot_destination = _lds_slot_view(
                     a_lds_destination, slot, a_slot_stride, LDS_BUFFER_STAGES
                 )
-                fx.copy(lds_store, a_staging_fragment, a_slot_destination)
+                if fx.const_expr(A_THREADS < A_WORKERS):
+                    if a_worker < A_THREADS:
+                        fx.copy(lds_store, a_staging_fragment, a_slot_destination)
+                        if fx.const_expr(DIRECT_B):
+                            fx.memory_fence(
+                                syncscope="workgroup",
+                                ordering=fx.AtomicOrdering.Release,
+                            )
+                else:
+                    fx.copy(lds_store, a_staging_fragment, a_slot_destination)
             if fx.const_expr(DIRECT_B):
                 fx.copy(move_codes, b_code_fragment, b_current)
             else:
@@ -1133,6 +1305,14 @@ def _matmul_fp8(
                 if fx.const_expr(B_COPY_THREADS < THREADS_PER_SPLIT):
                     if thread < B_COPY_THREADS:
                         fx.copy(lds_store, b_staging_fragment, b_slot_destination)
+                        if fx.const_expr(DIRECT_A):
+                            # With no unconditional A store, the last LDS write
+                            # can still be pending at the workgroup barrier.
+                            # Release it on the publishing waves before merging.
+                            fx.memory_fence(
+                                syncscope="workgroup",
+                                ordering=fx.AtomicOrdering.Release,
+                            )
                 else:
                     fx.copy(lds_store, b_staging_fragment, b_slot_destination)
             lds_barrier()
@@ -1181,6 +1361,13 @@ def _matmul_fp8(
                         b_r_destination,
                     )
                 if fx.const_expr(
+                    has_next
+                    and DECODE_ORDER == "mid"
+                    and inner_k == STAGE_K // (2 * MMA_K)
+                ):
+                    # Keep conversion of the next panel behind the first half of the WMMA work.
+                    fx.rocdl.sched_barrier(0)
+                if fx.const_expr(
                     has_next and OVERLAP and not DIRECT_B and DECODE_ORDER != "post"
                 ):
                     decode_during_step(inner_k)
@@ -1194,14 +1381,26 @@ def _matmul_fp8(
 
         # 7. Prime LDS, overlap loads and conversion with WMMA, then drain.
         # A single slot needs a read barrier before it can be overwritten.
-        load_stage(0)
+        load_stage(0, False)
+        if fx.const_expr(LOOKAHEAD):
+            fx.rocdl.sched_barrier(0)
+            load_stage(1, True)
         if fx.const_expr(not DIRECT_B):
             decode_all()
         publish_stage(0)
-        last = k // (STAGE_K * SPLIT_K) - 1
 
-        def advance(stage):
-            load_stage(stage + 1)
+        def advance(stage, has_future):
+            if fx.const_expr(LOOKAHEAD):
+                fx.copy(move_codes, future_b, b_code_fragment)
+                if fx.const_expr(PREFETCH == "both"):
+                    fx.copy(lds_store, future_a, a_staging_fragment)
+                else:
+                    load_activation_tile(panel_index(stage + 1), a_global_destination)
+                    fx.rocdl.sched_barrier(0)
+                if fx.const_expr(has_future):
+                    load_stage(stage + 2, True)
+            else:
+                load_stage(stage + 1, False)
             if fx.const_expr(OVERLAP or SPLIT_K > 1):
                 fx.rocdl.sched_barrier(0)
             compute_stage(stage, True)
@@ -1211,13 +1410,23 @@ def _matmul_fp8(
                 lds_barrier()
             publish_stage((stage + 1) % LDS_BUFFER_STAGES)
 
-        groups, tail = divmod(last, K_UNROLL)
-        for group in range(groups):
-            for step in fx.range_constexpr(K_UNROLL):
-                advance(group * K_UNROLL + step)
+        # Drain the prefetched panel without issuing a load past the end of K.
+        stop = last - 1 if LOOKAHEAD else last
+        groups, tail = divmod(stop, K_UNROLL)
+
+        def step_stage(stage):
+            advance(stage, True)
+
+        run_groups(groups, step_stage)
         for step in fx.range_constexpr(tail):
-            advance(groups * K_UNROLL + step)
+            advance(groups * K_UNROLL + step, True)
+        if fx.const_expr(LOOKAHEAD):
+            advance(last - 1, False)
         compute_stage(last, False)
+
+    if fx.const_expr(ACCUMULATION_K):
+        for idx in fx.range_constexpr(fx.size(c_accum.shape).to_py_value()):
+            c_accum[idx] = running[idx] + c_accum[idx]
 
     # 8. The C copy follows the MMA accumulator's channel and row ownership.
     def store_output():
@@ -1373,6 +1582,7 @@ def _launch_matmul_fp8(
     RIGHT_CACHE_MODIFIER: fx.Constexpr,
     TAIL_WIDTH: fx.Constexpr,
     K_UNROLL: fx.Constexpr,
+    ACCUMULATION_K: fx.Constexpr,
     WAVES_M: fx.Constexpr,
     WAVES_N: fx.Constexpr,
     WAVE_GROUPS_N: fx.Constexpr,
@@ -1386,6 +1596,9 @@ def _launch_matmul_fp8(
     OVERLAP: fx.Constexpr,
     DECODE_ORDER: fx.Constexpr,
     STAGGER_K: fx.Constexpr,
+    EDGE_START: fx.Constexpr,
+    EDGE_M: fx.Constexpr,
+    EDGE_N: fx.Constexpr,
     DOT: fx.Constexpr,
 ):
     m = fx.get_scalar(a.shape[0])
@@ -1396,8 +1609,14 @@ def _launch_matmul_fp8(
     THREADS_PER_BLOCK = (
         THREADS_PER_SPLIT * (1 if GRID_SPLIT else SPLIT_K) * WAVE_GROUPS_N
     )
+    if fx.const_expr(EDGE_START):
+        columns = EDGE_START // BLOCK_N + ((n - EDGE_START) // EDGE_N) * (
+            BLOCK_M // EDGE_M
+        )
+    else:
+        columns = (n + BLOCK_N - 1) // BLOCK_N * GROUP_M
     grid = (
-        n // BLOCK_N * GROUP_M,
+        columns,
         fx.ceildiv(m, BLOCK_M * GROUP_M),
         SPLIT_K if GRID_SPLIT else 1,
     )
@@ -1418,35 +1637,84 @@ def _launch_matmul_fp8(
             K_UNROLL=K_UNROLL,
         ).launch(grid=grid, block=block, stream=stream)
     else:
-        _matmul_fp8(
-            a,
-            b,
-            scales,
-            c,
+
+        @flyc.kernel
+        def _matmul_fp8(
+            a: fx.Tensor,
+            b: fx.Tensor,
+            scales: fx.Tensor,
+            c: fx.Tensor,
             partials_global,
             counters,
-            BLOCK_M=BLOCK_M,
-            BLOCK_N=BLOCK_N,
-            STAGE_K=STAGE_K,
-            ROTATED=ROTATED,
-            LEFT_CACHE_MODIFIER=LEFT_CACHE_MODIFIER,
-            RIGHT_CACHE_MODIFIER=RIGHT_CACHE_MODIFIER,
-            TAIL_WIDTH=TAIL_WIDTH,
-            K_UNROLL=K_UNROLL,
-            WAVES_M=WAVES_M,
-            WAVES_N=WAVES_N,
-            WAVE_GROUPS_N=WAVE_GROUPS_N,
-            OPERAND_PATH=OPERAND_PATH,
-            PREFETCH=PREFETCH,
-            GRID_SPLIT=GRID_SPLIT,
-            SPLIT_K=SPLIT_K,
-            GROUP_M=GROUP_M,
-            LDS_BUFFER_STAGES=LDS_BUFFER_STAGES,
-            LDS_MODE=LDS_MODE,
-            OVERLAP=OVERLAP,
-            DECODE_ORDER=DECODE_ORDER,
-            STAGGER_K=STAGGER_K,
-        ).launch(grid=grid, block=block, stream=stream)
+        ):
+            shared = fx.SharedAllocator()
+            # Each block takes only one path. Both shapes fit in the same
+            # LDS allocation, sized for the larger interior tile.
+            if fx.const_expr(EDGE_START):
+                rows = BLOCK_N + (0 if OPERAND_PATH == "a_registers" else BLOCK_M)
+                size = rows * STAGE_K * LDS_BUFFER_STAGES
+                storage = shared.allocate(fx.Array[fx.BFloat16, size, 16]).peek()
+                arena = storage.view(fx.make_layout((size,), (1,)))
+            else:
+                arena = None
+
+            def run(bm, bn, row, column):
+                _matmul_tile(
+                    a,
+                    b,
+                    scales,
+                    c,
+                    partials_global,
+                    counters,
+                    shared,
+                    arena,
+                    row,
+                    column,
+                    BLOCK_M=bm,
+                    BLOCK_N=bn,
+                    STAGE_K=STAGE_K,
+                    ROTATED=ROTATED,
+                    LEFT_CACHE_MODIFIER=LEFT_CACHE_MODIFIER,
+                    RIGHT_CACHE_MODIFIER=RIGHT_CACHE_MODIFIER,
+                    TAIL_WIDTH=TAIL_WIDTH,
+                    K_UNROLL=K_UNROLL,
+                    ACCUMULATION_K=ACCUMULATION_K,
+                    WAVES_M=WAVES_M,
+                    WAVES_N=WAVES_N,
+                    WAVE_GROUPS_N=WAVE_GROUPS_N,
+                    OPERAND_PATH=OPERAND_PATH,
+                    PREFETCH=PREFETCH,
+                    GRID_SPLIT=GRID_SPLIT,
+                    SPLIT_K=SPLIT_K,
+                    LDS_BUFFER_STAGES=LDS_BUFFER_STAGES,
+                    LDS_MODE=LDS_MODE,
+                    OVERLAP=OVERLAP,
+                    DECODE_ORDER=DECODE_ORDER,
+                    STAGGER_K=STAGGER_K,
+                )
+
+            if fx.const_expr(EDGE_START):
+                # Full-width blocks precede the subdivided region in x.
+                # The latter enumerates all row pieces of one column first.
+                full = EDGE_START // BLOCK_N
+                groups = BLOCK_M // EDGE_M
+                if fx.block_idx.x < full:
+                    run(BLOCK_M, BLOCK_N, fx.block_idx.y, fx.block_idx.x)
+                else:
+                    offset = fx.block_idx.x - full
+                    run(
+                        EDGE_M,
+                        EDGE_N,
+                        fx.block_idx.y * groups + offset % groups,
+                        EDGE_START // EDGE_N + offset // groups,
+                    )
+            else:
+                row = fx.block_idx.y * GROUP_M + fx.block_idx.x % GROUP_M
+                run(BLOCK_M, BLOCK_N, row, fx.block_idx.x // GROUP_M)
+
+        _matmul_fp8(a, b, scales, c, partials_global, counters).launch(
+            grid=grid, block=block, stream=stream
+        )
 
 
 def _compile_tile(a, b, scales, c, stream, config, *, rotated, workspace):
@@ -1479,6 +1747,7 @@ def _compile_tile(a, b, scales, c, stream, config, *, rotated, workspace):
         RIGHT_CACHE_MODIFIER=config.right_cache_modifier,
         TAIL_WIDTH=config.tail_width,
         K_UNROLL=config.k_unroll,
+        ACCUMULATION_K=config.accumulation_k,
         PREFETCH=config.prefetch,
         GRID_SPLIT=config.grid_split,
         WAVES_M=config.waves_m,
@@ -1492,6 +1761,9 @@ def _compile_tile(a, b, scales, c, stream, config, *, rotated, workspace):
         OVERLAP=config.overlap,
         DECODE_ORDER=config.decode_order,
         STAGGER_K=config.stagger_k,
+        EDGE_START=config.edge_start,
+        EDGE_M=config.edge_m,
+        EDGE_N=config.edge_n,
         DOT=config.dot,
     )
 
@@ -1558,6 +1830,7 @@ ROTATED_LAYOUT = "rotated-8x512"
 ALL_LAYOUTS = {
     **LAYOUTS,
     **PANEL_LAYOUTS,
+    **{f"{r}x32": Layout(r, 32, r, 32) for r in (128, 256)},
     **SHORT_PANELS,
     **NESTED,
     ROTATED_LAYOUT: SHORT_PANELS["8x512"],
@@ -1623,6 +1896,43 @@ def prepare(b, layout="rows"):
     return Prepared(data, n, k, layout)
 
 
+def _check_schedule(config, layout, m, k, pn, pk):
+    """Check the launch before either offline compilation or execution."""
+    if not config.dot and config.block_m % (16 * config.waves_m):
+        raise ValueError("each wave must own complete WMMA rows")
+    if math.ceil(m / config.block_m) % config.group_m:
+        raise ValueError("traversal groups must cover complete block rows")
+    panel = ALL_LAYOUTS[layout]
+    bounded = panel.width == 32 and panel.rows in (64, 128, 256)
+    if config.edge_start and (
+        not bounded
+        or config.edge_start >= pn
+        or (pn - config.edge_start) % config.edge_n
+        or config.decode_order == "k8"
+    ):
+        raise ValueError("column subdivision must cover complete K16 panels")
+    cross = (
+        bounded
+        and config.operand_path in ("shared", "a_registers")
+        and not config.dot
+        and not config.grid_split
+        and config.wave_groups_n == 1
+        and _irregular_width(config.block_n, pn)
+        and config.stage_k % 32 == 0
+        and config.decode_order != "k8"
+    )
+    if (pn % config.block_n and not cross) or pk % (config.stage_k * config.split_k):
+        raise ValueError("the launch must tile the padded weight extent")
+    if bounded and not cross:
+        width = config.block_n // config.wave_groups_n
+        if width % panel.rows and panel.rows % width:
+            raise ValueError("this width needs bounded K16 panel loads")
+    if config.accumulation_k and pk % (config.accumulation_k * config.split_k):
+        raise ValueError("partial sums must partition K evenly")
+    if config.operand_path in ("registers", "a_registers", "a_step") and k != pk:
+        raise ValueError("direct register loads require a complete K axis")
+
+
 def matmul_fp8(a, weights, scales, *, out=None):
     """Single kernel, even when N or K ends inside a vector."""
     if not isinstance(a, torch.Tensor):
@@ -1677,12 +1987,7 @@ def matmul_fp8(a, weights, scales, *, out=None):
     scales = scales.view(-1).as_strided((scales.numel(),), (1,))
     c = out.as_strided((m, n), (n, 1))
     config = weights.schedule(m)
-    if math.ceil(m / config.block_m) % config.group_m:
-        raise ValueError("traversal groups must cover complete block rows")
-    if pn % config.block_n or pk % (config.stage_k * config.split_k):
-        raise ValueError("the launch must tile the padded weight extent")
-    if config.operand_path in ("registers", "a_registers", "a_step") and k != pk:
-        raise ValueError("direct register loads require a complete K axis")
+    _check_schedule(config, weights.layout, m, k, pn, pk)
     stream = fx.Stream(torch.cuda.current_stream(a.device))
     rotated = weights.layout == ROTATED_LAYOUT
     # The benchmark binds independent scratch to each graph before capture.

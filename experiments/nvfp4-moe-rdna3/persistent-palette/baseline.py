@@ -1,6 +1,7 @@
-"""NVFP4 MoE · send each short route directly to its projection waves."""
+"""NVFP4 MoE · interleave routes inside a strip of output columns."""
 
 import math
+from typing import Literal, NamedTuple
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -24,10 +25,20 @@ def unpack(weight, scales, factors):
     return (lut[codes.long()] * blocks.repeat_interleave(16, dim=-1)).bfloat16()
 
 
-def reference(x, w1, w2, s1, s2, g1, g2, topk_weights, topk_ids):
+def reference(
+    x,
+    w13,
+    w2,
+    w13_block_scale,
+    w2_block_scale,
+    w13_tensor_scale,
+    w2_tensor_scale,
+    topk_weights,
+    topk_ids,
+):
     """Check each selected expert with PyTorch matmuls."""
-    w_gate_up = unpack(w1, s1, g1)
-    w_down = unpack(w2, s2, g2)
+    w_gate_up = unpack(w13, w13_block_scale, w13_tensor_scale)
+    w_down = unpack(w2, w2_block_scale, w2_tensor_scale)
     top_k = topk_ids.shape[1]
     tokens, hidden = x.shape
     experts = w_down.shape[0]
@@ -85,46 +96,80 @@ def make_inputs(tokens, hidden, experts, intermediate, top_k):
     x = torch.randn(
         tokens, hidden, dtype=torch.bfloat16, device=device, generator=generator
     )
-    w1, s1, g1 = weights(2 * intermediate, hidden)
-    w2, s2, g2 = weights(hidden, intermediate)
+    w13, w13_block_scale, w13_tensor_scale = weights(2 * intermediate, hidden)
+    w2, w2_block_scale, w2_tensor_scale = weights(hidden, intermediate)
     values, ids = torch.rand(tokens, experts, device=device, generator=generator).topk(
         top_k
     )
-    return x, w1, w2, s1, s2, g1, g2, values.softmax(dim=-1), ids.int()
+    return (
+        x,
+        w13,
+        w2,
+        w13_block_scale,
+        w2_block_scale,
+        w13_tensor_scale,
+        w2_tensor_scale,
+        values.softmax(dim=-1),
+        ids.int(),
+    )
 
 
-def prepare(x, w1, w2, s1, s2, g1, g2, topk_weights, topk_ids, out, workspace):
+class LayerShape(NamedTuple):
+    tokens: int
+    hidden: int
+    experts: int
+    intermediate: int
+    top_k: int
+
+    @property
+    def routes(self) -> int:
+        return self.tokens * self.top_k
+
+    @property
+    def banks(self) -> int:
+        return min(self.experts, self.routes)
+
+
+def _validate_inputs(
+    x: torch.Tensor,
+    w13: torch.Tensor,
+    w2: torch.Tensor,
+    w13_block_scale: torch.Tensor,
+    w2_block_scale: torch.Tensor,
+    w13_tensor_scale: torch.Tensor,
+    w2_tensor_scale: torch.Tensor,
+    topk_weights: torch.Tensor,
+    topk_ids: torch.Tensor,
+) -> LayerShape:
     operands = (
         ("x", x, torch.bfloat16, 2),
-        ("w1", w1, torch.uint8, 3),
+        ("w13", w13, torch.uint8, 3),
         ("w2", w2, torch.uint8, 3),
-        ("s1", s1, torch.uint8, 3),
-        ("s2", s2, torch.uint8, 3),
-        ("g1", g1, torch.float32, 1),
-        ("g2", g2, torch.float32, 1),
+        ("w13_block_scale", w13_block_scale, torch.uint8, 3),
+        ("w2_block_scale", w2_block_scale, torch.uint8, 3),
+        ("w13_tensor_scale", w13_tensor_scale, torch.float32, 1),
+        ("w2_tensor_scale", w2_tensor_scale, torch.float32, 1),
         ("topk_weights", topk_weights, torch.float32, 2),
         ("topk_ids", topk_ids, torch.int32, 2),
     )
-    buffers = {}
     for name, tensor, dtype, ndim in operands:
         if not isinstance(tensor, torch.Tensor) or tensor.dtype != dtype:
             raise TypeError(f"{name} must be a {dtype} tensor")
         if tensor.ndim != ndim:
             raise ValueError(f"{name} must have {ndim} dimensions")
-        check_storage(name, tensor, x.device)
-        buffers[name] = tensor
+        _check_storage(name, tensor, x.device)
 
     tokens, hidden = x.shape
     experts, _, packed_i = w2.shape
     intermediate = packed_i * 2
     top_k = topk_ids.shape[1]
-    if not 1 <= top_k <= min(experts, 8) or experts > 256:
-        raise ValueError("Use 1 to 256 experts with up to eight selected experts")
+    if not 1 <= top_k <= experts:
+        raise ValueError("top_k must be between 1 and the number of experts")
     if min(hidden, intermediate) <= 0 or hidden % 16 or intermediate % 16:
         raise ValueError("H and I must be positive multiples of 16")
     for w, s, g, n, k in (
-        (w1, s1, g1, 2 * intermediate, hidden),
-        (w2, s2, g2, hidden, intermediate),
+        (w13, w13_block_scale, w13_tensor_scale, 2 * intermediate, hidden),
+        (w2, w2_block_scale, w2_tensor_scale, hidden, intermediate),
     ):
         if w.shape != (experts, n, k // 2) or s.shape != (experts, n, k // 16):
             raise ValueError("Expected checkpoint [E,N,K/2] and scale [E,N,K/16] bytes")
@@ -134,18 +179,10 @@ def prepare(x, w1, w2, s1, s2, g1, g2, topk_weights, topk_ids, out, workspace):
         raise ValueError("Routing tensors must share shape [T,top_k]")
     if not torch.version.hip or torch.is_autocast_enabled("cuda"):
         raise RuntimeError("NVFP4 MoE requires ROCm with autocast disabled")
-    if out is None:
-        out = torch.empty_like(x)
-    if workspace is None:
-        workspace = {}
-    if not isinstance(workspace, dict):
-        raise TypeError("workspace must be a dictionary of preallocated tensors")
-    check_buffer("out", out, x.shape, x.dtype, x.device, buffers)
-    buffers["out"] = out
-    return out, (tokens, hidden, experts, intermediate, top_k), workspace, buffers
+    return LayerShape(tokens, hidden, experts, intermediate, top_k)
 
 
-def check_storage(name, tensor, device):
+def _check_storage(name: str, tensor: torch.Tensor, device: torch.device) -> None:
     if (
         not tensor.is_cuda
         or tensor.device != device
@@ -154,40 +191,20 @@ def check_storage(name, tensor, device):
         or tensor.is_neg()
     ):
         raise ValueError(f"{name} must be contiguous on the same ROCm device as x")
-    if torch.is_grad_enabled() and tensor.requires_grad:
-        raise RuntimeError(f"{name} requires gradients, but MoE is inference-only")
 
 
-def check_buffer(name, tensor, shape, dtype, device, buffers):
+def _check_buffer(
+    name: str,
+    tensor: torch.Tensor,
+    shape: tuple[int, ...],
+    dtype: torch.dtype,
+    device: torch.device,
+) -> None:
     if not isinstance(tensor, torch.Tensor) or tensor.dtype != dtype:
         raise TypeError(f"{name} must be a {dtype} tensor")
     if tensor.shape != shape:
         raise ValueError(f"{name} must have shape {tuple(shape)}")
-    check_storage(name, tensor, device)
-    start, size = tensor.data_ptr(), tensor.numel() * tensor.element_size()
-    for other_name, other in buffers.items():
-        other_start = other.data_ptr()
-        other_size = other.numel() * other.element_size()
-        if (
-            size
-            and other_size
-            and start < other_start + other_size
-            and other_start < start + size
-        ):
-            raise ValueError(f"{name} must not overlap {other_name}")
-
-
-def scratch(spec, device, workspace, buffers):
-    result = []
-    for name, shape, dtype in spec:
-        if name in workspace:
-            tensor = workspace[name]
-            check_buffer(name, tensor, shape, dtype, device, buffers)
-        else:
-            tensor = torch.empty(shape, dtype=dtype, device=device)
-        result.append(tensor)
-        buffers[name] = tensor
-    return tuple(result)
+    _check_storage(name, tensor, device)
 
 
 def _silu(gate):
@@ -247,6 +264,15 @@ def _launch_moe_nvfp4(
     )
 
 
+def _expert_rows(packed, scales, expert):
+    # Widen before applying the expert stride, before any buffer descriptor
+    # is built. Offsets within the resulting matrices still fit in int32.
+    index64 = expert.to(fx.Int64)
+    weights = fx.slice(packed, (index64, None, None))
+    factors = fx.slice(scales, (index64, None, None))
+    return weights, factors
+
+
 def _decode_e4m3_scale(b_scale_byte):
     """Decode E4M3FN scale bits into FP32, including subnormals and NaN."""
     magnitude = (b_scale_byte & 127).to(fx.Uint32)
@@ -259,10 +285,7 @@ def _decode_e4m3_scale(b_scale_byte):
 
 
 def _bank(route, expert, routes, experts):
-    # TODO 1. Fill in bank_row. See the lesson README.
-    bank_row = None
-    if bank_row is None:
-        raise NotImplementedError("Fill in bank_row.")
+    bank_row = route if routes < experts else expert
     return bank_row
 
 
@@ -272,8 +295,8 @@ def _depth_lane(lane, lanes_per_column):
 
 @flyc.kernel
 def _palette_impl(
-    g1: fx.Tensor,
-    g2: fx.Tensor,
+    w13_tensor_scale: fx.Tensor,
+    w2_tensor_scale: fx.Tensor,
     table: fx.Tensor,
     ids: fx.Tensor,
     R: fx.Constexpr,
@@ -287,8 +310,10 @@ def _palette_impl(
     if (expert >= 0) & (expert < E):
         key = fx.thread_idx.x
         scale = _decode_e4m3_scale(key)
-        factor = (plane == 0).select(g1[expert], g2[expert])
-        level = scale * factor
+        global_scale = (plane == 0).select(
+            w13_tensor_scale[expert], w2_tensor_scale[expert]
+        )
+        level = scale * global_scale
         values = fx.make_rmem_tensor(8, fx.BFloat16)
         levels = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
         for i in fx.range_constexpr(8):
@@ -307,15 +332,15 @@ def _palette_impl(
 
 @flyc.jit
 def _launch_palette_impl(
-    g1: fx.Tensor,
-    g2: fx.Tensor,
+    w13_tensor_scale: fx.Tensor,
+    w2_tensor_scale: fx.Tensor,
     table: fx.Tensor,
     ids: fx.Tensor,
     R: fx.Constexpr,
     E: fx.Constexpr,
     stream: fx.Stream,
 ):
-    _palette_impl(g1, g2, table, ids, R, E).launch(
+    _palette_impl(w13_tensor_scale, w2_tensor_scale, table, ids, R, E).launch(
         grid=(2 * min(R, E), 1, 1), block=(256, 1, 1), stream=stream
     )
 
@@ -349,6 +374,11 @@ def _dot_bf16_pair(left, right, acc):
     )
 
 
+def _panel(block, band, span, routes):
+    panel_number = (band // routes) * span + block % span
+    return panel_number
+
+
 @flyc.kernel
 def _project_impl(
     a: fx.Tensor,
@@ -372,8 +402,6 @@ def _project_impl(
     source_a = a if ALIGNED else fx.rocdl.make_buffer_tensor(a, max_size=False)
     a_groups = fx.flat_divide(source_a, (1, GROUP_K))
     STEPS = 4 if K % (4 * GROUP_K) == 0 else 1
-    groups = fx.flat_divide(packed, (1, 1, 8 * STEPS))
-    scales_view = fx.flat_divide(scales, (1, 1, STEPS))
     load_a = fx.make_copy_atom(
         fx.UniversalCopy128b() if ALIGNED else fx.rocdl.BufferCopy16b(0), fx.BFloat16
     )
@@ -395,8 +423,13 @@ def _project_impl(
     SUB = min(32 if PAIR else 8, CHUNKS & -CHUNKS)
     COLS = WAVE // SUB
     limb = _depth_lane(lane, SUB)
-    route = fx.block_idx.x // fx.ceildiv(N, COLS)
-    requested = (fx.block_idx.x % fx.ceildiv(N, COLS)) * COLS + lane // SUB
+    WIDTH = 64
+    COLUMNS = (N + COLS - 1) // COLS
+    SPAN = COLUMNS if R <= 3 * TOP_K else min(WIDTH, COLUMNS & -COLUMNS)
+    band = fx.block_idx.x // SPAN
+    route = band % R
+    panel = _panel(fx.block_idx.x, band, SPAN, R)
+    requested = panel * COLS + lane // SUB
     column = requested if N % COLS == 0 else fx.min(requested, N - 1)
     activation = fx.make_rmem_tensor(8, fx.Uint32)
     main_sum = fx.make_rmem_tensor(2, fx.Float32)
@@ -404,10 +437,10 @@ def _project_impl(
     palette_rows = fx.flat_divide(palette, (1, 1, 4))
     load_palette = fx.make_copy_atom(fx.UniversalCopy128b(), fx.Int32)
 
-    def read_group(expert, col, block, octets, codes):
-        source = fx.slice(groups, (0, 0, None, expert, col, block))
+    def read_group(groups, scales_view, col, block, octets, codes):
+        source = fx.slice(groups, (0, None, col, block))
         fx.copy(load_w, source, octets)
-        src = fx.slice(scales_view, (0, 0, None, expert, col, block))
+        src = fx.slice(scales_view, (0, None, col, block))
         fx.copy(load_s, src, codes)
 
     def project_group(octets, codes, step, bank, result):
@@ -433,6 +466,9 @@ def _project_impl(
 
     expert = ids[route]
     if (expert >= 0) & (expert < E):
+        weight_rows, scale_rows = _expert_rows(packed, scales, expert)
+        groups = fx.flat_divide(weight_rows, (1, 8 * STEPS))
+        scales_view = fx.flat_divide(scale_rows, (1, STEPS))
         bank = _bank(route, expert, R, E)
         input_row = route // TOP_K if PAIR else route
         main_sum.fill(0)
@@ -443,9 +479,9 @@ def _project_impl(
         up_codes = fx.make_rmem_tensor(STEPS, fx.Uint8)
         for chunk in range(K // (GROUP_K * STEPS * SUB)):
             block = chunk * SUB + limb
-            read_group(expert, column, block, main, codes)
+            read_group(groups, scales_view, column, block, main, codes)
             if fx.const_expr(PAIR):
-                read_group(expert, column + N, block, up_data, up_codes)
+                read_group(groups, scales_view, column + N, block, up_data, up_codes)
             for step in fx.range_constexpr(STEPS):
                 stage = block * STEPS + step
                 gathered = fx.make_rmem_tensor(GROUP_K, fx.BFloat16)
@@ -523,117 +559,212 @@ def _launch_project_impl(
     )
 
 
-def _workspace_spec(shape):
-    tokens, hidden, experts, intermediate, top_k = shape
-    routes = tokens * top_k
-    spec = [
-        ("activated", (routes, intermediate), torch.bfloat16),
-        ("parts", (routes, hidden), torch.bfloat16),
-        ("palette", (2 * min(experts, routes), 256, 4), torch.int32),
-    ]
-    return spec
+def workspace_shapes(shape: LayerShape):
+    """Return BF16 shapes for workspace13, workspace2 and output."""
+    # Each INT32 palette entry occupies two BF16 slots.
+    palette_slots = 2 * shape.banks * 256 * 4 * 2
+    return (
+        (shape.routes * shape.intermediate + palette_slots,),
+        (shape.routes, shape.hidden),
+        (shape.tokens, shape.hidden),
+    )
+
+
+def _workspace13_views(workspace13: torch.Tensor, shape: LayerShape):
+    # I is a multiple of 16, so the palette retains the base alignment.
+    split = shape.routes * shape.intermediate
+    activated = workspace13[:split].view(shape.routes, shape.intermediate)
+    palette = workspace13[split:].view(torch.int32).view(2 * shape.banks, 256, 4)
+    return activated, palette
+
+
+def _view_fp8_scales_as_uint8(scales: torch.Tensor) -> torch.Tensor:
+    """View E4M3FN storage as byte indices without copying the checkpoint."""
+    if isinstance(scales, torch.Tensor) and scales.dtype == torch.float8_e4m3fn:
+        return scales.view(torch.uint8)
+    return scales
 
 
 def moe_nvfp4(
-    x, w1, w2, s1, s2, g1, g2, topk_weights, topk_ids, *, out=None, workspace=None
-):
-    """Evaluate a routed W4A16 SwiGLU layer from original NVFP4 checkpoint bytes."""
-    supplied_out = out is not None
-    # The checkpoint may expose its E4M3FN storage as floats or raw bytes.
-    if isinstance(s1, torch.Tensor) and s1.dtype == torch.float8_e4m3fn:
-        s1 = s1.view(torch.uint8)
-    if isinstance(s2, torch.Tensor) and s2.dtype == torch.float8_e4m3fn:
-        s2 = s2.view(torch.uint8)
-    out, shape, workspace, buffers = prepare(
-        x, w1, w2, s1, s2, g1, g2, topk_weights, topk_ids, out, workspace
+    x: torch.Tensor,
+    w13: torch.Tensor,
+    w2: torch.Tensor,
+    w13_block_scale: torch.Tensor,
+    w2_block_scale: torch.Tensor,
+    w13_tensor_scale: torch.Tensor,
+    w2_tensor_scale: torch.Tensor,
+    topk_weights: torch.Tensor,
+    topk_ids: torch.Tensor,
+    out: torch.Tensor | None = None,
+    workspace13: torch.Tensor | None = None,
+    workspace2: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Run the fused gate/up (w13) and weighted down (w2) projections.
+
+    Each block scale holds one E4M3FN value per 16 weights along K.
+    Each tensor scale holds one FP32 multiplier per expert for that projection.
+    For inference only. Output may reuse workspace13 after down projection.
+    Keep all other writable regions separate from each other and the inputs.
+    """
+    w13_block_scale, w2_block_scale = (
+        _view_fp8_scales_as_uint8(w13_block_scale),
+        _view_fp8_scales_as_uint8(w2_block_scale),
     )
-    T, H, E, I, TOP_K = shape
-    if T == 0:
-        return out
-    R = T * TOP_K
-    if max(R * H, R * I, w1.numel(), w2.numel()) >= 2**31:
-        raise ValueError("The lesson uses signed 32-bit element indices")
-    storage = scratch(_workspace_spec(shape), x.device, workspace, buffers)
-    act, parts, table = storage
-    if table.data_ptr() % 16:
-        raise ValueError("palette must be 16-byte aligned")
-    banks = min(E, R)
-    ids = topk_ids.view(-1)
+    shape = _validate_inputs(
+        x,
+        w13,
+        w2,
+        w13_block_scale,
+        w2_block_scale,
+        w13_tensor_scale,
+        w2_tensor_scale,
+        topk_weights,
+        topk_ids,
+    )
+    output = torch.empty_like(x) if out is None else out
+    _check_buffer("out", output, x.shape, x.dtype, x.device)
+    if shape.tokens == 0:
+        return output
+    largest_route_buffer = shape.routes * max(shape.hidden, shape.intermediate)
+    if max(largest_route_buffer, shape.hidden * shape.intermediate) >= 2**31:
+        raise ValueError("Intra-expert and workspace indices must fit in signed int32")
+
+    size13, size2, _ = workspace_shapes(shape)
+    if workspace13 is None:
+        workspace13 = x.new_empty(size13)
+    else:
+        _check_buffer("workspace13", workspace13, size13, x.dtype, x.device)
+        if workspace13.data_ptr() % 16:
+            raise ValueError("workspace13 must be 16-byte aligned")
+    if workspace2 is None:
+        workspace2 = x.new_empty(size2)
+    else:
+        _check_buffer("workspace2", workspace2, size2, x.dtype, x.device)
+    activated, palette = _workspace13_views(workspace13, shape)
+    expert_ids = topk_ids.view(-1)
+    route_weights = topk_weights.view(-1)
+
+    def project(
+        stage: Literal["gate_up", "down"],
+        inputs: torch.Tensor,
+        packed_weights: torch.Tensor,
+        scales: torch.Tensor,
+        palette: torch.Tensor,
+        destination: torch.Tensor,
+    ) -> None:
+        # Each output row belongs to a route. N and K follow the data flow.
+        aligned = (
+            inputs.data_ptr() % 16 == 0
+            and packed_weights.data_ptr() % 16 == 0
+            and scales.data_ptr() % 4 == 0
+        )
+        _launch_project_impl(
+            a=inputs,
+            packed=packed_weights,
+            scales=scales,
+            palette=palette,
+            weights=route_weights,
+            ids=expert_ids,
+            R=shape.routes,
+            E=shape.experts,
+            output=destination,
+            N=destination.shape[1],
+            K=inputs.shape[1],
+            TOP_K=shape.top_k,
+            PAIR=stage == "gate_up",
+            ALIGNED=aligned,
+            stream=stream,
+        )
+
     with torch.cuda.device(x.device):
         stream = fx.Stream(torch.cuda.current_stream(x.device))
-        _launch_palette_impl(g1, g2, table, ids, R, E, stream)
-        _launch_project_impl(
-            x,
-            w1,
-            s1,
-            table[:banks],
-            topk_weights.view(-1),
-            ids,
-            R,
-            E,
-            act,
-            I,
-            H,
-            TOP_K,
-            True,
-            x.data_ptr() % 16 == 0
-            and w1.data_ptr() % 16 == 0
-            and s1.data_ptr() % 4 == 0,
-            stream,
+        _launch_palette_impl(
+            w13_tensor_scale,
+            w2_tensor_scale,
+            table=palette,
+            ids=expert_ids,
+            R=shape.routes,
+            E=shape.experts,
+            stream=stream,
         )
-        _launch_project_impl(
-            act,
-            w2,
-            s2,
-            table[banks:],
-            topk_weights.view(-1),
-            ids,
-            R,
-            E,
-            parts,
-            H,
-            I,
-            TOP_K,
-            False,
-            act.data_ptr() % 16 == 0
-            and w2.data_ptr() % 16 == 0
-            and s2.data_ptr() % 4 == 0,
-            stream,
+        project(
+            "gate_up",
+            inputs=x,
+            packed_weights=w13,
+            scales=w13_block_scale,
+            palette=palette[: shape.banks],
+            destination=activated,
         )
-        _launch_moe_nvfp4(parts, ids, out, T, H, E, TOP_K, stream)
-    if supplied_out:
-        torch.autograd.graph.increment_version(out)
-    return out
+        project(
+            "down",
+            inputs=activated,
+            packed_weights=w2,
+            scales=w2_block_scale,
+            palette=palette[shape.banks :],
+            destination=workspace2,
+        )
+        # Reduce the weighted route contributions into one row per token.
+        _launch_moe_nvfp4(
+            contributions=workspace2,
+            ids=expert_ids,
+            out=output,
+            T=shape.tokens,
+            H=shape.hidden,
+            E=shape.experts,
+            TOP_K=shape.top_k,
+            stream=stream,
+        )
+    if out is not None:
+        torch.autograd.graph.increment_version(output)
+    return output
 
 
 def trace_inputs():
     """One live channel per projection. Track expert 2, token 0 and slot 0."""
     x = torch.zeros(2, 256, dtype=torch.bfloat16)
     x[0, 163], x[1, 163] = 2, 4
-    w1 = torch.zeros(3, 512, 128, dtype=torch.uint8)
+    w13 = torch.zeros(3, 512, 128, dtype=torch.uint8)
     w2 = torch.zeros(3, 256, 128, dtype=torch.uint8)
     # K index 163 is in byte 81. Intermediate channel 3 is in byte 1.
     # Both occupy the high nibble.
-    w1[:, 3, 81] = 0x20
-    w1[:, 259, 81] = 0x60
+    w13[:, 3, 81] = 0x20
+    w13[:, 259, 81] = 0x60
     w2[:, 5, 1] = 0x40
     w2[2, 5, 1] = 0xC0
-    s1 = torch.full((3, 512, 16), 0x38, dtype=torch.uint8)
-    s2 = torch.full((3, 256, 16), 0x38, dtype=torch.uint8)
-    g1 = torch.full((3,), 0.5)
-    g2 = torch.full((3,), 0.5)
+    w13_block_scale = torch.full((3, 512, 16), 0x38, dtype=torch.uint8)
+    w2_block_scale = torch.full((3, 256, 16), 0x38, dtype=torch.uint8)
+    w13_tensor_scale = torch.full((3,), 0.5)
+    w2_tensor_scale = torch.full((3,), 0.5)
     weights = torch.tensor([[0.75, 0.25], [0.5, 0.5]])
     ids = torch.tensor([[2, 0], [0, 1]], dtype=torch.int32)
-    return x, w1, w2, s1, s2, g1, g2, weights, ids
+    return (
+        x,
+        w13,
+        w2,
+        w13_block_scale,
+        w2_block_scale,
+        w13_tensor_scale,
+        w2_tensor_scale,
+        weights,
+        ids,
+    )
 
 
 def solve():
     assert _bank(0, 2, 4, 3) == 2 and _bank(0, 2, 2, 3) == 0
+    assert _panel(2115, 33, 64, 32) == 67
     cpu = trace_inputs()
     expected = reference(*cpu)
     inputs = tuple(t.cuda() for t in cpu)
-    out = torch.full_like(inputs[0], float("nan"))
-    result = moe_nvfp4(*inputs, out=out)
+    # Reduction can reuse workspace13 once down has read both views.
+    size13, size2, output_size = workspace_shapes(LayerShape(2, 256, 3, 256, 2))
+    common = inputs[0].new_empty(max(size13[0], math.prod(output_size)))
+    out = common[: math.prod(output_size)].view(output_size)
+    parts = inputs[0].new_full(size2, float("nan"))
+    result = moe_nvfp4(
+        *inputs, out=out, workspace13=common[: size13[0]], workspace2=parts
+    )
+    assert torch.isfinite(parts).all()
     assert result is out
     torch.cuda.synchronize()
     torch.testing.assert_close(result.cpu(), expected, rtol=0, atol=0)
@@ -642,6 +773,11 @@ def solve():
     one = tuple(t[:1] if t.ndim == 2 else t for t in inputs)
     torch.testing.assert_close(moe_nvfp4(*one).cpu(), expected[:1], rtol=0, atol=0)
 
+    # At width 512 each projection covers 128 column groups in two strips.
+    striped = make_inputs(4, 512, 4, 512, 2)
+    torch.testing.assert_close(
+        moe_nvfp4(*striped), reference(*striped), rtol=0.018, atol=0.008
+    )
     # Also exercise duplicate and masked slots.
     sample = make_inputs(73, 256, 4, 256, 2)
     sample[-1][:67, 0] = 1

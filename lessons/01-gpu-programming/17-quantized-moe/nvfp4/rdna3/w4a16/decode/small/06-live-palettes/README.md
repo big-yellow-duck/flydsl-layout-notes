@@ -71,4 +71,4 @@ The first read of the predecessor is clamped to tile zero. It always compares eq
 
 [Route ranks](../../../../../../../15-bf16-moe/expert-ownership/07-route-ranks/README.md) · [AMD wave32 WMMA](https://gpuopen.com/learn/wmma_on_rdna3/) · [Sources](../../../../../../../../../SOURCES.md#nvfp4-moe-on-rdna-3-2026-12-23)
 
-[Previous · Decode · 05 · packed dots](../../05-packed-dots/README.md) · [Parent · Small decode](../README.md) · [Next · Decode · Small · 07 · direct routes](../07-direct-routes/README.md)
+[Previous · Decode · 05 · packed dots](../../05-packed-dots/README.md) · [Parent · Small decode](../README.md) · [Next · Decode · Small · 08 · column strips](../08-column-strips/README.md)

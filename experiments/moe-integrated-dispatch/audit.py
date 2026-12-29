@@ -98,7 +98,7 @@ def check_case(case, name, tokens, rounds):
         shape = (tokens, *env.QWEN)
         preset, modules = env.pair(kind, shape)
         assert record["preset"] == preset.name
-        spec = env.specs(modules["original"], shape)
+        spec = env.specs(modules["integrated"], shape)
         assert record["workspace_bytes"] == sum(
             math.prod(size) * dtype.itemsize for size, dtype in spec.values()
         )

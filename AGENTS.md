@@ -8,6 +8,10 @@ Never import or dynamically load code from another lesson. A practice must also 
 
 Verify independence by copying each file on its own outside the repository and running it in the project environment. Check the solution, the unfinished starter, and a temporarily completed practice.
 
+## FlyDSL kernel naming
+
+Follow [KERNEL_NAMING.md](KERNEL_NAMING.md) when writing or refactoring FlyDSL kernels. Name intermediate views, tile collections and register fragments by operand, memory space, ownership and representation. Use the same names in practices, solutions and walkthroughs.
+
 ## Configuration changes between lessons
 
 When progressing from one lesson to the next, add at most one new configuration parameter. Count only parameters introduced in the new lesson. Before adding a second or subsequent parameter, explain what independent behavior it controls, why the existing parameters are insufficient, and obtain explicit permission from the user.

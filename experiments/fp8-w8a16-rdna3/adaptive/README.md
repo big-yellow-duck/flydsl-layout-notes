@@ -2,6 +2,8 @@
 
 Pick one layout at weight load time and keep it for every M. The [fused kernel](adaptive.py) selects the dot or WMMA tile for each call. It reads the original BF16 activation shape and writes the logical output shape, including when N and K end inside a tile. A [rocprofv3 trace](results/launches.json) recorded one kernel per forward for all 45 combinations of matrix, workload and M checked.
 
+The [gfx1151 selector and vLLM integration](../gfx1151/README.md) cover 24 distinct dense FP8 weight shapes from six checkpoints, with [Stage 3 tuning results](../gfx1151/results/README.md).
+
 **The biggest gain came from which compute tile the padding enabled.** On a 5,130 × 5,100 crop, the best choice for the mixed sequence was ordinary rows padded to 5,248 × 5,120. That cost 2.70% over the logical byte count. The sequence ran 2.15× faster than rows padded to 5,136 × 5,104, the minimum supported by this implementation. The medium sequence on the same matrix preferred a panel transpose.
 
 See the [panel width sweep](panel_k.md) for a controlled comparison of K32 through K512 at equal padding, including profiler counters and fresh workload replays.
@@ -17,6 +19,19 @@ The [N-group experiment](wave_n.md) compares direct register decoding, wave-priv
 The [profiler-guided strategy study](strategies.md) tests six more matmul optimizations and adds an optional QKVZ schedule for M = 17–32.
 
 ## Use a persistent matrix
+
+For the [measured gfx1151 shapes](../gfx1151/README.md#what-actually-reaches-the-kernel),
+use [prepare_tuned](tuned.py). It chooses a single packed weight layout at load
+time and dispatches by the current number of token rows on every call. All
+other shapes retain the fixed-panel policy.
+
+```python
+from tuned import matmul_fp8, prepare_tuned
+
+weights = prepare_tuned(b)  # E4M3FN [N, K]
+for x in batches:  # contiguous BF16 [M, K]
+    y = matmul_fp8(x, weights, scales)  # FP32 scalar or per-channel scales
+```
 
 From this directory, pass the expected call counts by M to [prepare_adaptive](policy.py). Counts can also be positive relative frequencies. The example models 16 calls, half of them at M = 1.
 

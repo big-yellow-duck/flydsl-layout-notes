@@ -143,7 +143,7 @@ def nvfp4():
 
 def prefill():
     """Trace a single replay edit through the two prefill schedules."""
-    path = NV.rsplit("/", 1)[0] + "/12-prefill-row-reuse"
+    path = NV.rsplit("/", 1)[0] + "/12-tuned-dispatch"
     d = Diagram(500, "MEDIUM · One fewer route removes a 16-row band")
     d.text(
         32,

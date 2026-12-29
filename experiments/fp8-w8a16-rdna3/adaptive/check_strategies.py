@@ -6,7 +6,7 @@ import torch
 from bench import SNAPSHOT, activations, projection
 from grouped import Grouped
 from strategies import candidates, direct, make_trial, matmul_fp8, prepare_grouped
-from tuned import _SHARED, prepare_tuned
+from tuned import _SHARED, prepare_shared
 
 
 def check(m, n, k, configs):
@@ -63,7 +63,7 @@ def variants(t):
 def check_dispatch():
     for key in ("qkvz", "qkv", "out"):
         b, s = projection(key, SNAPSHOT, 0)
-        w = prepare_tuned(b)
+        w = prepare_shared(b)
         previous = Grouped(**vars(w))
         assert previous.data is w.data
         for m in (1, 16, *range(17, 33), 33, 64, 128, 512):

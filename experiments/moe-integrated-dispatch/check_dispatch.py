@@ -37,8 +37,8 @@ def contract(kind, module):
     for invalid in (1.5, False, None):
         reject(TypeError, choose, invalid)
     if kind == "nvfp4":
-        assert choose(1, 32, 257, 32, 9) is module.Schedule.DIRECT
-        assert choose(1, 2048, 513, 2048, 16) is module.Schedule.DIRECT
+        assert choose(1, 32, 257, 32, 9) is module.Schedule.STRIPS
+        assert choose(1, 2048, 513, 2048, 16) is module.Schedule.STRIPS
         for dims in [(1, 31), (1, 32, 257, 31), (1, 65536, 1, 32768, 1)]:
             reject(ValueError, choose, *dims)
     shape = (2, 32, 4, 32, 2)
@@ -145,7 +145,7 @@ def exercise(kind, module, shape, config):
     inputs = tuple(check.offset_view(x.cuda()) for x in module.make_inputs(*shape))
     x, *_, weights, ids = inputs
     path = env.POLICIES[kind][config.value]
-    assert env.specs(env.load(path), shape) == env.specs(module, shape, config)
+    env.check_workspace_specs(env.load(path), module, shape, config)
     graph, out, ws = capture(module, kind, shape, inputs, config, offset=True)
     original = ids.clone()
     errors = {}

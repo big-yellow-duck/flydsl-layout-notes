@@ -32,7 +32,9 @@ Inside the last tile all input lanes repeat position 3 to keep the WMMA fragment
 
 [Format lesson 06](../../format/06-route-palettes/README.md) prepares a 16-byte record for each possible scale byte. Here each expert owns one bank for gate/up and another for down. This lets multiple routes reuse the rounded BF16 magnitudes. The checkpoint stays packed.
 
-For K divisible by 32, `fx.flat_divide(packed, (1, 1, 16))` groups two K16 steps. Block 5 contains bytes 80–95 and scale keys 10–11. K163 falls in step 0 at byte 81. Gate channel 3 starts at byte `(2 × 512 + 3) × 128`. Adding 81 gives absolute byte **131537**. Its scale sits at byte `(2 × 512 + 3) × 16 + 10 = 16442`. For an odd number of groups, use one group per window throughout.
+First, `_expert_rows(packed, scales, expert)` selects two views of one expert without copying any bytes. It widens the expert ID before multiplying by the stride. For example, with `H = I = 2048`, expert 512 starts at byte `512 × 2048 × 2048 = 2**31` in the packed gate/up tensor. A signed 32-bit offset would overflow here. The K loop only needs the row and window within that expert.
+
+For K divisible by 32, `fx.flat_divide(weight_rows, (1, 16))` groups two K16 steps. Block 5 contains bytes 80–95 and scale keys 10–11. K163 falls in step 0 at byte 81. Gate channel 3 starts at byte `(2 × 512 + 3) × 128`. Adding 81 gives absolute byte **131537**. Its scale sits at byte `(2 × 512 + 3) × 16 + 10 = 16442`. For an odd number of groups, use one group per window throughout.
 
 ```python
 palette_rows = fx.flat_divide(palette, (1, 1, 4))
@@ -44,7 +46,7 @@ Lanes 3 and 19 supply the same column to wave32 WMMA. Each copies four words fro
 
 ## Check the launch and result
 
-A single workgroup of 256 threads sorts the four routes by expert. Three 16-row tiles and 16 output-column tiles give 48 one-wave workgroups per projection. The reducer uses a `(2,2)` grid of 128 threads. One palette launch uses six workgroups of 256 threads for the three experts and two projections.
+A single wave of 32 threads sorts the four routes by expert. Three 16-row tiles and 16 output-column tiles give 48 one-wave workgroups per projection. The reducer uses a `(2,2)` grid of 128 threads. One palette launch uses six workgroups of 256 threads for the three experts and two projections.
 
 Gate and up give 1 and 4. Rounding SiLU(1) to BF16 gives 0.73046875, so the activation at channel 3 is **2.921875**. The high nibble of `w2[2,5,1] = 0xC0` gives weight −1 after scaling. Applying the slot coefficient 0.75 and rounding yields −2.1875. Expert 0 contributes +0.73046875 from slot 1. The final BF16 sum is **`out[0,5] = -1.453125`**. The second token gives `out[1,5] = 14.0625`.
 

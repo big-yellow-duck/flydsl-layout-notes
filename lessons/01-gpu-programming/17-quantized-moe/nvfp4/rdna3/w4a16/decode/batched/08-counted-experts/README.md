@@ -33,11 +33,11 @@ inclusive = _pack_counts(size, count, fx.ceildiv(small, DOT_ROWS))
 
 The grids reserve space for each list. A workgroup reads its own list's live count on the GPU. Unused workgroups return early. A large expert gets `ceil(rows / 16)` WMMA tiles for each column panel. Each short expert gets a single dot tile per panel. Every workgroup retains its own fixed wave layout.
 
-With more than 1,024 routes, separate clear, histogram, prefix and scatter kernels replace the short-call scan. The prefix kernel uses the same predicate. Changing IDs after graph capture can move work in either direction.
+With more than 1,024 routes or at least 1,024 experts, separate clear, histogram, prefix and scatter kernels replace the short-call scan. The prefix kernel uses the same predicate. Changing IDs after graph capture can move work in either direction.
 
 ## Check the launch and result
 
-The six-token fixture uses one 256-thread scheduler and six palette groups. Each WMMA projection reserves `3 × 16` waves with 16 live. Each dot projection reserves `3 × 32` waves with 64 live. The reducer grid is `(2,6)` with 128 threads.
+The six-token fixture uses one 32-thread scheduler and six palette groups. Each WMMA projection reserves `3 × 16` waves with 16 live. Each dot projection reserves `3 × 32` waves with 64 live. The reducer grid is `(2,6)` with 128 threads.
 
 Gate and up give 1 and 4. Rounding SiLU(1) to BF16 gives 0.73046875, so the activation at channel 3 is **2.921875**. The high nibble of `w2[2,5,1] = 0xC0` gives weight −1 after scaling. Applying the slot coefficient 0.75 and rounding yields −2.1875. Expert 0 contributes +0.73046875 from slot 1. The final BF16 sum is **`out[0,5] = -1.453125`**. The second token gives `out[1,5] = 14.0625`.
 

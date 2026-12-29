@@ -48,6 +48,10 @@ def module_path(name, source_dir=None):
         candidate = Path(source_dir) / f"{name}.py"
         if candidate.is_file():
             return candidate
+    # Keep the original six-way replay and its recorded comparisons reproducible.
+    archived = {"decode/small/07": "direct.py", "prefil/medium/06": "medium.py"}
+    if name in archived:
+        return Path(__file__).parent / "archive" / archived[name]
     matches = list(LESSONS.glob(f"{name}-*/solution.py"))
     if len(matches) != 1:
         raise ValueError(f"Expected exactly one solution for {name!r}, got {matches}")
@@ -93,15 +97,44 @@ def inputs(name, checkpoint):
     return (x, *checkpoint, weights, ids)
 
 
+def prepare_inputs(module, gpu):
+    """Convert checkpoint scales before capture for persistent-palette kernels."""
+    if not hasattr(module, "prepare_palette"):
+        return gpu
+    return (*gpu[:5], module.prepare_palette(*gpu[5:7]), *gpu[-2:])
+
+
+def workspace_args(module, shape, device="cuda"):
+    """Return launcher keywords and logical views for intermediate checks."""
+    if hasattr(module, "workspace_shapes"):
+        layer = module.LayerShape(*shape)
+        size13, size2, _ = module.workspace_shapes(layer)
+        shared = torch.empty(size13, device=device, dtype=torch.bfloat16)
+        parts = shared.new_empty(size2)
+        if hasattr(module, "prepare_palette"):
+            return (
+                {"workspace13": shared, "workspace2": parts},
+                {"activated": shared, "parts": parts},
+            )
+        activated, palette = module._workspace13_views(shared, layer)
+        return (
+            {"workspace13": shared, "workspace2": parts},
+            {"activated": activated, "parts": parts, "palette": palette},
+        )
+    scratch = {
+        key: torch.empty(size, device=device, dtype=dtype)
+        for key, size, dtype in module._workspace_spec(shape)
+    }
+    return {"workspace": scratch}, scratch
+
+
 def fly(module, gpu):
     x = gpu[0]
     shape = (x.size(0), H, E, I, TOP)
-    scratch = {
-        key: torch.empty(size, device="cuda", dtype=dtype)
-        for key, size, dtype in module._workspace_spec(shape)
-    }
+    gpu = prepare_inputs(module, gpu)
+    kwargs, scratch = workspace_args(module, shape)
     out = torch.empty_like(x)
-    return (lambda: module.moe_nvfp4(*gpu, out=out, workspace=scratch)), sum(
+    return (lambda: module.moe_nvfp4(*gpu, out=out, **kwargs)), sum(
         t.numel() * t.element_size() for t in scratch.values()
     )
 
@@ -392,7 +425,7 @@ def expand(checkpoint):
         expanded = torch.empty(
             *w.shape[:2], w.size(2) * 2, device="cuda", dtype=torch.bfloat16
         )
-        for e in range(0, E, 8):
+        for e in range(0, w.shape[0], 8):
             sl = slice(e, e + 8)
             scale = s[sl].view(torch.float8_e4m3fn).float() * g[sl, None, None]
             for half in (0, 1):

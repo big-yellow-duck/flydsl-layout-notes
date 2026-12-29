@@ -1,7 +1,8 @@
-"""Experimental N grouping for the 5120x6144 output projection."""
+"""Fixed-panel schedules and experimental N grouping for the output projection."""
 
-from adaptive import ROTATED_LAYOUT, Config, matmul_fp8, prepare
-from once import OncePrepared
+from dataclasses import replace
+
+from adaptive import ROTATED_LAYOUT, Config, Prepared, matmul_fp8, prepare
 
 __all__ = ["matmul_fp8", "prepare_grouped"]
 
@@ -14,6 +15,16 @@ _OUTPUT = Config(
     overlap=False, decode_order="even", stagger_k=0, dot=False,
 )
 # fmt: on
+
+
+class OncePrepared(Prepared):
+    """A single immutable layout with the large WMMA tile tuned for this reader."""
+
+    def schedule(self, m):
+        tile = super().schedule(m)
+        if tile.name == "tall":
+            return replace(tile, lds_mode="swizzle", stagger_k=64)
+        return tile
 
 
 class Grouped(OncePrepared):
