@@ -123,6 +123,7 @@ def _fallback(m, n, k):
 _compiled = {}
 RIGHT_LAYOUT = "column-major"
 
+# fmt: off
 # BEGIN GENERATED MATMUL CONFIGS
 # Edit configs/*.csv, then run tools/sync_matmul_configs.py.
 CONFIGS_BY_SHAPE = {
@@ -138,6 +139,7 @@ CONFIGS_BY_ARCH = {
     },
 }
 # END GENERATED MATMUL CONFIGS
+# fmt: on
 
 
 def _choose(m, n, k, arch, config):

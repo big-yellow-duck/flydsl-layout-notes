@@ -1,6 +1,6 @@
 """Draw the two gfx1201 BF16 projection traces with Pillow."""
 
-from draw_lesson_visuals import BLUE, GOLD, GRAY, PURPLE, TEAL, Diagram
+from draw_lesson_visuals import BLUE, GOLD, GRAY, TEAL, Diagram
 
 ROOT = "01-gpu-programming/13-matmul"
 

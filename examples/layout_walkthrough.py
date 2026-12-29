@@ -9,7 +9,10 @@ from pathlib import Path
 
 
 def supports_lesson(path, arch):
-    if "rdna4" in path.parts:
+    if "rdna4" in path.parts or path.parent.name in {
+        "17-native-transposed-b",
+        "18-wave-dot",
+    }:
         return arch == "gfx1201"
     if "rdna3" in path.parts:
         if "fp8" in path.parts:

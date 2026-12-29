@@ -172,6 +172,10 @@ Stage 08 selects locked configurations with `CONFIGS_BY_SHAPE[(M,N,K)]`: the 102
 
 In [BF16 matmul stage 16](lessons/01-gpu-programming/13-matmul/16-right-register-staging/README.md), `right_in_registers=True` gathers one B column per WMMA lane with bounded 16-bit loads. Each lane keeps the K values in a fragment shaped by `thread_mma.make_fragment_B`.
 
+[Stage 17](lessons/01-gpu-programming/13-matmul/17-native-transposed-b/README.md) passes a contiguous checkpoint weight to the kernel as `(N,K)` with strides `(K,1)`. For `C = A @ W.T`, divide W by `(BN,BK)` and select `(None,None,block,step)`. LDS padding changes only the local pitch.
+
+[Stage 18](lessons/01-gpu-programming/13-matmul/18-wave-dot/README.md) loads eight BF16 elements per lane with `BufferCopy128b`, reinterprets the bits as four pairs, and accumulates with `fx.rocdl.fdot2_f32_bf16_`. Use `fx.gpu.shuffle_xor(total, mask, 32)` for power-of-two masks below the lane group size. Only lane zero in each group stores.
+
 [Wave specialization and semaphore handoffs](experiments/wave-specialization/README.md) remain archived research. The main path retains all-wave prefetch; [12 explains the measured choice](lessons/01-gpu-programming/13-matmul/12-operand-paths/README.md#why-the-course-keeps-prefetch).
 
 ### Routed expert tiles
