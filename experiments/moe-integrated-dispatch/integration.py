@@ -64,11 +64,34 @@ def pair(kind, shape):
     assert preset.value == original(kind, shape)
     fixed = load(POLICIES[kind][preset.value])
     if shape[0]:
-        assert specs(fixed, shape) == specs(auto, shape) == specs(auto, shape, preset)
+        check_workspace_specs(fixed, auto, shape, preset)
     return preset, {"original": fixed, "integrated": auto}
 
 
+def check_workspace_specs(fixed, auto, shape, preset):
+    expected = specs(auto, shape, preset)
+    assert expected == specs(auto, shape)
+    if hasattr(fixed, "prepare_palette"):
+        # Only integrated dispatch still builds its table in scratch.
+        expected.pop("palette")
+    assert specs(fixed, shape) == expected
+
+
+def shared_workspace(modules, shape):
+    """Share activation and contribution storage across serial graph replays."""
+    fixed = modules["original"]
+    views = allocate(modules["integrated"], shape)
+    if hasattr(fixed, "prepare_palette"):
+        kwargs = {"workspace13": views["activated"], "workspace2": views["parts"]}
+    else:
+        kwargs = {"workspace": views}
+    return views, {"original": kwargs, "integrated": {"workspace": views}}
+
+
 def specs(module, shape, *config):
+    if hasattr(module, "workspace_shapes"):
+        _, views = compare.workspace_args(module, shape, device="meta")
+        return {name: (tuple(t.shape), t.dtype) for name, t in views.items()}
     return {
         name: (size, dtype)
         for name, size, dtype in module._workspace_spec(shape, *config)

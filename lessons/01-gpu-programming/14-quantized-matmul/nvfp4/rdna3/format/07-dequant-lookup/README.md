@@ -106,4 +106,4 @@ The prepared path cut about 14% from the medium case. It took about 13% longer o
 
 </details>
 
-[Previous · Repack weights](../06-repacked-weights/README.md) · [RDNA 3 format](../README.md) · [Next · Decode and run BF16 matmul](../../w4a16/02-dequant-matmul/README.md)
+[Previous · Repack weights](../06-repacked-weights/README.md) · [RDNA 3 format](../README.md) · [Next · Two lookups per expert](../08-expert-palettes/README.md)

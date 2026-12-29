@@ -20,8 +20,9 @@ For token 0, follow slot 0 into expert 2. Gate channel 3 uses `w1[2,3,81] = 0x20
 Each packed window contains eight K16 groups, or 64 weight bytes and eight scale bytes. `groups` divides the final axis into 64-byte windows. `scales_view` divides the scale axis into groups of eight.
 
 ```python
-groups = fx.flat_divide(packed, (1, 1, 8 * STEPS))
-scales_view = fx.flat_divide(scales, (1, 1, STEPS))
+weight_rows, scale_rows = _expert_rows(packed, scales, expert)
+groups = fx.flat_divide(weight_rows, (1, 8 * STEPS))
+scales_view = fx.flat_divide(scale_rows, (1, STEPS))
 ```
 
 ![Lanes 3 and 19 exchange their disjoint halves of the packed row](../../../../../../../assets/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/04-half-wave-loads/lanes.svg)
@@ -39,7 +40,7 @@ When the K width cannot be divided into complete 256-value blocks, the code uses
 
 ## Check the launch and result
 
-A single workgroup of 256 threads sorts the four routes by expert. Three 16-row tiles and 16 output-column tiles give 48 one-wave workgroups per projection. The reducer uses a `(2,2)` grid of 128 threads. Palette preparation uses six groups of 256 threads.
+A single wave of 32 threads sorts the four routes by expert. Three 16-row tiles and 16 output-column tiles give 48 one-wave workgroups per projection. The reducer uses a `(2,2)` grid of 128 threads. Palette preparation uses six groups of 256 threads.
 
 Gate and up give 1 and 4. Rounding SiLU(1) to BF16 gives 0.73046875, so the activation at channel 3 is **2.921875**. The high nibble of `w2[2,5,1] = 0xC0` gives weight −1 after scaling. Applying the slot coefficient 0.75 and rounding yields −2.1875. Expert 0 contributes +0.73046875 from slot 1. The final BF16 sum is **`out[0,5] = -1.453125`**. The second token gives `out[1,5] = 14.0625`.
 

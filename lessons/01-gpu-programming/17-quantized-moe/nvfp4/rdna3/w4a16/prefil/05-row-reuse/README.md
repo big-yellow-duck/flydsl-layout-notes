@@ -38,7 +38,7 @@ The two A fragments share the B register fragment at each `fx.gemm`. The accumul
 
 ## Check the launch and result
 
-With 84 routes and three experts the scheduler has one block of 256 threads. Six blocks prepare palettes. Expert 0 takes two row tiles and the others one each. Each projection reserves five tiles times 16 panels, giving 80 one-wave groups with 64 live. The reducer grid is `(2,42)` with 128 threads.
+With 84 routes and three experts the scheduler has one block of 96 threads. Six blocks prepare palettes. Expert 0 takes two row tiles and the others one each. Each projection reserves five tiles times 16 panels, giving 80 one-wave groups with 64 live. The reducer grid is `(2,42)` with 128 threads.
 
 Gate and up give 1 and 4. Rounding SiLU(1) to BF16 gives 0.73046875, so the activation at channel 3 is **2.921875**. The high nibble of `w2[2,5,1] = 0xC0` gives weight −1 after scaling. Applying the slot coefficient 0.75 and rounding yields −2.1875. Expert 0 contributes +0.73046875 from slot 1. The final BF16 sum is **`out[0,5] = -1.453125`**. The second token gives `out[1,5] = 14.0625`.
 

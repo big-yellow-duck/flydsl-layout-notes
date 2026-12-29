@@ -70,7 +70,7 @@ Store diagrams under `assets/<section>/<lesson>/`, mirroring the `lessons/` hier
 
 The lessons embed SVGs; PNG copies are included for convenient previews. The numerical walkthrough requires the pinned FlyDSL/ROCm GPU environment. Keep practice TODOs unfinished and solutions runnable.
 
-For new kernels, present data views before ownership and access: create or reuse views, select the work, assign ownership, then load/compute/store. Name intermediate views rather than nesting view creation inside partition calls. Reuse an incoming layout when it already fits. Keep layout-only exercises focused on mappings and keep broad equivalence checks separate from the first access example. Explain coordinate tensors explicitly as index-only views. Keep practice TODO names and README instructions aligned.
+For new kernels, present data views before ownership and access: create or reuse views, select the work, assign ownership, then load/compute/store. Follow the [kernel naming guide](KERNEL_NAMING.md) for intermediate views, tiles and register fragments. Give each view a name before passing it to a partition operation. Reuse an incoming layout when it already fits. Keep layout-only exercises focused on mappings and keep broad equivalence checks separate from the first access example. Explain coordinate tensors explicitly as index-only views. Keep practice TODO names and README instructions aligned.
 
 Archived research figures can be regenerated separately with `python3 experiments/wave-local-prefetch/draw_figures.py` and `python3 experiments/wave-specialization/draw_figures.py`. Their native sources and raw result snapshots retain the original experiments.
 

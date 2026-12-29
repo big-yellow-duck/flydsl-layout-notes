@@ -145,7 +145,7 @@ def exercise(kind, module, shape, config):
     inputs = tuple(check.offset_view(x.cuda()) for x in module.make_inputs(*shape))
     x, *_, weights, ids = inputs
     path = env.POLICIES[kind][config.value]
-    assert env.specs(env.load(path), shape) == env.specs(module, shape, config)
+    env.check_workspace_specs(env.load(path), module, shape, config)
     graph, out, ws = capture(module, kind, shape, inputs, config, offset=True)
     original = ids.clone()
     errors = {}

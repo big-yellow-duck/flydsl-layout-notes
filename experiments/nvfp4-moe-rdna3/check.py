@@ -50,15 +50,29 @@ def standalone(solution):
     return observations
 
 
-def offset_view(tensor):
-    flat = tensor.new_empty(tensor.numel() + 1)
-    return flat[1:].view_as(tensor).copy_(tensor)
+def offset_view(tensor, elements=1):
+    flat = tensor.new_empty(tensor.numel() + elements)
+    return flat[elements:].view_as(tensor).copy_(tensor)
 
 
 def operands(module, shape, offset):
     data = list(module.make_inputs(*shape))
     if offset:
-        data = list(map(offset_view, data))
+        if hasattr(module, "_groups_per_window"):
+            # Exercise the minimum permitted base alignment for each row width.
+            _, hidden, _, intermediate, _ = shape
+            offsets = [
+                8,
+                *[min(16, k // 2 & -(k // 2)) for k in (hidden, intermediate)],
+                *[min(4, k // 16 & -(k // 16)) for k in (hidden, intermediate)],
+                1,
+                1,
+                1,
+                1,
+            ]
+            data = [offset_view(t, n) for t, n in zip(data, offsets, strict=True)]
+        else:
+            data = list(map(offset_view, data))
     # Exercise all 16 E2M1 codes and both signs of every finite E4M3FN
     # scale, including subnormals. Keep products in the normal BF16 range.
     for index in (1, 2):
@@ -179,20 +193,22 @@ def exercise(module, shape, offset):
     gpu = operands(module, shape, offset)
     x, *_, weights, ids = gpu
     dense = compare.expand(gpu[1:7])
-    ws = {
-        key: torch.empty(size, dtype=dtype, device="cuda")
-        for key, size, dtype in module._workspace_spec(shape)
-    }
+    inputs = compare.prepare_inputs(module, gpu)
+    kwargs, ws = compare.workspace_args(module, shape)
     out = torch.empty_like(x)
     if offset:
-        ws["activated"] = offset_view(ws["activated"])
+        if "workspace13" not in kwargs:
+            ws["activated"] = offset_view(ws["activated"])
+        elif hasattr(module, "_groups_per_window"):
+            ws["activated"] = offset_view(ws["activated"], 8)
+            kwargs["workspace13"] = ws["activated"]
         out = offset_view(out)
     for _ in range(2):
-        result = module.moe_nvfp4(*gpu, out=out, workspace=ws)
+        result = module.moe_nvfp4(*inputs, out=out, **kwargs)
         assert result is out
     graph = torch.cuda.CUDAGraph()
     with torch.cuda.graph(graph, stream=torch.cuda.current_stream()):
-        module.moe_nvfp4(*gpu, out=out, workspace=ws)
+        module.moe_nvfp4(*inputs, out=out, **kwargs)
     experts = shape[2]
     saved = ids.clone()
     errors = {}
@@ -204,6 +220,9 @@ def exercise(module, shape, offset):
             weights.mul_(0.875)
             x.neg_()
             gpu[5].mul_(0.75)
+            if hasattr(module, "prepare_palette"):
+                # Refresh the captured buffer in place after a weight reload.
+                inputs[5].copy_(module.prepare_palette(*gpu[5:7]))
         if tag == "mixed":
             ids.copy_(saved)
             ids.view(-1)[::7] = experts
@@ -223,9 +242,38 @@ def exercise(module, shape, offset):
     return errors
 
 
+def large_bank(module):
+    """Compare high expert offsets with the same weights in a compact bank."""
+    compact = module.make_inputs(7, 2048, 3, 2048, 2)
+    x, *checkpoint, coefficients, ids = compact
+    # Exercise both short and full gate tiles above the signed offset boundary.
+    ids[:, 0] = 1
+    ids[:, 1] = 0
+    ids[-1, 1] = 2
+    expected = module.reference(*compact)
+    mapping = torch.tensor([0, 1024, 1025], device=x.device, dtype=torch.int32)
+    bank = []
+    for tensor in checkpoint:
+        expanded = tensor.new_empty((1026, *tensor.shape[1:]))
+        if tensor.ndim == 1:
+            # Palette preparation may read multipliers for inactive experts.
+            expanded.zero_()
+        expanded[0].copy_(tensor[0])
+        expanded[1024:].copy_(tensor[1:])
+        bank.append(expanded)
+    assert bank[0][1024].data_ptr() - bank[0].data_ptr() == 2**32
+    assert bank[1][1024].data_ptr() - bank[1].data_ptr() == 2**31
+    inputs = compare.prepare_inputs(
+        module, (x, *bank, coefficients, mapping[ids.long()])
+    )
+    actual = module.moe_nvfp4(*inputs)
+    return compare.check(actual, expected)
+
+
 def validation(module):
-    args = module.make_inputs(2, 16, 2, 16, 2)
-    assert module.moe_nvfp4(*module.make_inputs(0, 16, 2, 16, 2)).shape == (0, 16)
+    args = compare.prepare_inputs(module, module.make_inputs(2, 16, 2, 16, 2))
+    empty = compare.prepare_inputs(module, module.make_inputs(0, 16, 2, 16, 2))
+    assert module.moe_nvfp4(*empty).shape == (0, 16)
     x, *_, weights, ids = args
 
     def reject(error, *inputs, **kwargs):
@@ -237,8 +285,32 @@ def validation(module):
 
     reject(TypeError, x.half(), *args[1:])
     reject(TypeError, *args[:-1], ids.long())
+    for slots in (0, 3):
+        reject(
+            ValueError, *args[:-2], weights.new_zeros(2, slots), ids.new_zeros(2, slots)
+        )
     reject(ValueError, *args[:-2], weights.T, ids)
     reject(ValueError, *args[:-1], ids.cpu())
+    if hasattr(module, "_groups_per_window"):
+        shape = (2, 64, 2, 32, 2)
+        aligned = compare.prepare_inputs(module, module.make_inputs(*shape))
+        for index in range(5):
+            bad = list(aligned)
+            bad[index] = offset_view(bad[index])
+            reject(ValueError, *bad)
+        scratch, _ = compare.workspace_args(module, shape)
+        reject(ValueError, *aligned, workspace13=offset_view(scratch["workspace13"]))
+    if hasattr(module, "workspace_shapes"):
+        kwargs, _ = compare.workspace_args(module, (2, 16, 2, 16, 2))
+        if hasattr(module, "prepare_palette"):
+            reject(ValueError, *args[:5], offset_view(args[5]), *args[-2:])
+            reject(ValueError, *args, workspace13=x)
+        else:
+            reject(ValueError, *args, workspace13=offset_view(kwargs["workspace13"]))
+        reject(ValueError, *args, workspace2=x)
+        reject(TypeError, *args, workspace2=kwargs["workspace2"].float())
+        reject(ValueError, *args, out=x[:1])
+        return
     reject(ValueError, *args, out=x)
     if any(
         key == "sorted_ids" for key, *_ in module._workspace_spec((2, 16, 2, 16, 2))
@@ -255,6 +327,11 @@ def main():
     parser.add_argument("variants", nargs="*")
     parser.add_argument("--standalone", action="store_true")
     parser.add_argument("--only-files", action="store_true")
+    parser.add_argument(
+        "--large-bank",
+        action="store_true",
+        help="Test 4 GiB and 2 GiB expert offsets (requires about 7 GiB of free GPU memory)",
+    )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     names = args.variants or [
@@ -272,6 +349,8 @@ def main():
             if not args.only_files:
                 module = compare.load(label)
                 validation(module)
+                if args.large_bank:
+                    record["large_bank"] = large_bank(module)
                 cases = [
                     ((1, 16, 1, 16, 1), False),
                     ((3, 64, 32, 128, 4), False),
@@ -279,7 +358,13 @@ def main():
                     ((128, 64, 256, 64, 8), False),
                     ((129, 48, 8, 80, 8), False),
                     ((11, 256, 8, 256, 3), True),
+                    # Exercise a partial final wave and the global worklist
+                    # with the highest expert ID selected during skew replay.
+                    ((3, 32, 513, 32, 16), False),
+                    ((4, 32, 1025, 32, 9), False),
                 ]
+                if hasattr(module, "_groups_per_window"):
+                    cases.extend([((3, 32, 4, 64, 2), True), ((4, 64, 4, 96, 2), True)])
                 if hasattr(module, "select_config"):
                     cases.extend(
                         [

@@ -29,7 +29,7 @@ A wave needs the multiply when its first local row precedes the live count. Both
 sync()
 stage_values()
 sync()
-fetch(expert, block + 1)
+fetch(groups, scale_rows, block + 1)
 if fx.const_expr(PAIR):
     if _active_wave(m_offset, rows):
         compute()

@@ -329,6 +329,15 @@ def public_api_checks():
                 b = b.T.contiguous().T
             args = (a, b)
             reference = (a_cpu.float() @ b_cpu.float()).bfloat16()
+        elif operation == "decode_expert_palette":
+            factors = torch.tensor([0.5, 0.25], device="cuda")
+            args = (
+                torch.full((2, 8), 0xD5, dtype=torch.uint8, device="cuda"),
+                torch.full((2, 1), 0x30, dtype=torch.uint8, device="cuda"),
+                module["prepare_palette"](factors),
+            )
+            pair = torch.tensor([0.375, -0.375]).repeat(8)
+            reference = torch.stack((pair * 2, pair)).bfloat16()
         elif operation in ("decode_experts", "project_experts"):
             # Expert 1 uses scale 2 and factor 0.5. Route 1 is masked.
             args = (
@@ -348,6 +357,8 @@ def public_api_checks():
             inputs = module["trace_inputs"]()
             args = tuple(tensor.cuda() for tensor in inputs)
             reference = module["reference"](*inputs)
+            if "prepare_palette" in module:
+                args = (*args[:5], module["prepare_palette"](*args[5:7]), *args[-2:])
         elif operation in (
             "dequantize_scaled",
             "matmul_nvfp4_fp8",

@@ -121,8 +121,8 @@ def prepare(x, w1, w2, s1, s2, g1, g2, topk_weights, topk_ids, out, workspace):
     experts, _, packed_i = w2.shape
     intermediate = packed_i * 2
     top_k = topk_ids.shape[1]
-    if not 1 <= top_k <= min(experts, 8) or experts > 256:
-        raise ValueError("Use 1 to 256 experts with up to eight selected experts")
+    if not 1 <= top_k <= experts:
+        raise ValueError("top_k must be between 1 and the number of experts")
     if min(hidden, intermediate) <= 0 or hidden % 16 or intermediate % 16:
         raise ValueError("H and I must be positive multiples of 16")
     for w, s, g, n, k in (
@@ -418,6 +418,15 @@ def _launch_moe_nvfp4(
     )
 
 
+def _expert_rows(packed, scales, expert):
+    # Widen before applying the expert stride, before any buffer descriptor
+    # is built. Offsets within the resulting matrices still fit in int32.
+    index64 = expert.to(fx.Int64)
+    weights = fx.slice(packed, (index64, None, None))
+    factors = fx.slice(scales, (index64, None, None))
+    return weights, factors
+
+
 def _decode_e4m3_scale(b_scale_byte):
     """Decode E4M3FN scale bits into FP32, including subnormals and NaN."""
     magnitude = (b_scale_byte & 127).to(fx.Uint32)
@@ -548,7 +557,6 @@ def _project_impl(
     n_offset = wave % CW * GN
     source_a = fx.rocdl.make_buffer_tensor(a, max_size=False) if ALIGNED else a
     a_groups = fx.flat_divide(source_a, (1, MMA))
-    groups = fx.flat_divide(packed, (1, 1, 8))
     palette_rows = fx.flat_divide(
         fx.rocdl.make_buffer_tensor(palette, max_size=False), (1, 1, 4)
     )
@@ -606,7 +614,7 @@ def _project_impl(
     chunk = tid % STEPS
     row0 = tid // STEPS
 
-    def load_chunk(expert, stage):
+    def load_chunk(groups, scale_rows, stage):
         for plane in fx.range_constexpr(REPS):
             for j in fx.range_constexpr(B_LOADS):
                 offset = n_base + _row_in_stage(tid, j, NT, STEPS)
@@ -614,9 +622,9 @@ def _project_impl(
                     offset = fx.min(offset, N - 1)
                 col = plane * N + offset
                 idx = plane * B_LOADS + j
-                source = fx.slice(groups, (0, 0, None, expert, col, stage))
+                source = fx.slice(groups, (0, None, col, stage))
                 fx.copy(load_w, source, fx.slice(b_dst, (None, idx)))
-                keys[idx] = scales[expert, col, stage]
+                keys[idx] = scale_rows[col, stage]
         for j in fx.range_constexpr(A_LOADS):
             src = fx.slice(a_groups, (0, None, a_rows[j], stage))
             gathered = fx.slice(a_dst, (None, j))
@@ -628,17 +636,17 @@ def _project_impl(
             else:
                 fx.copy(load_a, src, gathered)
 
-    def fetch(expert, block):
+    def fetch(groups, scale_rows, block):
         stage = block * STEPS + chunk
         if fx.const_expr(K % BK == 0):
-            load_chunk(expert, stage)
+            load_chunk(groups, scale_rows, stage)
         else:
             # A partial K stage still has to reach both workgroup barriers.
             a_buffer.fill(0)
             b_buffer.fill(0)
             keys.fill(0)
             if stage < K // MMA:
-                load_chunk(expert, stage)
+                load_chunk(groups, scale_rows, stage)
 
     def lookup(expert):
         for item in fx.range_constexpr(B_LOADS * REPS):
@@ -700,7 +708,9 @@ def _project_impl(
                 a_rows[j] = position
         accum.fill(0)
         up_accum.fill(0)
-        fetch(expert, 0)
+        weight_rows, scale_rows = _expert_rows(packed, scales, expert)
+        groups = fx.flat_divide(weight_rows, (1, 8))
+        fetch(groups, scale_rows, 0)
         lookup(expert)
         # The next fetch uses private registers. Neither barrier has to
         # wait for unrelated global traffic to retire.
@@ -708,7 +718,7 @@ def _project_impl(
             sync()
             stage_values()
             sync()
-            fetch(expert, block + 1)
+            fetch(groups, scale_rows, block + 1)
             # A wave-row can skip private WMMA operations. It still helps
             # the other waves fill LDS and must reach both barriers.
             if fx.const_expr(PAIR):
@@ -821,8 +831,8 @@ def moe_nvfp4(
     if T == 0:
         return out
     R = T * TOP_K
-    if max(R * H, R * I, w1.numel(), w2.numel()) >= 2**31:
-        raise ValueError("The lesson uses signed 32-bit element indices")
+    if max(R * H, R * I, H * I) >= 2**31:
+        raise ValueError("Intra-expert and workspace indices must fit in signed int32")
     storage = scratch(_workspace_spec(shape), x.device, workspace, buffers)
     act, parts, ids, tiles, total, gate_tiles, table = storage[:7]
     if table.data_ptr() % 16:

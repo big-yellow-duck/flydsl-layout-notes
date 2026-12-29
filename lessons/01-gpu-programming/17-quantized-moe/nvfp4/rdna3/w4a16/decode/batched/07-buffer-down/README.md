@@ -26,10 +26,13 @@ Each group of 16 K elements occupies eight bytes and has one scale. Eight groups
 ## Describe each transfer
 
 ```python
-source_w = fx.rocdl.make_buffer_tensor(packed, max_size=False) if WIDE else packed
+weight_rows, scale_rows = _expert_rows(packed, scales, expert)
+if fx.const_expr(WIDE):
+    weight_rows = fx.rocdl.make_buffer_tensor(weight_rows, max_size=False)
+    scale_rows = fx.rocdl.make_buffer_tensor(scale_rows, max_size=False)
 ```
 
-The wide path slices a selected source window and its register destination into matching vectors. `load_w` is a `BufferCopy128b` atom with byte elements.
+Each descriptor starts at the selected expert, so the buffer offset only needs to reach bytes within that matrix. The wide path slices a selected source window and its register destination into matching vectors. `load_w` is a `BufferCopy128b` atom with byte elements.
 
 ```python
 pieces = fx.flat_divide(source, (16,))
@@ -44,7 +47,7 @@ Each half-wave reads eight scales with one 64-bit buffer transfer per lane. The 
 
 ## Check the launch and result
 
-For the repeated inputs the 256-thread scheduler makes 23 gate and seven down descriptors. Six groups build the palettes. Gate launches `23 × 32` waves, down reserves `8 × 16` waves and the final grid is `(2,42)` with 128 threads.
+For the repeated inputs the 96-thread scheduler makes 23 gate and seven down descriptors. Six groups build the palettes. Gate launches `23 × 32` waves, down reserves `8 × 16` waves and the final grid is `(2,42)` with 128 threads.
 
 Gate and up give 1 and 4. Rounding SiLU(1) to BF16 gives 0.73046875, so the activation at channel 3 is **2.921875**. The high nibble of `w2[2,5,1] = 0xC0` gives weight −1 after scaling. Applying the slot coefficient 0.75 and rounding yields −2.1875. Expert 0 contributes +0.73046875 from slot 1. The final BF16 sum is **`out[0,5] = -1.453125`**. The second token gives `out[1,5] = 14.0625`.
 

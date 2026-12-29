@@ -14,7 +14,7 @@ The format exercises write a dense BF16 matrix `W[N,K]`. Follow channel 0 across
 
 ## Choose a decoder after lesson 05
 
-- [RDNA 3 and 3.5](../rdna3/format/README.md) repack panels and fold both scales into BF16 or FP16 lookup tables.
+- [RDNA 3 and 3.5](../rdna3/format/README.md) repack panels and fold both scales into BF16 or FP16 lookup tables. [Two lookups per expert](../rdna3/format/08-expert-palettes/README.md) keeps the original packed bytes and uses one table per expert.
 - [RDNA 4](../rdna4/format/README.md) expands the codes to exact FP8 values, then applies both scales to weights or K16 WMMA partials.
 
 | E2M1 magnitude bits | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |

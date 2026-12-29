@@ -36,7 +36,9 @@ def summarize(report, path):
                 regular = light = 0
                 for rec in iterator:
                     kernel = rec["kernel"]
-                    if kernel.startswith(("_project_impl", "_gate_impl", "_down_impl")):
+                    if kernel.startswith(
+                        ("_project_impl", "_gate_impl", "_gate_up_impl", "_down_impl")
+                    ):
                         stage = ("gate_up", "down", "tail_down")[regular]
                         regular += 1
                     elif kernel.startswith("_light_impl"):

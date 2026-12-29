@@ -27,6 +27,8 @@ Start with [01 · Routed WMMA](01-routed-wmma/README.md), then follow the common
 out = moe_nvfp4(x, w1, w2, s1, s2, g1, g2, topk_weights, topk_ids)
 ```
 
+[Column strips](decode/small/08-column-strips/README.md#read-the-launcher) prepares `palette = prepare_palette(g1, g2)` once per layer and passes `palette` in place of the two tensor scales.
+
 Here `T` counts tokens, `H` is hidden width, `I` is intermediate width, `E` counts experts and `S` counts selected slots. The inputs are contiguous in the axis order shown.
 
 | Tensor | Shape | Storage and meaning |
@@ -40,7 +42,7 @@ Here `T` counts tokens, `H` is hidden width, `I` is intermediate width, `E` coun
 
 The low nibble holds even K, the high nibble odd K. For row `n` of expert `e`, reconstruct the weight at `k` as `BF16(E2M1(code) × (E4M3FN(s[e,n,k//16]) × g[e]))`. If a checkpoint stores reciprocal factors, pass the actual multipliers. See [NVFP4 format](../../../../14-quantized-matmul/nvfp4/format/README.md) and the [matmul LUT](../../../../14-quantized-matmul/nvfp4/rdna3/format/07-dequant-lookup/README.md).
 
-Lessons 01–10 accept positive multiples of 16 for both widths, `1 ≤ E ≤ 256`, `1 ≤ S ≤ min(8,E)`, and tensors addressable by the signed 32-bit indices in the code. The [integrated launcher](11-integrated-dispatch/README.md#follow-one-packed-row) supports larger expert banks, `1 ≤ S ≤ E`, and SiLU, GELU-tanh and SiTU. All lessons support `T = 0`. Use one ROCm device with autocast off for inference. Pass a non-overlapping `out=` or a `workspace=` dictionary to reuse allocations. Omitted entries are allocated as needed. The private `_workspace_spec((T,H,E,I,S))` gives the sizes for that lesson. Palette storage needs 16-byte alignment.
+All lessons require positive multiples of 16 for both widths and `1 ≤ S ≤ E`. Expert IDs stay in int32. For large banks, the kernels widen the expert index to int64 before applying the weight and scale strides. Within a single expert and in the route buffers, element offsets still use signed int32. This requires `H × I`, `R × H` and `R × I` each to be below `2**31`. The [integrated launcher](11-integrated-dispatch/README.md#follow-one-packed-row) supports SiLU, GELU-tanh and SiTU. All lessons support `T = 0`. Use one ROCm device with autocast off for inference. [Column strips](decode/small/08-column-strips/README.md#reuse-scratch-memory) accepts `workspace13=` and `workspace2=` and allows output to reuse `workspace13`. In other lessons, pass a non-overlapping `out=` or a `workspace=` dictionary to reuse allocations. Omitted entries are allocated as needed. The private `_workspace_spec((T,H,E,I,S))` gives the sizes for that lesson. Palette storage needs 16-byte alignment.
 
 ## What is inside a replay?
 
@@ -52,7 +54,9 @@ Lessons 01–10 accept positive multiples of 16 for both widths, `1 ≤ E ≤ 25
 
 [Column strips](decode/small/08-column-strips/README.md) and its direct order skip the histogram, sort and tile lists entirely. They index activations and down outputs by the original route. When there are fewer routes than experts, a route owns a private palette bank. Otherwise each expert owns a bank. These versions check the original IDs in the reducer.
 
-Most sorted kernels use one workgroup for up to 1,024 routes. For larger route lists they clear and count, index the experts, then scatter the route IDs with separate GPU launches. [Down tails](prefil/10-down-tails/README.md) uses those four launches at every size because it keeps three tile counts and one row count. A projection with row tile `B` needs `sum_e ceil(count[e] / B)` work items along M. Capture reserves at most `min(R, ceil(R / B) + min(E,R) − 1)` entries for `R = T × S > 0`. Unused blocks check the device count and return. A graph can therefore change its active experts without a host readback.
+Most sorted kernels use one workgroup when both routes and experts fit. The scheduler rounds `max(R, E)` up to a multiple of 32 threads and pads the expert histogram to a whole number of waves. For example, 48 routes and 513 experts need 544 threads. The palette still has 256 rows per bank because a scale byte has 256 possible values.
+
+The local scan handles up to 1,024 routes and 1,024 experts. Kernels that pack two tile counts into ten bits each switch to the global worklist at 1,024 experts so neither field overflows. Outside the local range, separate GPU launches clear and count, index the experts, then scatter the route IDs. [Down tails](prefil/10-down-tails/README.md) uses those four launches at every size because it keeps three tile counts and one row count. A projection with row tile `B` needs `sum_e ceil(count[e] / B)` work items along M. Capture reserves at most `min(R, ceil(R / B) + min(E,R) − 1)` entries for `R = T × S > 0`. Unused blocks check the device count and return. A graph can therefore change its active experts without a host readback.
 
 [Counted experts](decode/batched/08-counted-experts/README.md) and [common down](decode/batched/09-common-down/README.md) split short and large experts into two lists from the same row counts. The [96-row gate](prefil/08-gate-rows/README.md) uses separate row counts per tile for gate/up and down. [Active waves](prefil/09-active-waves/README.md) skips private math for empty wave rows. [Down tails](prefil/10-down-tails/README.md) sends the last 1–32 rows of a down tile to a separate cooperative grid. All sorted variants preserve a single compact activation order, even with different tile sizes.
 
