@@ -193,6 +193,7 @@ Verify outputs and state or cache updates before timing. Run each path from the 
 
 | Track | What to measure |
 | --- | --- |
+| [RDNA 4 · W8A8](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna4/README.md) | [Expand expert weights](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna4/format/04-fp8-experts/README.md) and [restore routed FP8 WMMA results](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna4/w8a8/01-routed-matmul/README.md). [Keep the two projections packed](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna4/w8a8/04-packed-wmma/README.md), then [select tuned decode or prefill kernels](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna4/w8a8/08-selector/README.md). [Track the roofline gap](experiments/nvfp4-moe-rdna4/README.md) across five geometries and 14 token counts. |
 | [Expert formats](lessons/01-gpu-programming/17-quantized-moe/nvfp4/format/README.md) | Decode one, two and four weights per lane. [Feed a routed dot](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/format/README.md) and check the [20-case progression](experiments/nvfp4-moe-format/README.md). |
 | [Common path](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/README.md) | Apply the format 06 lookup to packed WMMA, widen gate/up loads and share packed data between half waves in both projections. |
 | [Decode](lessons/01-gpu-programming/17-quantized-moe/nvfp4/rdna3/w4a16/decode/README.md) | Split K across lanes, restrict palette work for short calls and size the two projection grids independently. |
