@@ -2,6 +2,10 @@
 
 This experiment dispatches a BF16 projection `[M,K] @ [N,K].T` on gfx1201. It reads the contiguous checkpoint weight directly. The kernel masks partial output tiles and splits large tensors into launches that each address less than 2 GiB per buffer. Timing includes every launch needed to fill the BF16 result.
 
+**[Continue the four-kernel experiment](HANDOFF.md)** · [Kernel designs and counters](KERNELS.md) · [Lesson timings](course_measurements.csv)
+
+The table below describes the active WMMA selector. The new candidates are being validated separately.
+
 | Cases | Count | Starting FlyDSL faster | Selected FlyDSL | vLLM fallback | Median savings on selected cases | Estimated grid savings |
 |---|---:|---:|---:|---:|---:|---:|
 | Vocabulary, powers of two | 322 | 210 | 188 | 134 | 6.0% | 4.5% |
