@@ -28,4 +28,6 @@ Each step improved every tested case on gfx1151. Four values per lane is the las
 
 Writing 16 BF16 values costs 32 output bytes for every eight checkpoint bytes and one scale byte. A dot can use those values inside the wave. Continue to the [RDNA 3 projection experiments](../rdna3/format/README.md) to compare implementations with a shared FP32 output.
 
+On RDNA 4, [expand each expert to FP8](../rdna4/format/README.md) and share its rows across all the routes that choose it.
+
 [Quantized MoE](../../README.md) · [NVFP4](../README.md) · [Start with one weight](01-expert-weights/README.md)
