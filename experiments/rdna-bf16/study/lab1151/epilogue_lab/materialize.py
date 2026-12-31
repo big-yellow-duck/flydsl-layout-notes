@@ -1,0 +1,138 @@
+"""Keep the original mainloop intact for matched epilogue experiments."""
+
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def build():
+    source = (HERE.parent / "rdna_linear/projection.py").read_text()
+    start = source.index("from .execute import")
+    end = source.index("from flydsl._mlir.dialects import gpu", start) + len(
+        "from flydsl._mlir.dialects import gpu"
+    )
+    source = (
+        source[:start]
+        + """from flydsl._mlir import ir
+from flydsl._mlir.dialects import gpu
+from lab1151.rdna_linear.execute import execute, output_dtype, projection_shape, slabs
+
+from .stores import vector_write"""
+        + source[end:]
+    )
+    # The scalar logits helper is unused by these BF16-only trials.
+    helper = source.find("@flyc.jit\ndef _softcap30(")
+    if helper >= 0:
+        source = source[:helper] + source[source.index("@flyc.kernel", helper) :]
+    start = source.index("    # 0 stores BF16")
+    end = source.index("@flyc.jit", start)
+    source = (
+        source[:start]
+        + """
+    vector_write(acc, c_global_block_view, lane, BM, BN, WM, WN, C_CACHE, FP32)
+
+
+"""
+        + source[end:]
+    )
+    source = source.replace("FP32", "WIDTH")
+    source = source.replace("def _projection(", "def _vector_projection(").replace(
+        "    _projection(", "    _vector_projection("
+    )
+    source = source.replace(
+        "    b_lds_destination = copy_plan(write).partition_D(b_lds_block_view)",
+        """    if fx.const_expr(50 <= WIDTH % 100 < 60):
+        V = WIDTH % 10
+        R = 16 * WN
+        remap = fx.make_layout(
+            ((V, R, BN // (R * V)), BK),
+            ((R * PITCH, PITCH, PITCH * R * V), 1),
+        )
+        if fx.const_expr(PAD < 0):
+            bits = min(BK.bit_length() - 4, 3)
+            shift = max(3, BK.bit_length() - 4)
+            swizzle = fx.static(fx.SwizzleType.get(bits, 3, shift))
+            remap = fx.make_composed_layout(swizzle, 0, remap)
+        b_dst = lds.b.view(remap)
+        b_lds_destination = copy_plan(write).partition_D(b_dst)
+    else:
+        b_lds_destination = copy_plan(write).partition_D(b_lds_block_view)""",
+    )
+    source = source.replace(
+        "            fx.copy(load_b, b_global_copy.partition_S(bv), b_register_destination)",
+        """            if fx.const_expr(40 <= WIDTH % 100 < 50):
+                V = WIDTH % 10
+                R = 16 * WN
+                pitch = fx.get_scalar(b.stride[0])
+                b_layout = fx.make_layout(
+                    ((R, V, BN // (R * V)), BK),
+                    ((pitch * V, pitch, pitch * R * V), 1),
+                )
+                bv = fx.make_view(fx.get_iter(bv), b_layout)
+            fx.copy(load_b, b_global_copy.partition_S(bv), b_register_destination)""",
+    )
+    source = source.replace(
+        "    mma = fx.make_tiled_mma(atom, fx.make_layout((WM, WN, 1), (1, WM, 0)))",
+        """    if fx.const_expr(30 <= WIDTH % 100 < 40):
+        V = WIDTH % 10
+        perm = fx.make_layout((16, WN, V), (V, 16 * V, 1))
+        mma = fx.make_tiled_mma(
+            atom,
+            fx.make_layout((WM, WN, 1), (1, WM, 0)),
+            permutation=(None, perm, None),
+        )
+    elif fx.const_expr(20 <= WIDTH % 100 < 30 and WN != 1):
+        V = WIDTH % 10
+        perm = fx.make_layout((16, WN, V), (1, 16 * V, 16))
+        mma = fx.make_tiled_mma(
+            atom,
+            fx.make_layout((WM, WN, 1), (1, WM, 0)),
+            permutation=(None, perm, None),
+        )
+    else:
+        mma = fx.make_tiled_mma(atom, fx.make_layout((WM, WN, 1), (1, WM, 0)))""",
+    )
+    mark = "def matmul_prefetch("
+    source = source.replace(
+        mark,
+        """
+@dataclass(frozen=True)
+class EpiConfig(PipelineConfig):
+    width: int = 2
+    fast_rne: int = 0
+    exchange: int = 0
+    group_n: int = 0
+    schedule: int = 0
+
+
+"""
+        + mark,
+    )
+    source = source.replace(
+        "or (isinstance(config, PanelConfig) and not panel_n)",
+        """or n % bn or config.width not in (1,2,4,8,12,14,18,22,24,28,32,34,38,42,44,48,52,54,58) or m % bm
+        or (config.width >= 40 and direct & 2)
+        or (config.width >= 50 and config.stages != 1)
+        or config.fast_rne not in (0, 1)
+        or config.exchange not in (0, 1, 2)
+        or (config.width > 10 and (bn // (16 * wn)) % (config.width % 10))""",
+    )
+    previous = "                c_cache,\n"
+    start = source.index(previous, source.index("            constants = (")) + len(
+        previous
+    )
+    end = source.index("\n            )", start)
+    assert "softcap_30" in source[start:end] and "torch.float32" in source[start:end]
+    source = (
+        source[:start]
+        + "                config.width + 100 * config.fast_rne + 1000 * config.exchange,"
+        + source[end:]
+    )
+    result = HERE / "trial.py"
+    tmp = result.with_suffix(".tmp")
+    tmp.write_text("# Generated by epilogue_lab/materialize.py.\n" + source)
+    tmp.replace(result)
+
+
+if __name__ == "__main__":
+    build()
