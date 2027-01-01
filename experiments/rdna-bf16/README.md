@@ -3,7 +3,7 @@
 Use [worker](worker/README.md) for inference. It contains the extracted,
 verified worker for gfx1100, gfx1151 and gfx1201, including the Python
 kernel sources, architecture-specific tables, notices and CPU tests.
-The original `rdna-bf16.zip` SHA-256 is
+The December control ZIP (before the integration below) has SHA-256
 `234e1d2f183483de6b7b82ed989b774e6760e2159e906f242efd2582e5a265cb`.
 
 From this directory in a compatible ROCm, PyTorch, FlyDSL and vLLM environment:
@@ -21,9 +21,27 @@ require the [documented call sites](worker/integration/README.md). See
 [source notices](worker/NOTICE.md). The fork snapshot is based on vLLM
 `a9c3784937` in `big-yellow-duck/vllm`, branch `rocm-rdna-flydsl-bf16-linear`.
 
-## Development snapshot, 31 December 2026
+## gfx1151 worker · 1 January 2027
 
-[study](study/) contains the newer runtime sources, the gfx1151 tuning
+The opt-in throughput worker contains **3,365 graph and 1,698 eager keys**.
+Keys distinguish caller, mode, dimensions and physical pitch. The graph tables
+include 2,805 vLLM, 308 functional and 46 direct matrix multiplies, 26 GDN
+and 21 QSA pairs, 17 HC mixes, 67 shared experts, 55 FP32 and 20 capped heads.
+Eager has 1,477 vLLM, 120 functional, two direct, 23 HC, 56 FP32 and 20 capped
+keys. Gate4 and ordered shared routes require padded weights. The cyclic HC
+and withheld M512 FP32 graph experiments are excluded.
+
+Run `python -B study/check_gfx1151.py` to compare the worker with the
+[physical ledger](study/lab1151/runs/dec31/parity/physical_keys.csv).
+All 4,267 registered wins in the 8,736-key reference union are present.
+The other 796 packaged keys are outside that union. Seventeen former reference
+keys fell back to stock. These are lookup counts, not speedups. The worker
+can change BF16 results and token choices; stock-exact results from smaller
+filtered workers do not transfer to this package.
+
+## Historical development snapshot, 31 December 2026
+
+[study](study/) contains the earlier runtime sources, the gfx1151 tuning
 harness, shared kernel studies and selected evidence. Only put one of
 `worker` or `study` on the Python path. Build and CPU-check a development
 bundle separately with `python study/bundle.py -o candidate.zip`.
