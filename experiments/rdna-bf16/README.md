@@ -23,9 +23,9 @@ require the [documented call sites](worker/integration/README.md). See
 
 ## gfx1151 worker · 1 January 2027
 
-The opt-in throughput worker contains **3,365 graph and 1,698 eager keys**.
+The opt-in throughput worker contains **3,364 graph and 1,698 eager keys**.
 Keys distinguish caller, mode, dimensions and physical pitch. The graph tables
-include 2,805 vLLM, 308 functional and 46 direct matrix multiplies, 26 GDN
+include 2,805 vLLM, 308 functional and 46 direct matrix multiplies, 25 GDN
 and 21 QSA pairs, 17 HC mixes, 67 shared experts, 55 FP32 and 20 capped heads.
 Eager has 1,477 vLLM, 120 functional, two direct, 23 HC, 56 FP32 and 20 capped
 keys. Gate4 and ordered shared routes require padded weights. The cyclic HC
@@ -33,11 +33,23 @@ and withheld M512 FP32 graph experiments are excluded.
 
 Run `python -B study/check_gfx1151.py` to compare the worker with the
 [physical ledger](study/lab1151/runs/dec31/parity/physical_keys.csv).
-All 4,267 registered wins in the 8,736-key reference union are present.
+The worker includes 4,266 of 4,267 registered wins in the 8,736-key reference
+union. The compact TP2 M6 GDN pair lost to the new independent projections
+by [0.74%](study/lab1151/runs/jan01/compact/stack.csv) and
+[1.28%](study/lab1151/runs/jan01/compact/confirm.csv), so it is excluded.
 The other 796 packaged keys are outside that union. Seventeen former reference
 keys fell back to stock. These are lookup counts, not speedups. The worker
 can change BF16 results and token choices; stock-exact results from smaller
 filtered workers do not transfer to this package.
+
+On the Radeon 8060S, [Qwen4 FULL decode](study/lab1151/runs/jan01/full.csv)
+with BF16 attention and KV saved 4.84%, 2.90% and 6.86% over stock at
+batches 2, 4 and 8 across both capture orders. Only batch 2 cleared the
+incremental timing gate over the December selector (1.06%). The separate
+[fixed-history test](study/lab1151/runs/jan01/text-summary.csv) changed
+19/465 greedy choices versus stock. These are graph replay measurements
+using the model overlay, not end-to-end serving measurements. These runs
+preceded the M6 exclusion and captured no pairs.
 
 ## Historical development snapshot, 31 December 2026
 

@@ -9,6 +9,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 WORKER = HERE.parent / "worker"
 RUNS = HERE / "lab1151/runs"
+VETO = "gfx1151/6/6144/32/2048/2048/2048"
 
 
 def check():
@@ -37,21 +38,24 @@ def check():
             mode = "eager" if "eager" in op else "graph"
             assert row["mode"] == mode and row["paired"] == "1"
             selected = key in tables[op]
-            assert selected == (row["registered"] == "1"), (op, key)
+            expected = row["registered"] == "1" and key != VETO
+            assert selected == expected, (op, key)
             counts[mode] += selected
             counts["retired"] += not selected and row["shipped"] == "1"
     assert len(reference) == 8736
-    assert counts == {"graph": 2653, "eager": 1614, "retired": 17}
+    assert counts == {"graph": 2652, "eager": 1614, "retired": 17}
     for family in ("gdn", "qsa"):
         expected = {}
         for layout in ("compact_hold", "padded_final"):
             path = RUNS / "dec31_pairs" / layout / f"{family}_pair_routes.json"
             expected.update(json.loads(path.read_bytes()))
+        if family == "gdn":
+            del expected[VETO]
         assert expected == tables[family + "_pair_routes"]
     totals = Counter()
     for op, table in tables.items():
         totals["eager" if "eager" in op else "graph"] += len(table)
-    assert totals == {"graph": 3365, "eager": 1698}
+    assert totals == {"graph": 3364, "eager": 1698}
     print("Reference:", dict(counts), "Packaged:", dict(totals))
 
 
